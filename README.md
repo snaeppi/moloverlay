@@ -4,7 +4,7 @@
 
 metal-rocs overlays molecular shapes on the Apple Silicon GPU, in the style of OpenEye FastROCS, and you call it from Python. It runs the shape search of RDKit `rdShapeAlign`, so its scores match RDKit's, and it runs that search for a whole conformer database at once.
 
-On an M4 Pro, metal-rocs runs 320,000 shape overlays per second, 10 times as fast as RDKit on all 12 CPU cores. 99.99% of the 44,970 pairs it scores land within 0.02 of RDKit's shape Tanimoto. The [benchmark report](benchmarks/results/2026-11-25-m4pro.md) has the runs, the error counts, and what limits the GPU.
+On an M4 Pro, metal-rocs runs 329,000 shape overlays per second, 10 times as fast as RDKit on all 12 CPU cores. 99.99% of the 44,970 pairs it scores land within 0.02 of RDKit's shape Tanimoto. The [benchmark report](benchmarks/results/2026-11-25-m4pro.md) has the runs, the error counts, and what limits the GPU.
 
 metal-rocs scores shape only. Color features come next. See the [roadmap](docs/design.md#roadmap).
 
