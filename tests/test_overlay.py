@@ -1,5 +1,3 @@
-"""The unit 4 gates: self overlay, transform consistency, and search quality against RDKit."""
-
 import numpy as np
 from rdkit import Chem
 from rdkit.Chem import rdMolTransforms, rdShapeAlign
@@ -43,8 +41,6 @@ def test_search_is_at_least_as_good_as_rdkit(mols):
             probe = rdShapeAlign.PrepareConformer(mols[database.mol_index[k]], int(database.conf_id[k]), shape_only())
             theirs.append(rdShapeAlign.AlignShapes(reference, probe)[0])
     delta = np.array(ours) - np.array(theirs)
-    # The port follows RDKit's step rules, so it lands on RDKit's optimum for nearly every
-    # pair. It runs every start to the end, so where it differs it should be higher.
     matched = np.mean(np.abs(delta) < 1e-4)
     not_worse = np.mean(delta >= -1e-3)
     print(

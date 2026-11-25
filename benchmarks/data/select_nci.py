@@ -1,8 +1,3 @@
-"""Write database.smi and queries.smi from the NCI subset that ships with RDKit.
-
-Run once with `uv run python benchmarks/data/select_nci.py`. The outputs are committed.
-"""
-
 from pathlib import Path
 
 from rdkit import Chem, RDConfig

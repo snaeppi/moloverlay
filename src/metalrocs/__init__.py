@@ -1,5 +1,3 @@
-"""Shape overlay on the Apple Silicon GPU."""
-
 from metalrocs._core import device_name
 from metalrocs._overlay import Scores, overlay, score
 from metalrocs._shapeset import ShapeSet

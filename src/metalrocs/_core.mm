@@ -147,7 +147,6 @@ class Shapes {
     return to_numpy(out, {count_});
   }
 
-  // Also returns how many times each conformer's overlap was evaluated.
   std::tuple<FloatArray, FloatArray, Array<uint32_t>> overlay(const Shapes &query, Flags degenerate) const {
     if (degenerate.shape(0) != count_) throw std::invalid_argument("need one flag per conformer");
     id<MTLBuffer> flags = upload(degenerate.data(), degenerate.nbytes());
@@ -180,7 +179,7 @@ class Shapes {
   id<MTLBuffer> offsets_;
 };
 
-}  // namespace
+}
 
 NB_MODULE(_core, m) {
   m.def("device_name", [] { return std::string(gpu().device.name.UTF8String); });

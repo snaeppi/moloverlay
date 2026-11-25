@@ -23,7 +23,7 @@ class Scores:
 def score(query: ShapeSet, database: ShapeSet) -> Scores:
     """Score each database conformer where it sits, the way RDKit ``ScoreMol`` does."""
     _check_query(query)
-    poses = _inverse(query.frame[0]) @ database.frame.astype(np.float64)
+    poses = _invert_rigid(query.frame[0]) @ database.frame.astype(np.float64)
     overlap = database._gpu.score(query._gpu, np.ascontiguousarray(poses[:, :3], dtype=np.float32))
     transform = np.broadcast_to(np.eye(4, dtype=np.float32), (len(database), 4, 4))
     return Scores(_tanimoto(query, database, overlap), overlap, transform)
@@ -41,7 +41,7 @@ def overlay(query: ShapeSet, database: ShapeSet) -> Scores:
     moved = np.zeros((len(database), 4, 4))
     moved[:, :3] = pose
     moved[:, 3, 3] = 1
-    transform = query.frame[0].astype(np.float64) @ moved @ _inverse(database.frame)
+    transform = query.frame[0].astype(np.float64) @ moved @ _invert_rigid(database.frame)
     return Scores(_tanimoto(query, database, overlap), overlap, transform.astype(np.float32))
 
 
@@ -50,8 +50,7 @@ def _check_query(query: ShapeSet) -> None:
         raise ValueError(f"query must hold one conformer, got {len(query)}")
 
 
-def _inverse(frame: np.ndarray) -> np.ndarray:
-    """Inverse of rigid 4x4 transforms."""
+def _invert_rigid(frame: np.ndarray) -> np.ndarray:
     frame = np.asarray(frame, dtype=np.float64)
     rot = np.swapaxes(frame[..., :3, :3], -1, -2)
     inverse = np.zeros_like(frame)

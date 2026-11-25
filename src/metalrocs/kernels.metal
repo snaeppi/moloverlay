@@ -71,7 +71,7 @@ kernel void fixed_pose_overlap(constant float4 *query [[buffer(0)]],
 }
 
 // The rest of this file ports the shape-only search of pubchem-align3d
-// Neighbor_Conformers (shape_neighbor.cpp). Names follow that source.
+// Neighbor_Conformers (shape_neighbor.cpp).
 
 constant uint kPreIters = 10;
 constant uint kPostIters = 30;
@@ -94,7 +94,7 @@ constant float4 kNudged[4][7] = {
 };
 
 struct Rigid {
-  float4 q;  // w, x, y, z
+  float4 q;
   float3 t;
 };
 
@@ -147,8 +147,6 @@ inline Rigid rigid_of(Pose m) {
   return {normalize(q), float3(m.row[0].w, m.row[1].w, m.row[2].w)};
 }
 
-// ComputeOverlapAndAnalyticGradient. The gradient is of minus the overlap, which is
-// why the step sizes are negative.
 inline Overlap overlap_gradient(constant float4 *query, uint n_query,
                                 device const float4 *atoms, uint begin, uint end,
                                 const Pose pose, uint lane) {
@@ -202,9 +200,6 @@ struct Climb {
   Rigid at;
 };
 
-// One start pose through both optimizer cycles. pubchem-align3d restores only
-// 7 * sizeof(float) bytes of the previous pose when it backs off a step, which
-// leaves a pose that does not match its score. This port restores all of it.
 inline Climb climb(constant float4 *query, uint n_query, device const float4 *atoms,
                    uint begin, uint end, uint lane, Rigid at, thread uint &evaluations) {
   ++evaluations;

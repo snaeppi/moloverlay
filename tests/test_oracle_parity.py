@@ -1,5 +1,3 @@
-"""The unit 2 gate: the float64 oracle against RDKit ScoreMol, with the residual printed."""
-
 import numpy as np
 from rdkit.Chem import rdShapeAlign
 

@@ -1,5 +1,3 @@
-"""ETKDGv3 conformers for the benchmark sets, cached in benchmarks/.cache/."""
-
 import hashlib
 import pickle
 import sys
@@ -15,7 +13,6 @@ SEED = 0xF00D
 
 
 def load(name: str) -> list[Chem.Mol]:
-    """Molecules of data/<name>.smi with up to N_CONFS conformers each. Molecules that fail to embed are dropped."""
     smi = (HERE / "data" / f"{name}.smi").read_bytes()
     key = hashlib.sha256(smi + f"{N_CONFS} {SEED} {rdkit.__version__}".encode()).hexdigest()[:12]
     cache = HERE / ".cache" / f"{name}-{key}.pkl"

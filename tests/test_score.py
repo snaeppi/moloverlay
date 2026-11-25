@@ -1,5 +1,3 @@
-"""The unit 3 gate: fixed-pose GPU scores against the float64 oracle and RDKit ScoreMol."""
-
 import numpy as np
 import pytest
 from rdkit.Chem import rdShapeAlign

@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# Download the reference implementations metal-rocs is ported from and tested against.
-# Both are read-only references. Never build or run them.
-#   pubchem-align3d  NCBI, public domain, the algorithm metal-rocs ports.
-#   PubChemShape     RDKit, BSD-3, the wrapper rdShapeAlign calls. Holds the Bondi radius table.
 set -euo pipefail
 dest="${1:-$(cd "$(dirname "$0")/.." && pwd)/reference}"
 sha=daefab3

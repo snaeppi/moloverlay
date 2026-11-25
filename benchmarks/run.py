@@ -1,10 +1,3 @@
-"""Speed and accuracy of metal-rocs against RDKit rdShapeAlign, shape only.
-
-    uv run python benchmarks/run.py
-
-Writes benchmarks/results/<date>-<chip>.json with every run and benchmarks/results/<date>-<chip>.md.
-"""
-
 import datetime
 import json
 import multiprocessing
@@ -47,7 +40,6 @@ def _load():
 
 
 def _align(task):
-    """RDKit AlignShapes on one query and a list of (molecule, conformer) pairs."""
     query, pairs = task
     start = time.perf_counter()
     reference = rdShapeAlign.PrepareConformer(_queries[query], 0, shape_only())
@@ -83,8 +75,7 @@ def run_gpu(queries, database):
     return {"pairs": len(scores), "wall_s": wall}, scores
 
 
-def take(database, index, conformers_wanted):
-    """A ShapeSet of the conformers at `index`, repeated until it holds at least `conformers_wanted`."""
+def repeat_conformers(database, index, conformers_wanted):
     index = np.tile(index, -(-conformers_wanted // len(index)))
     sizes = np.diff(database.offsets)[index]
     atoms = np.concatenate([database.atoms[database.offsets[k] : database.offsets[k + 1]] for k in index])
@@ -102,24 +93,21 @@ def take(database, index, conformers_wanted):
 
 
 def evaluations(query, database):
-    """Objective evaluations the GPU search ran for each database conformer."""
     degenerate = (query.degenerate_axes[0] | database.degenerate_axes).astype(np.uint8)
     return database._gpu.overlay(query._gpu, degenerate)[2]
 
 
 def terms(query, database):
-    """Atom-pair terms the search evaluated, and the SIMD lane slots it occupied doing so."""
     count = evaluations(query, database) * float(len(query.atoms))
     atoms = np.diff(database.offsets).astype(np.float64)
     return float(np.sum(count * atoms)), float(np.sum(count * 32 * np.ceil(atoms / 32)))
 
 
 def lane_buckets(query, database):
-    """Throughput by database heavy-atom count. Constant slot terms/s across buckets means idle lanes cost as much as busy ones."""
     rows = []
     sizes = np.diff(database.offsets)
     for lo, hi in BUCKETS:
-        bucket = take(database, np.flatnonzero((sizes >= lo) & (sizes <= hi)), BUCKET_CONFORMERS)
+        bucket = repeat_conformers(database, np.flatnonzero((sizes >= lo) & (sizes <= hi)), BUCKET_CONFORMERS)
         overlay(query, bucket)
         walls = []
         for _ in range(ROUNDS):
@@ -275,7 +263,7 @@ def main():
     prepare_s = time.perf_counter() - start
     workers = os.cpu_count()
     peak = subprocess.run(["swift", str(HERE / "peak_fp32.swift")], capture_output=True, text=True, check=True)
-    lane_ops_per_s = float(peak.stdout.split()[0])
+    lane_ops_per_s = float(peak.stdout)
 
     run_gpu(queries, database)
     gpu_runs, single_runs, pool_runs = [], [], []
@@ -299,7 +287,7 @@ def main():
     atom_pairs, lane_slots = np.sum([terms(q, database) for q in queries], axis=0)
     atoms = np.diff(database.offsets).astype(np.float64)
 
-    tiled = take(database, np.arange(len(database)), TILED_CONFORMERS)
+    tiled = repeat_conformers(database, np.arange(len(database)), TILED_CONFORMERS)
     query = queries[1]
     expected = np.tile(overlay(query, database).shape_tanimoto, len(tiled) // len(database))
     tiled_runs, tiled_mismatches = [], []

@@ -1,8 +1,3 @@
-// Measures the GPU's peak FP32 rate with a chain of independent fused multiply-adds.
-// Prints one line: <lane operations per second> <FLOP per second>, where a fused
-// multiply-add counts as one lane operation and two FLOP.
-//
-//     swift benchmarks/peak_fp32.swift
 import Metal
 
 let source = """
@@ -44,4 +39,4 @@ func run() -> Double {
 _ = run()
 let best = (0..<5).map { _ in run() }.min()!
 let ops = Double(threads) * Double(iters) * 8 / best
-print(ops, 2 * ops)
+print(ops)

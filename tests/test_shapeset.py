@@ -43,8 +43,6 @@ def test_frame_maps_back_to_input_coordinates(mols):
 
 
 def test_degenerate_axes_flags_spheres_and_discs_but_not_rods():
-    # A sphere and a disc each have two near-equal principal second moments, so
-    # pubchem-align3d gives them 16 start poses instead of 4. A rod gets 4.
     expected = {
         "ClC(Cl)(Cl)Cl": True,
         "C1CC2CCC1C2": True,
