@@ -10,7 +10,8 @@ The scoring model matches RDKit `rdShapeAlign`, so an accuracy comparison measur
 
 - Each heavy atom is a Gaussian with weight `p = 2.7` and `alpha = kappa / r**2`, with `kappa = pi / (4 * pi / (3 * p)) ** (2 / 3)`.
 - The radius `r` comes from the Bondi table in RDKit `External/pubchem_shape/PubChemShape.cpp`. Hydrogens are left out.
-- The overlap of two shapes is the first-order sum over atom pairs, `V_AB = sum_ij p**2 * (pi / (a_i + a_j)) ** 1.5 * exp(-a_i * a_j / (a_i + a_j) * d_ij**2)`.
+- The overlap of two shapes is the first-order sum over atom pairs, `V_AB = sum_ij p**2 * (pi / (a_i + a_j)) ** 1.5 * E(-a_i * a_j / (a_i + a_j) * d_ij**2)`.
+- `E(x)` is not `exp(x)`. pubchem-align3d `shape_math_functions.hpp` defines its own `Align3D::exp` as `expApproxDouble`, which returns `(1 + x / 1024) ** 1024` by ten squarings in double. Every overlap in RDKit goes through it. metal-rocs uses the same `E`, because `exp` instead costs 6e-4 relative on `V_AA` and up to 3.6e-4 on the shape Tanimoto, which fails the `1e-4` parity gate on its own. The GPU evaluates `E` as `exp(x - x**2 / 2048 + x**3 / 3145728 - x**4 / 4294967296)`, the series for `1024 * log1p(x / 1024)`, which holds the identity to 3e-11 over the `x > -12` that the 4.5 Å cutoff allows and avoids amplifying rounding by the 2**10 of repeated squaring.
 - RDKit skips pairs farther apart than 4.5 Å. metal-rocs uses the same cutoff.
 - The shape Tanimoto is `V_AB / (V_AA + V_BB - V_AB)`.
 
@@ -34,6 +35,9 @@ A `ShapeSet` holds many conformers packed into flat arrays. A query is a `ShapeS
 | `frame` | `float32[n, 4, 4]` | Maps inertial-frame coordinates back to the input coordinates |
 | `mol_index` | `int32[n]` | Index of the input molecule |
 | `conf_id` | `int32[n]` | RDKit conformer id |
+| `degenerate_axes` | `bool[n]` | True when the shape is near spherical or near cylindrical, by pubchem-align3d's `CalculateQrat` test |
+
+`degenerate_axes` picks the number of start poses. pubchem-align3d compares the two ratios of the sorted principal second moments against `0.85**2`. If either shape in a pair trips that test, the search runs 16 start poses, otherwise 4. A shape whose middle second moment is not positive also counts as degenerate, because `CalculateQrat` leaves `qrat` at its 1000 sentinel there.
 
 The GPU copy of `atoms` and `offsets` lives in one C++ object that the `ShapeSet` creates once. `overlay` never uploads the database again, which matches how FastROCS keeps the database resident on the GPU.
 
