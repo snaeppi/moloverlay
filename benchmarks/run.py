@@ -75,20 +75,27 @@ def run_gpu(queries, database):
     return {"pairs": len(scores), "wall_s": wall}, scores
 
 
+def gather(rows, offsets, index):
+    picked = np.concatenate([rows[offsets[k] : offsets[k + 1]] for k in index])
+    return picked, np.concatenate([[0], np.cumsum(np.diff(offsets)[index])]).astype(np.uint32)
+
+
 def repeat_conformers(database, index, conformers_wanted):
     index = np.tile(index, -(-conformers_wanted // len(index)))
-    sizes = np.diff(database.offsets)[index]
-    atoms = np.concatenate([database.atoms[database.offsets[k] : database.offsets[k + 1]] for k in index])
-    offsets = np.concatenate([[0], np.cumsum(sizes)]).astype(np.uint32)
+    atoms, offsets = gather(database.atoms, database.offsets, index)
+    features, feature_offsets = gather(database.features, database.feature_offsets, index)
     return ShapeSet(
         atoms=atoms,
         offsets=offsets,
         self_overlap=database.self_overlap[index],
+        features=features,
+        feature_offsets=feature_offsets,
+        self_color=database.self_color[index],
         frame=database.frame[index],
         mol_index=database.mol_index[index],
         conf_id=database.conf_id[index],
         degenerate_axes=database.degenerate_axes[index],
-        _gpu=_core.Shapes(atoms, offsets),
+        _gpu=_core.Shapes(atoms, offsets, features, feature_offsets),
     )
 
 

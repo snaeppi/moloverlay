@@ -25,6 +25,7 @@ struct Gpu {
   id<MTLDevice> device;
   id<MTLCommandQueue> queue;
   id<MTLComputePipelineState> self_overlap;
+  id<MTLComputePipelineState> self_color;
   id<MTLComputePipelineState> fixed_pose_overlap;
   id<MTLComputePipelineState> overlay;
 };
@@ -54,6 +55,7 @@ Gpu make_gpu() {
     throw std::runtime_error(std::string("Metal compile failed: ") +
                              error.localizedDescription.UTF8String);
   gpu.self_overlap = pipeline(gpu.device, library, @"self_overlap");
+  gpu.self_color = pipeline(gpu.device, library, @"self_color");
   gpu.fixed_pose_overlap = pipeline(gpu.device, library, @"fixed_pose_overlap");
   gpu.overlay = pipeline(gpu.device, library, @"overlay");
   return gpu;
@@ -64,7 +66,7 @@ Gpu &gpu() {
   return instance;
 }
 
-using Atoms = nb::ndarray<const float, nb::numpy, nb::shape<-1, 4>, nb::c_contig, nb::device::cpu>;
+using Points = nb::ndarray<const float, nb::numpy, nb::shape<-1, 4>, nb::c_contig, nb::device::cpu>;
 using Offsets = nb::ndarray<const uint32_t, nb::numpy, nb::shape<-1>, nb::c_contig, nb::device::cpu>;
 using Poses = nb::ndarray<const float, nb::numpy, nb::shape<-1, 3, 4>, nb::c_contig, nb::device::cpu>;
 using Flags = nb::ndarray<const uint8_t, nb::numpy, nb::shape<-1>, nb::c_contig, nb::device::cpu>;
@@ -73,6 +75,9 @@ using Array = nb::ndarray<nb::numpy, T>;
 using FloatArray = Array<float>;
 
 id<MTLBuffer> upload(const void *data, size_t bytes) {
+  // Metal has no empty buffers, and a shape set read without colors has no features.
+  if (bytes == 0)
+    return [gpu().device newBufferWithLength:sizeof(float) * 4 options:MTLResourceStorageModeShared];
   return [gpu().device newBufferWithBytes:data length:bytes options:MTLResourceStorageModeShared];
 }
 
@@ -111,23 +116,20 @@ void run(void (^encode)(id<MTLComputeCommandEncoder>)) {
 
 class Shapes {
  public:
-  Shapes(Atoms atoms, Offsets offsets)
+  Shapes(Points atoms, Offsets offsets, Points features, Offsets feature_offsets)
       : count_(offsets.shape(0) - 1),
         n_atoms_(atoms.shape(0)),
         atoms_(upload(atoms.data(), atoms.nbytes())),
-        offsets_(upload(offsets.data(), offsets.nbytes())) {}
-
-  FloatArray self_overlap() const {
-    id<MTLBuffer> out = [gpu().device newBufferWithLength:count_ * sizeof(float)
-                                                  options:MTLResourceStorageModeShared];
-    run(^(id<MTLComputeCommandEncoder> encoder) {
-      [encoder setBuffer:atoms_ offset:0 atIndex:0];
-      [encoder setBuffer:offsets_ offset:0 atIndex:1];
-      [encoder setBuffer:out offset:0 atIndex:2];
-      dispatch_simdgroups(encoder, gpu().self_overlap, count_);
-    });
-    return to_numpy(out, {count_});
+        offsets_(upload(offsets.data(), offsets.nbytes())),
+        features_(upload(features.data(), features.nbytes())),
+        feature_offsets_(upload(feature_offsets.data(), feature_offsets.nbytes())) {
+    if (feature_offsets.shape(0) != offsets.shape(0))
+      throw std::invalid_argument("need one feature offset per atom offset");
   }
+
+  FloatArray self_overlap() const { return self_sum(gpu().self_overlap, atoms_, offsets_); }
+
+  FloatArray self_color() const { return self_sum(gpu().self_color, features_, feature_offsets_); }
 
   FloatArray score(const Shapes &query, Poses poses) const {
     if (poses.shape(0) != count_) throw std::invalid_argument("need one pose per conformer");
@@ -173,10 +175,25 @@ class Shapes {
   }
 
  private:
+  FloatArray self_sum(id<MTLComputePipelineState> state, id<MTLBuffer> points,
+                      id<MTLBuffer> offsets) const {
+    id<MTLBuffer> out = [gpu().device newBufferWithLength:count_ * sizeof(float)
+                                                  options:MTLResourceStorageModeShared];
+    run(^(id<MTLComputeCommandEncoder> encoder) {
+      [encoder setBuffer:points offset:0 atIndex:0];
+      [encoder setBuffer:offsets offset:0 atIndex:1];
+      [encoder setBuffer:out offset:0 atIndex:2];
+      dispatch_simdgroups(encoder, state, count_);
+    });
+    return to_numpy(out, {count_});
+  }
+
   size_t count_;
   size_t n_atoms_;
   id<MTLBuffer> atoms_;
   id<MTLBuffer> offsets_;
+  id<MTLBuffer> features_;
+  id<MTLBuffer> feature_offsets_;
 };
 
 }
@@ -184,8 +201,9 @@ class Shapes {
 NB_MODULE(_core, m) {
   m.def("device_name", [] { return std::string(gpu().device.name.UTF8String); });
   nb::class_<Shapes>(m, "Shapes")
-      .def(nb::init<Atoms, Offsets>())
+      .def(nb::init<Points, Offsets, Points, Offsets>())
       .def("self_overlap", &Shapes::self_overlap)
+      .def("self_color", &Shapes::self_color)
       .def("score", &Shapes::score)
       .def("overlay", &Shapes::overlay);
 }

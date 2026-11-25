@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 import math
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -21,6 +22,29 @@ BONDI_RADII = {
     82: 2.02, 83: 2.07, 84: 1.97, 85: 2.02, 86: 2.20, 87: 3.48, 88: 2.83,
 }
 
+# Color feature SMARTS from RDKit External/pubchem_shape/PubChemShape.cpp, after
+# Gobbi and Poppinger. Every match of every pattern is one feature, and family i
+# here is feature type i + 1.
+FEATURE_SMARTS = {
+    "donor": ("[$([N;!H0;v3,v4&+1]),$([O,S;H1;+0]),n&H1&+0]",),
+    "acceptor": (
+        "[$([O,S;H1;v2;!$(*-*=[O,N,P,S])]),$([O,S;H0;v2]),$([O,S;-]),$([N;v3;!$(N-*=[O,N,P,S])]),"
+        "n&H0&+0,$([o,s;+0;!$([o,s]:n);!$([o,s]:c:n)])]",
+    ),
+    "ring": (
+        "[r]1[r][r]1",
+        "[r]1[r][r][r]1",
+        "[r]1[r][r][r][r]1",
+        "[r]1[r][r][r][r][r]1",
+        "[r]1[r][r][r][r][r][r]1",
+    ),
+    "basic": (
+        "[#7;+,$([N;H2&+0][$([C,a]);!$([C,a](=O))]),$([N;H1&+0]([$([C,a]);!$([C,a](=O))])[$([C,a]);!$([C,a](=O))]),"
+        "$([N;H0&+0]([C;!$(C(=O))])([C;!$(C(=O))])[C;!$(C(=O))])]",
+    ),
+    "acidic": ("[$([C,S](=[O,S,P])-[O;H1,-1])]",),
+}
+
 # pubchem-align3d tries 16 start poses instead of 4 when the ratio of two
 # principal second moments of either shape is above 0.85**2.
 _QRAT_THRESHOLD = np.float32(0.7225)
@@ -32,12 +56,17 @@ class ShapeSet:
 
     Conformer ``k`` owns ``atoms[offsets[k]:offsets[k + 1]]``. Each atom row is
     ``x, y, z, alpha`` in the conformer's inertial frame, and ``frame[k]`` maps
-    that frame back to the input coordinates.
+    that frame back to the input coordinates. It also owns color features
+    ``features[feature_offsets[k]:feature_offsets[k + 1]]``, each a row of
+    ``x, y, z, type`` in the same frame.
     """
 
     atoms: np.ndarray
     offsets: np.ndarray
     self_overlap: np.ndarray
+    features: np.ndarray
+    feature_offsets: np.ndarray
+    self_color: np.ndarray
     frame: np.ndarray
     mol_index: np.ndarray
     conf_id: np.ndarray
@@ -52,15 +81,19 @@ class ShapeSet:
         cls,
         mols: Sequence,
         conf_ids: Sequence[int | Iterable[int]] | None = None,
+        color: bool = True,
     ) -> ShapeSet:
-        """Read the heavy atoms of RDKit molecules.
+        """Read the heavy atoms and color features of RDKit molecules.
 
         ``conf_ids[i]`` is one conformer id or several for ``mols[i]``. With no
-        ``conf_ids``, every conformer of every molecule is read.
+        ``conf_ids``, every conformer of every molecule is read. With
+        ``color=False``, no color features are read, as with RDKit
+        ``ShapeInputOptions.useColors = False``.
         """
         from rdkit.Chem import rdMolTransforms
 
         atoms, sizes, frames, mol_index, conf_id = [], [], [], [], []
+        features, feature_sizes = [], []
         for i, mol in enumerate(mols):
             heavy = [a for a in mol.GetAtoms() if a.GetAtomicNum() > 1]
             if not heavy:
@@ -73,6 +106,7 @@ class ShapeSet:
             index = [a.GetIdx() for a in heavy]
             radius = np.array([BONDI_RADII[a.GetAtomicNum()] for a in heavy])
             alpha = KAPPA / radius**2
+            weights, types = _feature_weights(mol, index, _feature_patterns() if color else [])
 
             if conf_ids is None:
                 ids = [c.GetId() for c in mol.GetConformers()]
@@ -94,6 +128,8 @@ class ShapeSet:
                 frame[:3, 3] = rot.T @ (center - shift)
                 atoms.append(np.column_stack([xyz - center, alpha]))
                 sizes.append(len(index))
+                features.append(np.column_stack([weights @ (xyz - center), types]))
+                feature_sizes.append(len(types))
                 frames.append(frame)
                 mol_index.append(i)
                 conf_id.append(cid)
@@ -102,14 +138,22 @@ class ShapeSet:
             raise ValueError("no conformers to read")
         atoms = np.ascontiguousarray(np.concatenate(atoms), dtype=np.float32)
         offsets = np.concatenate([[0], np.cumsum(sizes)]).astype(np.uint32)
+        features = np.ascontiguousarray(np.concatenate(features), dtype=np.float32)
+        feature_offsets = np.concatenate([[0], np.cumsum(feature_sizes)]).astype(np.uint32)
         degenerate = np.array(
-            [_degenerate_axes(atoms[b:e, :3]) for b, e in zip(offsets[:-1], offsets[1:])]
+            [
+                _degenerate_axes(np.concatenate([atoms[a:b, :3], features[f:g, :3]]))
+                for a, b, f, g in zip(offsets[:-1], offsets[1:], feature_offsets[:-1], feature_offsets[1:])
+            ]
         )
-        gpu = _core.Shapes(atoms, offsets)
+        gpu = _core.Shapes(atoms, offsets, features, feature_offsets)
         return cls(
             atoms=atoms,
             offsets=offsets,
             self_overlap=gpu.self_overlap(),
+            features=features,
+            feature_offsets=feature_offsets,
+            self_color=gpu.self_color(),
             frame=np.array(frames, dtype=np.float32),
             mol_index=np.array(mol_index, dtype=np.int32),
             conf_id=np.array(conf_id, dtype=np.int32),
@@ -118,8 +162,32 @@ class ShapeSet:
         )
 
 
+@functools.cache
+def _feature_patterns() -> list:
+    from rdkit import Chem
+
+    return [[Chem.MolFromSmarts(s) for s in family] for family in FEATURE_SMARTS.values()]
+
+
+def _feature_weights(mol, index: list[int], families: list) -> tuple[np.ndarray, list[int]]:
+    """Each feature's weights over the heavy atoms ``index``, which average its matched atoms, and its type."""
+    column = {atom: j for j, atom in enumerate(index)}
+    weights, types = [], []
+    for kind, patterns in enumerate(families, start=1):
+        for pattern in patterns:
+            for match in mol.GetSubstructMatches(pattern):
+                row = np.zeros(len(index))
+                row[[column[atom] for atom in match]] = 1 / len(match)
+                weights.append(row)
+                types.append(kind)
+    return np.reshape(weights, (len(types), len(index))), types
+
+
 def _degenerate_axes(xyz: np.ndarray) -> bool:
-    """pubchem-align3d's ``CalculateQrat(...) > 0`` for coordinates in the inertial frame."""
+    """pubchem-align3d's ``CalculateQrat(...) > 0`` for points in the inertial frame.
+
+    RDKit passes the heavy atoms and the color features together.
+    """
     x = xyz.astype(np.float64)
     s = x.T @ x
     tensor = np.array(

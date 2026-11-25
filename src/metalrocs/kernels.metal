@@ -3,6 +3,8 @@ using namespace metal;
 
 constant float kP2 = 2.7f * 2.7f;
 constant float kCutoff2 = 4.5f * 4.5f;
+// Every color feature has radius 1.08265, so alpha = kappa / 1.08265**2.
+constant float kColorAlpha = 1.99997153936f;
 
 // pubchem-align3d evaluates exp(x) as (1 + x/1024)^1024. That equals
 // exp(1024 * log1p(x/1024)); the series below keeps float32 accurate for x > -12.
@@ -17,6 +19,11 @@ inline float pair_overlap(float4 a, float4 b) {
   float c = M_PI_F / s;
   float v = kP2 * c * sqrt(c) * pubchem_exp(-a.w * b.w / s * d2);
   return d2 < kCutoff2 ? v : 0.0f;
+}
+
+// Color features carry their type in w and overlap only features of the same type.
+inline float color_overlap(float4 a, float4 b) {
+  return a.w == b.w ? pair_overlap(float4(a.xyz, kColorAlpha), float4(b.xyz, kColorAlpha)) : 0.0f;
 }
 
 struct Pose {
@@ -67,6 +74,22 @@ kernel void fixed_pose_overlap(constant float4 *query [[buffer(0)]],
                                uint lane [[thread_index_in_simdgroup]]) {
   uint k = gid / 32;
   float sum = overlap_sum(query, n_query, atoms, offsets[k], offsets[k + 1], poses[k], lane);
+  if (lane == 0) out[k] = sum;
+}
+
+kernel void self_color(device const float4 *features [[buffer(0)]],
+                       device const uint *offsets [[buffer(1)]],
+                       device float *out [[buffer(2)]],
+                       uint gid [[thread_position_in_grid]],
+                       uint lane [[thread_index_in_simdgroup]]) {
+  uint k = gid / 32;
+  uint begin = offsets[k], end = offsets[k + 1];
+  float sum = 0.0f;
+  for (uint i = begin + lane; i < end; i += 32) {
+    float4 f = features[i];
+    for (uint j = begin; j < end; ++j) sum += color_overlap(f, features[j]);
+  }
+  sum = simd_sum(sum);
   if (lane == 0) out[k] = sum;
 }
 

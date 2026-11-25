@@ -32,10 +32,10 @@ def test_transform_reproduces_the_reported_score(mols):
 
 
 def test_search_is_at_least_as_good_as_rdkit(mols):
-    database = ShapeSet.from_rdkit(mols)
+    database = ShapeSet.from_rdkit(mols, color=False)
     ours, theirs = [], []
     for i in range(0, len(mols), 3):
-        ours.extend(overlay(ShapeSet.from_rdkit([mols[i]], conf_ids=[0]), database).shape_tanimoto)
+        ours.extend(overlay(ShapeSet.from_rdkit([mols[i]], conf_ids=[0], color=False), database).shape_tanimoto)
         reference = rdShapeAlign.PrepareConformer(mols[i], 0, shape_only())
         for k in range(len(database)):
             probe = rdShapeAlign.PrepareConformer(mols[database.mol_index[k]], int(database.conf_id[k]), shape_only())
