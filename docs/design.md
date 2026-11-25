@@ -75,5 +75,5 @@ Each check uses a real oracle, never a value the code under test computed.
 1. Setup slice: shape-only overlay, tests, and the first benchmark against RDKit.
 2. Color features and TanimotoCombo.
 3. Throughput: start pruning, occupancy, query batching, and half precision where accuracy allows.
-4. Wheels and CI on a Metal-capable runner.
+4. Wheels. Verification runs locally on a Metal-capable Mac, because the tests and the benchmark need a real GPU. Hosted CI is deferred.
 5. Virtual screening enrichment against RDKit on a public benchmark set.
