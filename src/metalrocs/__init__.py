@@ -1,6 +1,7 @@
 """Shape overlay on the Apple Silicon GPU."""
 
 from metalrocs._core import device_name
+from metalrocs._overlay import Scores, score
 from metalrocs._shapeset import ShapeSet
 
-__all__ = ["ShapeSet", "device_name"]
+__all__ = ["Scores", "ShapeSet", "device_name", "score"]
