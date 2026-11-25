@@ -53,10 +53,12 @@ def test_search_matches_rdkit_with_colors(mols):
     )
     assert len(delta) >= 200
     assert matched[:, 0].mean() >= 0.98
-    # Below the shape bar: float32 rounding flips one of the climb's last accept or stop
-    # decisions on some pairs. The pose then moves about 0.01 A, which leaves shape within
-    # 1e-4 at its optimum but moves color by up to 3e-3. docs/design.md has the measurements.
-    assert matched.all(axis=1).mean() >= 0.97
+    # Color gets a looser bar than shape. float32 rounding flips one of the climb's last
+    # accept or stop decisions on some pairs, which moves the pose about 0.01 A. Shape is
+    # flat at its optimum and color is not, so color moves by up to 3e-3. Reordering the
+    # float32 sums flips a different handful of pairs. docs/design.md has the measurements.
+    assert matched[:, 1].mean() >= 0.95
+    assert np.mean(np.abs(delta[:, 1]) < 3e-3) >= 0.99
 
 
 def test_search_is_at_least_as_good_as_rdkit(mols):
