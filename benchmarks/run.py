@@ -101,7 +101,7 @@ def repeat_conformers(database, index, conformers_wanted):
 
 def evaluations(query, database):
     degenerate = (query.degenerate_axes[0] | database.degenerate_axes).astype(np.uint8)
-    return database._gpu.overlay(query._gpu, degenerate)[2]
+    return database._gpu.overlay(query._gpu, degenerate)[3]
 
 
 def terms(query, database):

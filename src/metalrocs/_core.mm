@@ -151,15 +151,14 @@ class Shapes {
     return {to_numpy(overlap, {count_}), to_numpy(color, {count_})};
   }
 
-  std::tuple<FloatArray, FloatArray, Array<uint32_t>> overlay(const Shapes &query, Flags degenerate) const {
+  std::tuple<FloatArray, FloatArray, FloatArray, Array<uint32_t>> overlay(const Shapes &query,
+                                                                         Flags degenerate) const {
     if (degenerate.shape(0) != count_) throw std::invalid_argument("need one flag per conformer");
     id<MTLBuffer> flags = upload(degenerate.data(), degenerate.nbytes());
-    id<MTLBuffer> overlap = [gpu().device newBufferWithLength:count_ * sizeof(float)
-                                                      options:MTLResourceStorageModeShared];
-    id<MTLBuffer> poses = [gpu().device newBufferWithLength:count_ * 12 * sizeof(float)
-                                                    options:MTLResourceStorageModeShared];
-    id<MTLBuffer> evaluations = [gpu().device newBufferWithLength:count_ * sizeof(uint32_t)
-                                                          options:MTLResourceStorageModeShared];
+    id<MTLBuffer> overlap = buffer(count_ * sizeof(float));
+    id<MTLBuffer> color = buffer(count_ * sizeof(float));
+    id<MTLBuffer> poses = buffer(count_ * 12 * sizeof(float));
+    id<MTLBuffer> evaluations = buffer(count_ * sizeof(uint32_t));
     uint32_t n_query = query.n_atoms_;
     run(^(id<MTLComputeCommandEncoder> encoder) {
       [encoder setBuffer:query.atoms_ offset:0 atIndex:0];
@@ -171,8 +170,10 @@ class Shapes {
       [encoder setBuffer:poses offset:0 atIndex:6];
       [encoder setBuffer:evaluations offset:0 atIndex:7];
       dispatch_simdgroups(encoder, gpu().overlay, count_);
+      fixed_pose(encoder, gpu().fixed_pose_color, query.features_, query.n_features_, features_,
+                 feature_offsets_, poses, color);
     });
-    return {to_numpy(overlap, {count_}), to_numpy(poses, {count_, 3, 4}),
+    return {to_numpy(overlap, {count_}), to_numpy(color, {count_}), to_numpy(poses, {count_, 3, 4}),
             to_numpy<uint32_t>(evaluations, {count_})};
   }
 
