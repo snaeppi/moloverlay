@@ -93,6 +93,25 @@ kernel void self_color(device const float4 *features [[buffer(0)]],
   if (lane == 0) out[k] = sum;
 }
 
+kernel void fixed_pose_color(constant float4 *query [[buffer(0)]],
+                             constant uint &n_query [[buffer(1)]],
+                             device const float4 *features [[buffer(2)]],
+                             device const uint *offsets [[buffer(3)]],
+                             device const Pose *poses [[buffer(4)]],
+                             device float *out [[buffer(5)]],
+                             uint gid [[thread_position_in_grid]],
+                             uint lane [[thread_index_in_simdgroup]]) {
+  uint k = gid / 32;
+  const Pose pose = poses[k];
+  float sum = 0.0f;
+  for (uint i = offsets[k] + lane; i < offsets[k + 1]; i += 32) {
+    float4 moved = float4(apply(pose, features[i].xyz), features[i].w);
+    for (uint j = 0; j < n_query; ++j) sum += color_overlap(moved, query[j]);
+  }
+  sum = simd_sum(sum);
+  if (lane == 0) out[k] = sum;
+}
+
 // The rest of this file ports the shape-only search of pubchem-align3d
 // Neighbor_Conformers (shape_neighbor.cpp).
 
