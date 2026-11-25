@@ -206,7 +206,8 @@ struct Climb {
 // 7 * sizeof(float) bytes of the previous pose when it backs off a step, which
 // leaves a pose that does not match its score. This port restores all of it.
 inline Climb climb(constant float4 *query, uint n_query, device const float4 *atoms,
-                   uint begin, uint end, uint lane, Rigid at) {
+                   uint begin, uint end, uint lane, Rigid at, thread uint &evaluations) {
+  ++evaluations;
   Overlap start = overlap_gradient(query, n_query, atoms, begin, end, pose_of(at), lane);
   float overlap = start.value;
   Gradient old_g = start.grad;
@@ -237,6 +238,7 @@ inline Climb climb(constant float4 *query, uint n_query, device const float4 *at
         Pose moved = after(pose_of(step), pose_of(at));
         Rigid trial = rigid_of(moved);
         Overlap o = overlap_gradient(query, n_query, atoms, begin, end, moved, lane);
+        ++evaluations;
         overlap = o.value;
         g = o.grad;
         if (overlap > old_overlap) {
@@ -278,12 +280,14 @@ kernel void overlay(constant float4 *query [[buffer(0)]],
                     device const uchar *degenerate [[buffer(4)]],
                     device float *best_overlap [[buffer(5)]],
                     device Pose *best_pose [[buffer(6)]],
+                    device uint *evaluations [[buffer(7)]],
                     uint gid [[thread_position_in_grid]],
                     uint lane [[thread_index_in_simdgroup]]) {
   uint k = gid / 32;
   uint begin = offsets[k], end = offsets[k + 1];
   bool wide = degenerate[k];
   Climb best = {-1.0f, {float4(1, 0, 0, 0), float3(0)}};
+  uint count = 0;
   for (uint s = 0; s < (wide ? 16u : 4u); ++s) {
     Rigid start = {kStarts[s], float3(0)};
     if (!wide) {
@@ -291,17 +295,19 @@ kernel void overlay(constant float4 *query [[buffer(0)]],
       for (uint m = 0; m < 7; ++m) {
         Rigid nudged = {kNudged[s][m], float3(0)};
         float v = overlap_sum(query, n_query, atoms, begin, end, pose_of(nudged), lane);
+        ++count;
         if (v > top) {
           top = v;
           start = nudged;
         }
       }
     }
-    Climb c = climb(query, n_query, atoms, begin, end, lane, start);
+    Climb c = climb(query, n_query, atoms, begin, end, lane, start, count);
     if (c.overlap > best.overlap) best = c;
   }
   if (lane == 0) {
     best_overlap[k] = best.overlap;
     best_pose[k] = pose_of(best.at);
+    evaluations[k] = count;
   }
 }

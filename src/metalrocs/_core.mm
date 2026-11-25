@@ -3,7 +3,7 @@
 
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
-#include <nanobind/stl/pair.h>
+#include <nanobind/stl/tuple.h>
 #include <nanobind/stl/string.h>
 
 #include <cstdint>
@@ -68,19 +68,22 @@ using Atoms = nb::ndarray<const float, nb::numpy, nb::shape<-1, 4>, nb::c_contig
 using Offsets = nb::ndarray<const uint32_t, nb::numpy, nb::shape<-1>, nb::c_contig, nb::device::cpu>;
 using Poses = nb::ndarray<const float, nb::numpy, nb::shape<-1, 3, 4>, nb::c_contig, nb::device::cpu>;
 using Flags = nb::ndarray<const uint8_t, nb::numpy, nb::shape<-1>, nb::c_contig, nb::device::cpu>;
-using FloatArray = nb::ndarray<nb::numpy, float>;
+template <typename T>
+using Array = nb::ndarray<nb::numpy, T>;
+using FloatArray = Array<float>;
 
 id<MTLBuffer> upload(const void *data, size_t bytes) {
   return [gpu().device newBufferWithBytes:data length:bytes options:MTLResourceStorageModeShared];
 }
 
-FloatArray to_numpy(id<MTLBuffer> buffer, std::initializer_list<size_t> shape) {
+template <typename T = float>
+Array<T> to_numpy(id<MTLBuffer> buffer, std::initializer_list<size_t> shape) {
   size_t size = 1;
   for (size_t s : shape) size *= s;
-  float *data = new float[size];
-  std::memcpy(data, buffer.contents, size * sizeof(float));
-  nb::capsule owner(data, [](void *p) noexcept { delete[] static_cast<float *>(p); });
-  return FloatArray(data, shape, owner);
+  T *data = new T[size];
+  std::memcpy(data, buffer.contents, size * sizeof(T));
+  nb::capsule owner(data, [](void *p) noexcept { delete[] static_cast<T *>(p); });
+  return Array<T>(data, shape, owner);
 }
 
 void dispatch_simdgroups(id<MTLComputeCommandEncoder> encoder, id<MTLComputePipelineState> state,
@@ -144,13 +147,16 @@ class Shapes {
     return to_numpy(out, {count_});
   }
 
-  std::pair<FloatArray, FloatArray> overlay(const Shapes &query, Flags degenerate) const {
+  // Also returns how many times each conformer's overlap was evaluated.
+  std::tuple<FloatArray, FloatArray, Array<uint32_t>> overlay(const Shapes &query, Flags degenerate) const {
     if (degenerate.shape(0) != count_) throw std::invalid_argument("need one flag per conformer");
     id<MTLBuffer> flags = upload(degenerate.data(), degenerate.nbytes());
     id<MTLBuffer> overlap = [gpu().device newBufferWithLength:count_ * sizeof(float)
                                                       options:MTLResourceStorageModeShared];
     id<MTLBuffer> poses = [gpu().device newBufferWithLength:count_ * 12 * sizeof(float)
                                                     options:MTLResourceStorageModeShared];
+    id<MTLBuffer> evaluations = [gpu().device newBufferWithLength:count_ * sizeof(uint32_t)
+                                                          options:MTLResourceStorageModeShared];
     uint32_t n_query = query.n_atoms_;
     run(^(id<MTLComputeCommandEncoder> encoder) {
       [encoder setBuffer:query.atoms_ offset:0 atIndex:0];
@@ -160,9 +166,11 @@ class Shapes {
       [encoder setBuffer:flags offset:0 atIndex:4];
       [encoder setBuffer:overlap offset:0 atIndex:5];
       [encoder setBuffer:poses offset:0 atIndex:6];
+      [encoder setBuffer:evaluations offset:0 atIndex:7];
       dispatch_simdgroups(encoder, gpu().overlay, count_);
     });
-    return {to_numpy(overlap, {count_}), to_numpy(poses, {count_, 3, 4})};
+    return {to_numpy(overlap, {count_}), to_numpy(poses, {count_, 3, 4}),
+            to_numpy<uint32_t>(evaluations, {count_})};
   }
 
  private:

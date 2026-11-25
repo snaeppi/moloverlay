@@ -37,7 +37,7 @@ def overlay(query: ShapeSet, database: ShapeSet) -> Scores:
     """
     _check_query(query)
     degenerate = query.degenerate_axes[0] | database.degenerate_axes
-    overlap, pose = database._gpu.overlay(query._gpu, degenerate.astype(np.uint8))
+    overlap, pose, _ = database._gpu.overlay(query._gpu, degenerate.astype(np.uint8))
     moved = np.zeros((len(database), 4, 4))
     moved[:, :3] = pose
     moved[:, 3, 3] = 1
