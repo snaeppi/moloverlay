@@ -4,13 +4,8 @@ import numpy as np
 from rdkit.Chem import rdShapeAlign
 
 import oracle
+from conftest import shape_only
 from metalrocs import ShapeSet
-
-
-def shape_options():
-    options = rdShapeAlign.ShapeInputOptions()
-    options.useColors = False
-    return options
 
 
 def test_oracle_matches_score_mol_on_many_pairs(mols):
@@ -20,7 +15,7 @@ def test_oracle_matches_score_mol_on_many_pairs(mols):
     for i, j in pairs:
         ours = oracle.tanimoto(oracle.input_atoms(shapes, i), oracle.input_atoms(shapes, j))
         theirs, _ = rdShapeAlign.ScoreMol(
-            mols[i], mols[j], shape_options(), shape_options(), 0, 0
+            mols[i], mols[j], shape_only(), shape_only(), 0, 0
         )
         errors.append(abs(ours - theirs))
     errors = np.array(errors)

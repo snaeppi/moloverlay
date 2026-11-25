@@ -69,3 +69,239 @@ kernel void fixed_pose_overlap(constant float4 *query [[buffer(0)]],
   float sum = overlap_sum(query, n_query, atoms, offsets[k], offsets[k + 1], poses[k], lane);
   if (lane == 0) out[k] = sum;
 }
+
+// The rest of this file ports the shape-only search of pubchem-align3d
+// Neighbor_Conformers (shape_neighbor.cpp). Names follow that source.
+
+constant uint kPreIters = 10;
+constant uint kPostIters = 30;
+
+constant float kH = 0.707106781187f;
+constant float4 kStarts[16] = {
+    {1, 0, 0, 0},   {0, 1, 0, 0},   {0, 0, 0, 1},   {0, 0, 1, 0},
+    {kH, -kH, 0, 0}, {kH, kH, 0, 0}, {0, 0, -kH, kH}, {0, 0, kH, kH},
+    {kH, 0, 0, -kH}, {0, kH, kH, 0}, {kH, 0, 0, kH}, {0, -kH, kH, 0},
+    {kH, 0, kH, 0}, {0, kH, 0, kH}, {0, -kH, 0, kH}, {kH, 0, -kH, 0},
+};
+
+constant float kA = 0.977659114061f;
+constant float kB = 0.210196709523f;
+constant float4 kNudged[4][7] = {
+    {{1, 0, 0, 0}, {kA, kB, 0, 0}, {kA, -kB, 0, 0}, {kA, 0, kB, 0}, {kA, 0, -kB, 0}, {kA, 0, 0, kB}, {kA, 0, 0, -kB}},
+    {{0, 1, 0, 0}, {kB, kA, 0, 0}, {kB, -kA, 0, 0}, {0, kA, kB, 0}, {0, kA, -kB, 0}, {0, kA, 0, kB}, {0, kA, 0, -kB}},
+    {{0, 0, 0, 1}, {kB, 0, 0, kA}, {kB, 0, 0, -kA}, {0, kB, 0, kA}, {0, -kB, 0, kA}, {0, 0, kB, kA}, {0, 0, -kB, kA}},
+    {{0, 0, 1, 0}, {kB, 0, kA, 0}, {kB, 0, -kA, 0}, {0, kB, kA, 0}, {0, -kB, kA, 0}, {0, 0, kA, kB}, {0, 0, kA, -kB}},
+};
+
+struct Rigid {
+  float4 q;  // w, x, y, z
+  float3 t;
+};
+
+struct Gradient {
+  float3 q;
+  float3 t;
+};
+
+struct Overlap {
+  float value;
+  Gradient grad;
+};
+
+inline Pose pose_of(Rigid r) {
+  float w = r.q.x, x = r.q.y, y = r.q.z, z = r.q.w;
+  Pose p;
+  p.row[0] = float4(w * w + x * x - y * y - z * z, 2 * (x * y - w * z), 2 * (x * z + w * y), r.t.x);
+  p.row[1] = float4(2 * (x * y + w * z), w * w - x * x + y * y - z * z, 2 * (y * z - w * x), r.t.y);
+  p.row[2] = float4(2 * (x * z - w * y), 2 * (y * z + w * x), w * w - x * x - y * y + z * z, r.t.z);
+  return p;
+}
+
+inline Pose after(Pose a, Pose b) {
+  Pose p;
+  for (int i = 0; i < 3; ++i)
+    p.row[i] = a.row[i].x * b.row[0] + a.row[i].y * b.row[1] + a.row[i].z * b.row[2] +
+               float4(0, 0, 0, a.row[i].w);
+  return p;
+}
+
+inline Rigid rigid_of(Pose m) {
+  float m0 = m.row[0].x, m1 = m.row[0].y, m2 = m.row[0].z;
+  float m3 = m.row[1].x, m4 = m.row[1].y, m5 = m.row[1].z;
+  float m6 = m.row[2].x, m7 = m.row[2].y, m8 = m.row[2].z;
+  float trace = 1 + m0 + m4 + m8;
+  float4 q;
+  if (trace > 0.00001f) {
+    float s = 2 * sqrt(trace);
+    q = float4(0.25f * s, (m7 - m5) / s, (m2 - m6) / s, (m3 - m1) / s);
+  } else if (m0 > m4 && m0 > m8) {
+    float s = 2 * sqrt(1 + m0 - m4 - m8);
+    q = float4((m7 - m5) / s, 0.25f * s, (m3 + m1) / s, (m2 + m6) / s);
+  } else if (m4 > m8) {
+    float s = 2 * sqrt(1 + m4 - m0 - m8);
+    q = float4((m2 - m6) / s, (m3 + m1) / s, 0.25f * s, (m7 + m5) / s);
+  } else {
+    float s = 2 * sqrt(1 + m8 - m0 - m4);
+    q = float4((m3 - m1) / s, (m2 + m6) / s, (m7 + m5) / s, 0.25f * s);
+  }
+  return {normalize(q), float3(m.row[0].w, m.row[1].w, m.row[2].w)};
+}
+
+// ComputeOverlapAndAnalyticGradient. The gradient is of minus the overlap, which is
+// why the step sizes are negative.
+inline Overlap overlap_gradient(constant float4 *query, uint n_query,
+                                device const float4 *atoms, uint begin, uint end,
+                                const Pose pose, uint lane) {
+  float value = 0.0f;
+  float3 dq = 0.0f, dt = 0.0f;
+  for (uint i = begin + lane; i < end; i += 32) {
+    float4 a = float4(apply(pose, atoms[i].xyz), atoms[i].w);
+    float3 pull = 0.0f;
+    for (uint j = 0; j < n_query; ++j) {
+      float4 b = query[j];
+      float v = pair_overlap(a, b);
+      value += v;
+      pull += (b.xyz - a.xyz) * (-2.0f * a.w * b.w / (a.w + b.w) * v);
+    }
+    dq += 2.0f * cross(a.xyz, pull);
+    dt += pull;
+  }
+  float4 head = simd_sum(float4(value, dq));
+  return {head.x, {head.yzw, simd_sum(dt)}};
+}
+
+inline float max_abs(float3 v) { return max(max(abs(v.x), abs(v.y)), abs(v.z)); }
+
+inline float3 clamp_step(float3 step, float limit) {
+  float largest = max_abs(step);
+  return largest > limit ? select(step, step * (limit / largest), abs(step) > limit) : step;
+}
+
+inline float3 bracket(float3 now, float3 before, float3 g, float3 old_g, float size) {
+  float3 step = (now * abs(old_g) + before * abs(g)) / (abs(old_g) + abs(g)) - now;
+  float3 limit = size * g;
+  return select(step, step * abs(limit / step), abs(step) > abs(limit));
+}
+
+inline float3 first_step(float3 now, float3 before, float3 g, float3 old_g, float size) {
+  return select(size * g, bracket(now, before, g, old_g, size), signbit(g) != signbit(old_g));
+}
+
+inline float3 retry_step(float3 step, float3 now, float3 before, float3 g, float3 old_g,
+                         float size, float fraction, float floor, float cap) {
+  float3 delta = g * (step / (old_g - g));
+  delta = select(delta, delta * (cap / abs(delta)),
+                 abs(delta) > abs(step * fraction) && abs(delta) > floor);
+  float3 next = select(step + delta, step + size * g, abs(g) > abs(old_g));
+  next = select(next, size * g, abs(g) < 1.0f);
+  return select(next, bracket(now, before, g, old_g, size), signbit(g) != signbit(old_g));
+}
+
+struct Climb {
+  float overlap;
+  Rigid at;
+};
+
+// One start pose through both optimizer cycles. pubchem-align3d restores only
+// 7 * sizeof(float) bytes of the previous pose when it backs off a step, which
+// leaves a pose that does not match its score. This port restores all of it.
+inline Climb climb(constant float4 *query, uint n_query, device const float4 *atoms,
+                   uint begin, uint end, uint lane, Rigid at) {
+  Overlap start = overlap_gradient(query, n_query, atoms, begin, end, pose_of(at), lane);
+  float overlap = start.value;
+  Gradient old_g = start.grad;
+  Rigid before = at;
+  float qsize = -0.001f, tsize = -0.01f;
+
+  for (uint cycle = 0; cycle < 2; ++cycle) {
+    Gradient g = old_g;
+    uint first = cycle == 0 ? 0 : kPreIters;
+    uint last = cycle == 0 ? kPreIters : kPreIters + kPostIters;
+    for (uint iter = first; iter < last; ++iter) {
+      float3 step_q = iter == 0 ? qsize * g.q : first_step(at.q.yzw, before.q.yzw, g.q, old_g.q, qsize);
+      float3 step_t = iter == 0 ? tsize * g.t : first_step(at.t, before.t, g.t, old_g.t, tsize);
+      float old_overlap = overlap;
+      before = at;
+      old_g = g;
+
+      bool converged = false;
+      for (uint line = 0;; ++line) {
+        step_t = clamp_step(step_t, 0.5f);
+        step_q = clamp_step(step_q, 0.075f);
+        if (max_abs(step_q) < 0.0002f && max_abs(step_t) < 0.002f) {
+          overlap = 0.0f;
+          converged = true;
+          break;
+        }
+        Rigid step = {float4(sqrt(1.0f - dot(step_q, step_q)), step_q), step_t};
+        Pose moved = after(pose_of(step), pose_of(at));
+        Rigid trial = rigid_of(moved);
+        Overlap o = overlap_gradient(query, n_query, atoms, begin, end, moved, lane);
+        overlap = o.value;
+        g = o.grad;
+        if (overlap > old_overlap) {
+          at = trial;
+          break;
+        }
+        if (line == 2) {
+          step_q = 0.1f * qsize * old_g.q;
+          step_t = 0.1f * tsize * old_g.t;
+          qsize *= 0.5f;
+          tsize *= 0.5f;
+        } else if (line > 3) {
+          converged = true;
+          at = trial;
+          break;
+        } else {
+          step_q = retry_step(step_q, trial.q.yzw, before.q.yzw, g.q, old_g.q, qsize, 0.1f, 0.001f, 0.0005f);
+          // The reference scales translation retries by the quaternion step size too.
+          step_t = retry_step(step_t, trial.t, before.t, g.t, old_g.t, qsize, 0.5f, 0.01f, 0.005f);
+        }
+      }
+
+      if (converged || overlap - old_overlap < 0.002f) {
+        if (old_overlap > overlap) {
+          overlap = old_overlap;
+          at = before;
+        }
+        break;
+      }
+    }
+  }
+  return {overlap, at};
+}
+
+kernel void overlay(constant float4 *query [[buffer(0)]],
+                    constant uint &n_query [[buffer(1)]],
+                    device const float4 *atoms [[buffer(2)]],
+                    device const uint *offsets [[buffer(3)]],
+                    device const uchar *degenerate [[buffer(4)]],
+                    device float *best_overlap [[buffer(5)]],
+                    device Pose *best_pose [[buffer(6)]],
+                    uint gid [[thread_position_in_grid]],
+                    uint lane [[thread_index_in_simdgroup]]) {
+  uint k = gid / 32;
+  uint begin = offsets[k], end = offsets[k + 1];
+  bool wide = degenerate[k];
+  Climb best = {-1.0f, {float4(1, 0, 0, 0), float3(0)}};
+  for (uint s = 0; s < (wide ? 16u : 4u); ++s) {
+    Rigid start = {kStarts[s], float3(0)};
+    if (!wide) {
+      float top = -1.0f;
+      for (uint m = 0; m < 7; ++m) {
+        Rigid nudged = {kNudged[s][m], float3(0)};
+        float v = overlap_sum(query, n_query, atoms, begin, end, pose_of(nudged), lane);
+        if (v > top) {
+          top = v;
+          start = nudged;
+        }
+      }
+    }
+    Climb c = climb(query, n_query, atoms, begin, end, lane, start);
+    if (c.overlap > best.overlap) best = c;
+  }
+  if (lane == 0) {
+    best_overlap[k] = best.overlap;
+    best_pose[k] = pose_of(best.at);
+  }
+}

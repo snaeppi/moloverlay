@@ -29,6 +29,22 @@ def score(query: ShapeSet, database: ShapeSet) -> Scores:
     return Scores(_tanimoto(query, database, overlap), overlap, transform)
 
 
+def overlay(query: ShapeSet, database: ShapeSet) -> Scores:
+    """Find the pose of each database conformer that best overlays the query, shape only.
+
+    The search is RDKit ``rdShapeAlign.AlignShapes`` with its default iteration counts,
+    run on the GPU for every start pose.
+    """
+    _check_query(query)
+    degenerate = query.degenerate_axes[0] | database.degenerate_axes
+    overlap, pose = database._gpu.overlay(query._gpu, degenerate.astype(np.uint8))
+    moved = np.zeros((len(database), 4, 4))
+    moved[:, :3] = pose
+    moved[:, 3, 3] = 1
+    transform = query.frame[0].astype(np.float64) @ moved @ _inverse(database.frame)
+    return Scores(_tanimoto(query, database, overlap), overlap, transform.astype(np.float32))
+
+
 def _check_query(query: ShapeSet) -> None:
     if len(query) != 1:
         raise ValueError(f"query must hold one conformer, got {len(query)}")

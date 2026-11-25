@@ -3,6 +3,7 @@
 
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
+#include <nanobind/stl/pair.h>
 #include <nanobind/stl/string.h>
 
 #include <cstdint>
@@ -25,6 +26,7 @@ struct Gpu {
   id<MTLCommandQueue> queue;
   id<MTLComputePipelineState> self_overlap;
   id<MTLComputePipelineState> fixed_pose_overlap;
+  id<MTLComputePipelineState> overlay;
 };
 
 id<MTLComputePipelineState> pipeline(id<MTLDevice> device, id<MTLLibrary> library,
@@ -53,6 +55,7 @@ Gpu make_gpu() {
                              error.localizedDescription.UTF8String);
   gpu.self_overlap = pipeline(gpu.device, library, @"self_overlap");
   gpu.fixed_pose_overlap = pipeline(gpu.device, library, @"fixed_pose_overlap");
+  gpu.overlay = pipeline(gpu.device, library, @"overlay");
   return gpu;
 }
 
@@ -64,6 +67,7 @@ Gpu &gpu() {
 using Atoms = nb::ndarray<const float, nb::numpy, nb::shape<-1, 4>, nb::c_contig, nb::device::cpu>;
 using Offsets = nb::ndarray<const uint32_t, nb::numpy, nb::shape<-1>, nb::c_contig, nb::device::cpu>;
 using Poses = nb::ndarray<const float, nb::numpy, nb::shape<-1, 3, 4>, nb::c_contig, nb::device::cpu>;
+using Flags = nb::ndarray<const uint8_t, nb::numpy, nb::shape<-1>, nb::c_contig, nb::device::cpu>;
 using FloatArray = nb::ndarray<nb::numpy, float>;
 
 id<MTLBuffer> upload(const void *data, size_t bytes) {
@@ -140,6 +144,27 @@ class Shapes {
     return to_numpy(out, {count_});
   }
 
+  std::pair<FloatArray, FloatArray> overlay(const Shapes &query, Flags degenerate) const {
+    if (degenerate.shape(0) != count_) throw std::invalid_argument("need one flag per conformer");
+    id<MTLBuffer> flags = upload(degenerate.data(), degenerate.nbytes());
+    id<MTLBuffer> overlap = [gpu().device newBufferWithLength:count_ * sizeof(float)
+                                                      options:MTLResourceStorageModeShared];
+    id<MTLBuffer> poses = [gpu().device newBufferWithLength:count_ * 12 * sizeof(float)
+                                                    options:MTLResourceStorageModeShared];
+    uint32_t n_query = query.n_atoms_;
+    run(^(id<MTLComputeCommandEncoder> encoder) {
+      [encoder setBuffer:query.atoms_ offset:0 atIndex:0];
+      [encoder setBytes:&n_query length:sizeof(n_query) atIndex:1];
+      [encoder setBuffer:atoms_ offset:0 atIndex:2];
+      [encoder setBuffer:offsets_ offset:0 atIndex:3];
+      [encoder setBuffer:flags offset:0 atIndex:4];
+      [encoder setBuffer:overlap offset:0 atIndex:5];
+      [encoder setBuffer:poses offset:0 atIndex:6];
+      dispatch_simdgroups(encoder, gpu().overlay, count_);
+    });
+    return {to_numpy(overlap, {count_}), to_numpy(poses, {count_, 3, 4})};
+  }
+
  private:
   size_t count_;
   size_t n_atoms_;
@@ -154,5 +179,6 @@ NB_MODULE(_core, m) {
   nb::class_<Shapes>(m, "Shapes")
       .def(nb::init<Atoms, Offsets>())
       .def("self_overlap", &Shapes::self_overlap)
-      .def("score", &Shapes::score);
+      .def("score", &Shapes::score)
+      .def("overlay", &Shapes::overlay);
 }

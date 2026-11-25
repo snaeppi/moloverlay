@@ -4,13 +4,8 @@ from rdkit import Chem
 from rdkit.Chem import rdShapeAlign
 
 import oracle
+from conftest import embed, shape_only
 from metalrocs import ShapeSet
-
-
-def shape_options():
-    options = rdShapeAlign.ShapeInputOptions()
-    options.useColors = False
-    return options
 
 
 def test_element_without_radius_raises():
@@ -31,7 +26,7 @@ def test_matches_rdkit_prepared_shapes(mols):
     shapes = ShapeSet.from_rdkit(mols)
     for k in range(len(shapes)):
         mol = mols[shapes.mol_index[k]]
-        prepared = rdShapeAlign.PrepareConformer(mol, int(shapes.conf_id[k]), shape_options())
+        prepared = rdShapeAlign.PrepareConformer(mol, int(shapes.conf_id[k]), shape_only())
         atoms = shapes.atoms[shapes.offsets[k] : shapes.offsets[k + 1]]
         np.testing.assert_allclose(atoms[:, :3], np.reshape(prepared.coord, (-1, 3)), atol=1e-5)
         np.testing.assert_allclose(atoms[:, 3], prepared.alpha_vector, rtol=1e-6)
@@ -48,8 +43,6 @@ def test_frame_maps_back_to_input_coordinates(mols):
 
 
 def test_degenerate_axes_flags_spheres_and_discs_but_not_rods():
-    from conftest import embed
-
     # A sphere and a disc each have two near-equal principal second moments, so
     # pubchem-align3d gives them 16 start poses instead of 4. A rod gets 4.
     expected = {

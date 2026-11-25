@@ -5,13 +5,8 @@ import pytest
 from rdkit.Chem import rdShapeAlign
 
 import oracle
+from conftest import shape_only
 from metalrocs import ShapeSet, score
-
-
-def shape_options():
-    options = rdShapeAlign.ShapeInputOptions()
-    options.useColors = False
-    return options
 
 
 def test_score_matches_oracle_and_score_mol(mols):
@@ -24,7 +19,7 @@ def test_score_matches_oracle_and_score_mol(mols):
             j, conf = int(database.mol_index[k]), int(database.conf_id[k])
             expected = oracle.overlap(oracle.input_atoms(query, 0), oracle.input_atoms(database, k))
             overlap_error.append(abs(result.overlap[k] - expected) / expected)
-            theirs, _ = rdShapeAlign.ScoreMol(mols[i], mols[j], shape_options(), shape_options(), 0, conf)
+            theirs, _ = rdShapeAlign.ScoreMol(mols[i], mols[j], shape_only(), shape_only(), 0, conf)
             tanimoto_error.append(abs(result.shape_tanimoto[k] - theirs))
     overlap_error, tanimoto_error = np.array(overlap_error), np.array(tanimoto_error)
     print(

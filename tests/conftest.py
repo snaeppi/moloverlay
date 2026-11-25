@@ -1,6 +1,6 @@
 import pytest
 from rdkit import Chem
-from rdkit.Chem import AllChem
+from rdkit.Chem import AllChem, rdShapeAlign
 
 SMILES = [
     "CC(=O)Oc1ccccc1C(=O)O",
@@ -28,6 +28,12 @@ SMILES = [
     "CCOC(=O)C1=C(C)NC(C)=C(C1c1cccc(Cl)c1Cl)C(=O)OC",
     "C[Se]c1ccccc1",
 ]
+
+
+def shape_only():
+    options = rdShapeAlign.ShapeInputOptions()
+    options.useColors = False
+    return options
 
 
 def embed(smiles: str, n_confs: int, seed: int = 0xF00D):
