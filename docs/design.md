@@ -21,7 +21,12 @@ Color features, also called pharmacophore features, come in a later phase. They 
 
 The search follows pubchem-align3d. Each conformer moves into its inertial frame. The optimizer tries the same quaternion start poses and climbs the overlap gradient over a quaternion and a translation with the same step rules.
 
-metal-rocs makes one change. pubchem-align3d runs a short first phase on every start and then continues only the best starts. metal-rocs runs every start for the full iteration budget. So it runs every start that RDKit runs, for at least as many iterations, and a speed gap comes from the hardware and the parallel work, not from a cheaper search. Pruning starts is a later throughput experiment, measured against this baseline.
+metal-rocs makes two changes.
+
+- pubchem-align3d runs a short first phase on every start and then continues only the best starts. metal-rocs runs every start for the full iteration budget. So it runs every start that RDKit runs, for at least as many iterations, and a speed gap comes from the hardware and the parallel work, not from a cheaper search. Pruning starts is a later throughput experiment, measured against this baseline.
+- When a step fails, pubchem-align3d restores only `7 * sizeof(float)` bytes of the previous pose, which is stored as doubles. Its pose can then disagree with its score. metal-rocs restores the whole pose.
+
+On the benchmark set, 99.99% of pairs land within 0.02 of RDKit's Tanimoto, and the mean difference is 1e-5.
 
 ## Data shape
 
@@ -53,12 +58,14 @@ RDKit stays at the Python boundary. `ShapeSet.from_rdkit` reads molecules, picks
 
 ## GPU mapping
 
-One SIMD group of 32 lanes optimizes one pair of a database conformer and a start pose.
+One SIMD group of 32 lanes searches one database conformer. It climbs from each start pose in turn and keeps the best.
 
 - Query atoms sit in `constant` memory, so every lane reads them through the broadcast cache.
 - Lane `l` takes database atoms `l`, `l + 32`, and so on, which keeps database reads contiguous. Each lane loops over all query atoms.
 - Each lane sums the overlap and its 7-component gradient. `simd_sum` reduces the sums, and every lane receives the same totals.
 - Every lane applies the same optimizer step, so the kernel needs no threadgroup barriers.
+
+Each lane holds one database atom, so a conformer with 16 heavy atoms leaves half the lanes idle. The benchmark measures the cost. Throughput in occupied lane slots stays flat as the share of busy lanes changes, so an idle lane costs as much as a busy one. On the benchmark database, 52% of lane slots do useful work.
 
 The Metal source is embedded in the extension and compiled at first use. Building a wheel needs no Metal toolchain.
 
@@ -72,12 +79,12 @@ Each check uses a real oracle, never a value the code under test computed.
 | GPU arithmetic | NumPy float64 overlap | Relative error under `1e-4` |
 | Self overlay | A rotated, shifted copy of the query | Tanimoto above `0.999` |
 | Transform | `ScoreMol` on the database conformer moved by `transform` | Equals the reported Tanimoto within `1e-3` |
-| Search quality | RDKit `rdShapeAlign.AlignMol`, shape only | Reported in the benchmark, with the share of pairs within `0.02` |
+| Search quality | RDKit `rdShapeAlign.AlignShapes`, shape only | 98% of test pairs within `1e-4`, 99% no lower than RDKit minus `1e-3`. The benchmark reports the share within `0.02`. |
 
 ## Roadmap
 
 1. Setup slice: shape-only overlay, tests, and the first benchmark against RDKit.
 2. Color features and TanimotoCombo.
-3. Throughput: start pruning, occupancy, query batching, and half precision where accuracy allows.
+3. Throughput: lane occupancy first, because half the lane slots idle today. Then start pruning, query batching, and half precision where accuracy allows.
 4. Wheels. Verification runs locally on a Metal-capable Mac, because the tests and the benchmark need a real GPU. Hosted CI is deferred.
 5. Virtual screening enrichment against RDKit on a public benchmark set.
