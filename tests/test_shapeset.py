@@ -33,6 +33,44 @@ def test_matches_rdkit_prepared_shapes(mols):
         assert shapes.self_overlap[k] == pytest.approx(prepared.sov, rel=1e-5)
 
 
+def test_features_match_rdkit_prepared_shapes(mols):
+    shapes = ShapeSet.from_rdkit(mols)
+    xyz_error, color_error = [], []
+    for k in range(len(shapes)):
+        mol = mols[shapes.mol_index[k]]
+        prepared = rdShapeAlign.PrepareConformer(mol, int(shapes.conf_id[k]))
+        n_atoms = shapes.offsets[k + 1] - shapes.offsets[k]
+        features = shapes.features[shapes.feature_offsets[k] : shapes.feature_offsets[k + 1]]
+        expected = np.reshape(prepared.coord, (-1, 3))[n_atoms:]
+        assert features[:, 3].tolist() == list(prepared.atom_type_vector)[n_atoms:]
+        xyz_error.append(np.abs(features[:, :3] - expected).max())
+        color_error.append(abs(shapes.self_color[k] - prepared.sof) / prepared.sof)
+    print(
+        f"\n{len(shapes)} conformers, {len(shapes.features)} features, feature xyz max |delta| {max(xyz_error):.2e},"
+        f" self color max rel error {max(color_error):.2e}"
+    )
+    assert max(xyz_error) < 1e-5
+    assert max(color_error) < 1e-4
+
+
+def test_features_cover_every_family(mols):
+    shapes = ShapeSet.from_rdkit(mols)
+    ours = np.bincount(shapes.features[:, 3].astype(int), minlength=6)
+    theirs = np.zeros(6, dtype=int)
+    for k in range(len(shapes)):
+        prepared = rdShapeAlign.PrepareConformer(mols[shapes.mol_index[k]], int(shapes.conf_id[k]))
+        theirs += np.bincount(list(prepared.atom_type_vector), minlength=6)
+    assert ours[1:].tolist() == theirs[1:].tolist()
+    assert all(ours[1:] > 0)
+
+
+def test_color_false_reads_no_features(mols):
+    shapes = ShapeSet.from_rdkit(mols, color=False)
+    assert shapes.features.shape == (0, 4)
+    assert shapes.feature_offsets.tolist() == [0] * (len(shapes) + 1)
+    assert shapes.self_color.tolist() == [0.0] * len(shapes)
+
+
 def test_frame_maps_back_to_input_coordinates(mols):
     shapes = ShapeSet.from_rdkit(mols)
     for k in range(len(shapes)):
@@ -51,5 +89,5 @@ def test_degenerate_axes_flags_spheres_and_discs_but_not_rods():
         "CCCCCCCCCC(=O)O": False,
     }
     for smiles, degenerate in expected.items():
-        shapes = ShapeSet.from_rdkit([embed(smiles, 3)])
+        shapes = ShapeSet.from_rdkit([embed(smiles, 3)], color=False)
         assert shapes.degenerate_axes.tolist() == [degenerate] * 3, smiles
