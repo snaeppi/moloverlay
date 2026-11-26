@@ -122,4 +122,5 @@ def _scores_batch(queries: ShapeSet, database: ShapeSet, overlap, color, transfo
 def _tanimoto_batch(query_self: np.ndarray, database_self: np.ndarray, overlap: np.ndarray) -> np.ndarray:
     overlap = overlap.astype(np.float64)
     union = query_self[:, None].astype(np.float64) + database_self[None, :].astype(np.float64) - overlap
-    return np.divide(overlap, union, out=np.zeros_like(overlap), where=union > 0).astype(np.float32)
+    tanimoto = np.divide(overlap, union, out=np.zeros_like(overlap), where=union > 0)
+    return np.clip(tanimoto, 0.0, 1.0).astype(np.float32)

@@ -117,6 +117,7 @@ kernel void fixed_pose_overlap(device const float4 *query_atoms [[buffer(0)]],
                                uint2 gid [[thread_position_in_grid]],
                                uint lane [[thread_index_in_simdgroup]]) {
   uint k = gid.x / 32, q = gid.y;
+  if (k >= n_db) return;
   ulong idx = ulong(q) * ulong(n_db) + ulong(k);
   uint q_begin = query_offsets[q], n_query = query_offsets[q + 1] - q_begin;
   Lanes lanes = atom_per_lane(offsets[k + 1] - offsets[k], n_query, lane);
@@ -150,6 +151,7 @@ kernel void fixed_pose_color(device const float4 *query_features [[buffer(0)]],
                              uint2 gid [[thread_position_in_grid]],
                              uint lane [[thread_index_in_simdgroup]]) {
   uint k = gid.x / 32, q = gid.y;
+  if (k >= n_db) return;
   ulong idx = ulong(q) * ulong(n_db) + ulong(k);
   const Pose pose = poses[idx];
   uint q_begin = query_offsets[q], q_end = query_offsets[q + 1];
@@ -403,6 +405,7 @@ kernel void overlay(device const float4 *query_atoms [[buffer(0)]],
                     uint group [[simdgroup_index_in_threadgroup]]) {
   threadgroup Kept kept[kSimdGroups][16];
   uint k = gid.x / 32, q = gid.y;
+  if (k >= n_db) return;
   ulong idx = ulong(q) * ulong(n_db) + ulong(k);
   uint q_begin = query_offsets[q], n_query = query_offsets[q + 1] - q_begin;
   device const float4 *q_atoms = query_atoms + q_begin;
