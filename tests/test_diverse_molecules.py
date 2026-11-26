@@ -170,6 +170,15 @@ def test_diverse_molecules_overlay_batch_matches_rdkit(diverse_mols):
     assert np.all((batch.shape_tanimoto >= 0.0) & (batch.shape_tanimoto <= 1.0))
     assert np.all((batch.color_tanimoto >= 0.0) & (batch.color_tanimoto <= 1.0))
 
+    raw_union = (
+        queries.self_overlap[:, None].astype(np.float64)
+        + database.self_overlap[None, :].astype(np.float64)
+        - batch.overlap.astype(np.float64)
+    )
+    raw_ratio = np.divide(batch.overlap, raw_union, out=np.zeros_like(raw_union), where=raw_union > 0)
+    assert raw_ratio.min() >= 0.0
+    assert raw_ratio.max() <= 1.0 + 1e-5
+
     for self_name in ("polybasic_peptide", "zwitterion"):
         qi = query_names.index(self_name)
         db_k = next(

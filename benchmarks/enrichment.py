@@ -198,7 +198,8 @@ def aggregate_molecule_max(
 
 
 def enrichment_metrics(scores: np.ndarray, is_active: np.ndarray) -> dict[str, float]:
-    order = sorted(range(len(scores)), key=lambda i: (-float(scores[i]), i))
+    tie_order = np.random.default_rng(SEED).permutation(len(scores))
+    order = sorted(range(len(scores)), key=lambda i: (-float(scores[i]), int(tie_order[i])))
     ranked = [(float(scores[i]), int(is_active[i])) for i in order]
     ef1, ef5 = Scoring.CalcEnrichment(ranked, 1, list(EF_FRACTIONS))
     return {
@@ -236,6 +237,7 @@ def compare_target(
     ours_mol = aggregate_molecule_max(ours_conf, mol_index, n_mols)
     theirs_mol = aggregate_molecule_max(theirs_conf, mol_index, n_mols)
 
+    conf_ids = np.array([c.GetId() for m in mols for c in m.GetConformers()], dtype=np.int32)
     metrics = {}
     conformer_agreement = {}
     for idx, name in enumerate(MEASURES):
@@ -257,6 +259,19 @@ def compare_target(
             upper = 1.0
         delta = a - b
         bad = int(np.sum(~np.isfinite(a) | (a < 0) | (a > upper)))
+        worst = np.argsort(-np.abs(delta), kind="stable")[:5]
+        top_outliers = [
+            {
+                "mol_index": int(mol_index[k]),
+                "conf_id": int(conf_ids[k]),
+                "is_active": bool(is_active[int(mol_index[k])]),
+                "smiles": Chem.MolToSmiles(Chem.RemoveHs(mols[int(mol_index[k])])),
+                "metal_rocs": float(a[k]),
+                "rdkit": float(b[k]),
+                "delta": float(delta[k]),
+            }
+            for k in worst
+        ]
         conformer_agreement[name] = {
             "pairs": len(delta),
             "mean_abs_error": float(np.abs(delta).mean()),
@@ -266,6 +281,7 @@ def compare_target(
             "min_delta": float(delta.min()),
             "max_delta": float(delta.max()),
             "bad_scores": bad,
+            "top_outliers": top_outliers,
         }
 
     return {
@@ -296,6 +312,10 @@ def run_self_test() -> None:
     assert abs(m_inv["roc_auc"] - 0.0) < 1e-12, m_inv
     assert m_inv["bedroc_20"] < 1e-6, m_inv
     assert m_inv["ef_1pct"] == 0.0 and m_inv["ef_5pct"] == 0.0, m_inv
+
+    tied = np.full(len(labels), 0.5)
+    m_tied = enrichment_metrics(tied, labels)
+    assert 0.40 <= m_tied["roc_auc"] <= 0.60, m_tied
 
     mixed_labels = np.zeros(200, dtype=np.int32)
     active_ranks = [0, 2, 5, 19, 30, 50, 80, 120, 150, 190]

@@ -13,18 +13,18 @@ fi
 
 TAG_OS="macosx_${MACOSX_DEPLOYMENT_TARGET/./_}_arm64"
 TMP_DIR="$(mktemp -d)"
+STAGE_DIR="$TMP_DIR/dist"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
-rm -rf "$OUT_DIR"
-mkdir -p "$OUT_DIR"
+mkdir -p "$STAGE_DIR"
 
 echo "Building sdist..."
-uv build --sdist --out-dir "$OUT_DIR"
-SDIST="$(ls -1 "$OUT_DIR"/*.tar.gz)"
+uv build --sdist --out-dir "$STAGE_DIR"
+SDIST="$(ls -1 "$STAGE_DIR"/*.tar.gz)"
 
 for py in "${PYTHONS[@]}"; do
   echo "Building wheel for Python $py (MACOSX_DEPLOYMENT_TARGET=$MACOSX_DEPLOYMENT_TARGET)..."
-  uv build --wheel --python "$py" --out-dir "$OUT_DIR"
+  uv build --wheel --python "$py" --out-dir "$STAGE_DIR"
 done
 
 echo "Verifying sdist contents and self-contained build..."
@@ -42,7 +42,7 @@ uv build --wheel --python "${PYTHONS[0]}" --out-dir "$TMP_DIR/sdist-wheel" "$SDI
 
 for py in "${PYTHONS[@]}"; do
   cp_tag="cp${py/./}"
-  WHL="$(ls -1 "$OUT_DIR"/metal_rocs-*-"${cp_tag}-${cp_tag}-${TAG_OS}".whl)"
+  WHL="$(ls -1 "$STAGE_DIR"/metal_rocs-*-"${cp_tag}-${cp_tag}-${TAG_OS}".whl)"
   echo "Verifying $WHL..."
 
   CONTENTS="$(unzip -Z1 "$WHL")"
@@ -98,4 +98,6 @@ for py in "${PYTHONS[@]}"; do
   )
 done
 
+mkdir -p "$OUT_DIR"
+cp "$STAGE_DIR"/metal_rocs-*.tar.gz "$STAGE_DIR"/metal_rocs-*.whl "$OUT_DIR/"
 echo "All wheels and sdist verified in $OUT_DIR"

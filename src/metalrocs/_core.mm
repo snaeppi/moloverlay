@@ -248,6 +248,7 @@ class Shapes {
 
 NB_MODULE(_core, m) {
   m.def("device_name", [] { return std::string(gpu().device.name.UTF8String); });
+  m.def("max_buffer_length", [] { return static_cast<size_t>(gpu().device.maxBufferLength); });
   nb::class_<Shapes>(m, "Shapes")
       .def(nb::init<Points, Offsets, Points, Offsets>())
       .def("self_overlap", &Shapes::self_overlap)

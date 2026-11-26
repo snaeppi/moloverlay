@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from metalrocs import _core
 from metalrocs._shapeset import ShapeSet
 
 
@@ -32,6 +33,7 @@ def score(query: ShapeSet, database: ShapeSet) -> Scores:
 
 def score_batch(queries: ShapeSet, database: ShapeSet) -> Scores:
     """Score every ``(query, database)`` conformer pair where each sits, returning shape ``(Q, N)``."""
+    _check_batch_size(queries, database)
     poses = _invert_rigid(queries.frame)[:, None] @ database.frame[None, :].astype(np.float64)
     overlap, color = database._gpu.score(
         queries._gpu, np.ascontiguousarray(poses[:, :, :3], dtype=np.float32)
@@ -75,6 +77,7 @@ def _search(query: ShapeSet, database: ShapeSet) -> tuple:
 
 
 def _search_batch(queries: ShapeSet, database: ShapeSet) -> tuple:
+    _check_batch_size(queries, database)
     return database._gpu.overlay(
         queries._gpu,
         queries.degenerate_axes.astype(np.uint8),
@@ -82,6 +85,15 @@ def _search_batch(queries: ShapeSet, database: ShapeSet) -> tuple:
         queries.self_overlap,
         database.self_overlap,
     )
+
+
+def _check_batch_size(queries: ShapeSet, database: ShapeSet) -> None:
+    poses_bytes = len(queries) * len(database) * 48
+    limit = _core.max_buffer_length()
+    if poses_bytes > limit:
+        raise ValueError(
+            f"batch pose buffer ({poses_bytes} bytes) exceeds Metal maxBufferLength ({limit} bytes)"
+        )
 
 
 def _check_query(query: ShapeSet) -> None:
