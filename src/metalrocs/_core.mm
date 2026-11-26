@@ -1,0 +1,191 @@
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+
+#include <nanobind/nanobind.h>
+#include <nanobind/ndarray.h>
+#include <nanobind/stl/tuple.h>
+#include <nanobind/stl/string.h>
+
+#include <cstdint>
+#include <cstring>
+#include <stdexcept>
+#include <string>
+
+namespace nb = nanobind;
+
+namespace {
+
+const char kKernelSource[] = {
+#embed "kernels.metal"
+    , 0};
+
+constexpr NSUInteger kSimdWidth = 32;
+
+struct Gpu {
+  id<MTLDevice> device;
+  id<MTLCommandQueue> queue;
+  id<MTLComputePipelineState> self_overlap;
+  id<MTLComputePipelineState> fixed_pose_overlap;
+  id<MTLComputePipelineState> overlay;
+};
+
+id<MTLComputePipelineState> pipeline(id<MTLDevice> device, id<MTLLibrary> library,
+                                     NSString *name) {
+  NSError *error = nil;
+  id<MTLFunction> function = [library newFunctionWithName:name];
+  id<MTLComputePipelineState> state = [device newComputePipelineStateWithFunction:function
+                                                                            error:&error];
+  if (!state)
+    throw std::runtime_error(std::string("pipeline failed: ") +
+                             error.localizedDescription.UTF8String);
+  return state;
+}
+
+Gpu make_gpu() {
+  Gpu gpu;
+  gpu.device = MTLCreateSystemDefaultDevice();
+  if (!gpu.device) throw std::runtime_error("no Metal device");
+  gpu.queue = [gpu.device newCommandQueue];
+  NSError *error = nil;
+  id<MTLLibrary> library = [gpu.device newLibraryWithSource:@(kKernelSource)
+                                                    options:nil
+                                                      error:&error];
+  if (!library)
+    throw std::runtime_error(std::string("Metal compile failed: ") +
+                             error.localizedDescription.UTF8String);
+  gpu.self_overlap = pipeline(gpu.device, library, @"self_overlap");
+  gpu.fixed_pose_overlap = pipeline(gpu.device, library, @"fixed_pose_overlap");
+  gpu.overlay = pipeline(gpu.device, library, @"overlay");
+  return gpu;
+}
+
+Gpu &gpu() {
+  static Gpu instance = make_gpu();
+  return instance;
+}
+
+using Atoms = nb::ndarray<const float, nb::numpy, nb::shape<-1, 4>, nb::c_contig, nb::device::cpu>;
+using Offsets = nb::ndarray<const uint32_t, nb::numpy, nb::shape<-1>, nb::c_contig, nb::device::cpu>;
+using Poses = nb::ndarray<const float, nb::numpy, nb::shape<-1, 3, 4>, nb::c_contig, nb::device::cpu>;
+using Flags = nb::ndarray<const uint8_t, nb::numpy, nb::shape<-1>, nb::c_contig, nb::device::cpu>;
+template <typename T>
+using Array = nb::ndarray<nb::numpy, T>;
+using FloatArray = Array<float>;
+
+id<MTLBuffer> upload(const void *data, size_t bytes) {
+  return [gpu().device newBufferWithBytes:data length:bytes options:MTLResourceStorageModeShared];
+}
+
+template <typename T = float>
+Array<T> to_numpy(id<MTLBuffer> buffer, std::initializer_list<size_t> shape) {
+  size_t size = 1;
+  for (size_t s : shape) size *= s;
+  T *data = new T[size];
+  std::memcpy(data, buffer.contents, size * sizeof(T));
+  nb::capsule owner(data, [](void *p) noexcept { delete[] static_cast<T *>(p); });
+  return Array<T>(data, shape, owner);
+}
+
+void dispatch_simdgroups(id<MTLComputeCommandEncoder> encoder, id<MTLComputePipelineState> state,
+                         NSUInteger groups) {
+  [encoder setComputePipelineState:state];
+  NSUInteger width = state.maxTotalThreadsPerThreadgroup / kSimdWidth * kSimdWidth;
+  [encoder dispatchThreads:MTLSizeMake(groups * kSimdWidth, 1, 1)
+      threadsPerThreadgroup:MTLSizeMake(width, 1, 1)];
+}
+
+void run(void (^encode)(id<MTLComputeCommandEncoder>)) {
+  id<MTLCommandBuffer> command = [gpu().queue commandBuffer];
+  id<MTLComputeCommandEncoder> encoder = [command computeCommandEncoder];
+  encode(encoder);
+  [encoder endEncoding];
+  [command commit];
+  {
+    nb::gil_scoped_release release;
+    [command waitUntilCompleted];
+  }
+  if (command.error)
+    throw std::runtime_error(std::string("GPU command failed: ") +
+                             command.error.localizedDescription.UTF8String);
+}
+
+class Shapes {
+ public:
+  Shapes(Atoms atoms, Offsets offsets)
+      : count_(offsets.shape(0) - 1),
+        n_atoms_(atoms.shape(0)),
+        atoms_(upload(atoms.data(), atoms.nbytes())),
+        offsets_(upload(offsets.data(), offsets.nbytes())) {}
+
+  FloatArray self_overlap() const {
+    id<MTLBuffer> out = [gpu().device newBufferWithLength:count_ * sizeof(float)
+                                                  options:MTLResourceStorageModeShared];
+    run(^(id<MTLComputeCommandEncoder> encoder) {
+      [encoder setBuffer:atoms_ offset:0 atIndex:0];
+      [encoder setBuffer:offsets_ offset:0 atIndex:1];
+      [encoder setBuffer:out offset:0 atIndex:2];
+      dispatch_simdgroups(encoder, gpu().self_overlap, count_);
+    });
+    return to_numpy(out, {count_});
+  }
+
+  FloatArray score(const Shapes &query, Poses poses) const {
+    if (poses.shape(0) != count_) throw std::invalid_argument("need one pose per conformer");
+    id<MTLBuffer> pose_buffer = upload(poses.data(), poses.nbytes());
+    id<MTLBuffer> out = [gpu().device newBufferWithLength:count_ * sizeof(float)
+                                                  options:MTLResourceStorageModeShared];
+    uint32_t n_query = query.n_atoms_;
+    run(^(id<MTLComputeCommandEncoder> encoder) {
+      [encoder setBuffer:query.atoms_ offset:0 atIndex:0];
+      [encoder setBytes:&n_query length:sizeof(n_query) atIndex:1];
+      [encoder setBuffer:atoms_ offset:0 atIndex:2];
+      [encoder setBuffer:offsets_ offset:0 atIndex:3];
+      [encoder setBuffer:pose_buffer offset:0 atIndex:4];
+      [encoder setBuffer:out offset:0 atIndex:5];
+      dispatch_simdgroups(encoder, gpu().fixed_pose_overlap, count_);
+    });
+    return to_numpy(out, {count_});
+  }
+
+  std::tuple<FloatArray, FloatArray, Array<uint32_t>> overlay(const Shapes &query, Flags degenerate) const {
+    if (degenerate.shape(0) != count_) throw std::invalid_argument("need one flag per conformer");
+    id<MTLBuffer> flags = upload(degenerate.data(), degenerate.nbytes());
+    id<MTLBuffer> overlap = [gpu().device newBufferWithLength:count_ * sizeof(float)
+                                                      options:MTLResourceStorageModeShared];
+    id<MTLBuffer> poses = [gpu().device newBufferWithLength:count_ * 12 * sizeof(float)
+                                                    options:MTLResourceStorageModeShared];
+    id<MTLBuffer> evaluations = [gpu().device newBufferWithLength:count_ * sizeof(uint32_t)
+                                                          options:MTLResourceStorageModeShared];
+    uint32_t n_query = query.n_atoms_;
+    run(^(id<MTLComputeCommandEncoder> encoder) {
+      [encoder setBuffer:query.atoms_ offset:0 atIndex:0];
+      [encoder setBytes:&n_query length:sizeof(n_query) atIndex:1];
+      [encoder setBuffer:atoms_ offset:0 atIndex:2];
+      [encoder setBuffer:offsets_ offset:0 atIndex:3];
+      [encoder setBuffer:flags offset:0 atIndex:4];
+      [encoder setBuffer:overlap offset:0 atIndex:5];
+      [encoder setBuffer:poses offset:0 atIndex:6];
+      [encoder setBuffer:evaluations offset:0 atIndex:7];
+      dispatch_simdgroups(encoder, gpu().overlay, count_);
+    });
+    return {to_numpy(overlap, {count_}), to_numpy(poses, {count_, 3, 4}),
+            to_numpy<uint32_t>(evaluations, {count_})};
+  }
+
+ private:
+  size_t count_;
+  size_t n_atoms_;
+  id<MTLBuffer> atoms_;
+  id<MTLBuffer> offsets_;
+};
+
+}
+
+NB_MODULE(_core, m) {
+  m.def("device_name", [] { return std::string(gpu().device.name.UTF8String); });
+  nb::class_<Shapes>(m, "Shapes")
+      .def(nb::init<Atoms, Offsets>())
+      .def("self_overlap", &Shapes::self_overlap)
+      .def("score", &Shapes::score)
+      .def("overlay", &Shapes::overlay);
+}
