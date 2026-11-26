@@ -78,13 +78,22 @@ using Array = nb::ndarray<nb::numpy, T>;
 using FloatArray = Array<float>;
 
 id<MTLBuffer> buffer(size_t bytes) {
-  return [gpu().device newBufferWithLength:bytes options:MTLResourceStorageModeShared];
+  if (bytes > gpu().device.maxBufferLength)
+    throw std::invalid_argument("batch buffer exceeds Metal maxBufferLength");
+  id<MTLBuffer> buf = [gpu().device newBufferWithLength:bytes options:MTLResourceStorageModeShared];
+  if (!buf) throw std::runtime_error("Metal buffer allocation failed");
+  return buf;
 }
 
 id<MTLBuffer> upload(const void *data, size_t bytes) {
   // Metal has no empty buffers, and a shape set read without colors has no features.
   if (bytes == 0) return buffer(sizeof(float) * 4);
-  return [gpu().device newBufferWithBytes:data length:bytes options:MTLResourceStorageModeShared];
+  if (bytes > gpu().device.maxBufferLength)
+    throw std::invalid_argument("batch buffer exceeds Metal maxBufferLength");
+  id<MTLBuffer> buf =
+      [gpu().device newBufferWithBytes:data length:bytes options:MTLResourceStorageModeShared];
+  if (!buf) throw std::runtime_error("Metal buffer upload failed");
+  return buf;
 }
 
 template <typename T = float>
@@ -239,6 +248,7 @@ class Shapes {
 
 NB_MODULE(_core, m) {
   m.def("device_name", [] { return std::string(gpu().device.name.UTF8String); });
+  m.def("max_buffer_length", [] { return static_cast<size_t>(gpu().device.maxBufferLength); });
   nb::class_<Shapes>(m, "Shapes")
       .def(nb::init<Points, Offsets, Points, Offsets>())
       .def("self_overlap", &Shapes::self_overlap)
