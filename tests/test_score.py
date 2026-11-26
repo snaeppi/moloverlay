@@ -4,7 +4,7 @@ from rdkit.Chem import rdShapeAlign
 
 import oracle
 from conftest import embed
-from metalrocs import ShapeSet, score
+from metalrocs import ShapeSet, overlay, score, score_batch
 
 
 def test_score_matches_oracle_and_score_mol(mols):
@@ -42,5 +42,40 @@ def test_color_is_zero_without_a_shared_feature_type():
 
 
 def test_query_with_several_conformers_is_rejected(mols):
+    queries = ShapeSet.from_rdkit(mols[:2], conf_ids=[0, 0])
+    database = ShapeSet.from_rdkit(mols[:1])
     with pytest.raises(ValueError):
-        score(ShapeSet.from_rdkit(mols[:2], conf_ids=[0, 0]), ShapeSet.from_rdkit(mols[:1]))
+        score(queries, database)
+    with pytest.raises(ValueError):
+        overlay(queries, database)
+
+
+def test_score_batch_matches_single_query_and_rdkit(mols):
+    database = ShapeSet.from_rdkit(mols)
+    single_q = ShapeSet.from_rdkit([mols[0]], conf_ids=[0])
+    single_batch = score_batch(single_q, database)
+    assert single_batch.shape_tanimoto.shape == (1, len(database))
+    assert single_batch.transform.shape == (1, len(database), 4, 4)
+    single = score(single_q, database)
+    np.testing.assert_array_equal(single_batch.shape_tanimoto[0], single.shape_tanimoto)
+    np.testing.assert_array_equal(single_batch.color_tanimoto[0], single.color_tanimoto)
+    np.testing.assert_array_equal(single_batch.overlap[0], single.overlap)
+
+    queries = ShapeSet.from_rdkit(mols[:5], conf_ids=[0] * 5)
+    batch = score_batch(queries, database)
+    assert batch.shape_tanimoto.shape == (5, len(database))
+    assert batch.color_tanimoto.shape == (5, len(database))
+    assert batch.overlap.shape == (5, len(database))
+    assert batch.transform.shape == (5, len(database), 4, 4)
+    colors = rdShapeAlign.ShapeInputOptions()
+    for q in range(5):
+        ref = score(ShapeSet.from_rdkit([mols[q]], conf_ids=[0]), database)
+        np.testing.assert_array_equal(batch.shape_tanimoto[q], ref.shape_tanimoto)
+        np.testing.assert_array_equal(batch.color_tanimoto[q], ref.color_tanimoto)
+        np.testing.assert_array_equal(batch.overlap[q], ref.overlap)
+        np.testing.assert_array_equal(batch.transform[q], ref.transform)
+        for k in range(len(database)):
+            j, conf = int(database.mol_index[k]), int(database.conf_id[k])
+            shape, color = rdShapeAlign.ScoreMol(mols[q], mols[j], colors, colors, 0, conf)
+            assert abs(batch.shape_tanimoto[q, k] - shape) < 1e-4
+            assert abs(batch.color_tanimoto[q, k] - color) < 1e-4
