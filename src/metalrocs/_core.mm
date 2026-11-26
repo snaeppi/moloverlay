@@ -72,6 +72,7 @@ using Points = nb::ndarray<const float, nb::numpy, nb::shape<-1, 4>, nb::c_conti
 using Offsets = nb::ndarray<const uint32_t, nb::numpy, nb::shape<-1>, nb::c_contig, nb::device::cpu>;
 using Poses = nb::ndarray<const float, nb::numpy, nb::shape<-1, 3, 4>, nb::c_contig, nb::device::cpu>;
 using Flags = nb::ndarray<const uint8_t, nb::numpy, nb::shape<-1>, nb::c_contig, nb::device::cpu>;
+using Values = nb::ndarray<const float, nb::numpy, nb::shape<-1>, nb::c_contig, nb::device::cpu>;
 template <typename T>
 using Array = nb::ndarray<nb::numpy, T>;
 using FloatArray = Array<float>;
@@ -152,9 +153,11 @@ class Shapes {
   }
 
   std::tuple<FloatArray, FloatArray, FloatArray, Array<uint32_t>, Array<uint32_t>> overlay(
-      const Shapes &query, Flags degenerate) const {
+      const Shapes &query, Flags degenerate, Values self_sum) const {
     if (degenerate.shape(0) != count_) throw std::invalid_argument("need one flag per conformer");
+    if (self_sum.shape(0) != count_) throw std::invalid_argument("need one self overlap sum per conformer");
     id<MTLBuffer> flags = upload(degenerate.data(), degenerate.nbytes());
+    id<MTLBuffer> sums = upload(self_sum.data(), self_sum.nbytes());
     id<MTLBuffer> overlap = buffer(count_ * sizeof(float));
     id<MTLBuffer> color = buffer(count_ * sizeof(float));
     id<MTLBuffer> poses = buffer(count_ * 12 * sizeof(float));
@@ -167,10 +170,11 @@ class Shapes {
       [encoder setBuffer:atoms_ offset:0 atIndex:2];
       [encoder setBuffer:offsets_ offset:0 atIndex:3];
       [encoder setBuffer:flags offset:0 atIndex:4];
-      [encoder setBuffer:overlap offset:0 atIndex:5];
-      [encoder setBuffer:poses offset:0 atIndex:6];
-      [encoder setBuffer:evaluations offset:0 atIndex:7];
-      [encoder setBuffer:steps offset:0 atIndex:8];
+      [encoder setBuffer:sums offset:0 atIndex:5];
+      [encoder setBuffer:overlap offset:0 atIndex:6];
+      [encoder setBuffer:poses offset:0 atIndex:7];
+      [encoder setBuffer:evaluations offset:0 atIndex:8];
+      [encoder setBuffer:steps offset:0 atIndex:9];
       dispatch_simdgroups(encoder, gpu().overlay, count_);
       fixed_pose(encoder, gpu().fixed_pose_color, query.features_, query.n_features_, features_,
                  feature_offsets_, poses, color);

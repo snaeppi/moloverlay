@@ -1,8 +1,11 @@
+import itertools
+
 import numpy as np
 from rdkit import Chem
 from rdkit.Chem import rdMolTransforms, rdShapeAlign
+from rdkit.Geometry import Point3D
 
-from conftest import shape_only
+from conftest import embed, shape_only
 from metalrocs import ShapeSet, overlay
 
 
@@ -32,6 +35,20 @@ def test_transform_reproduces_the_reported_score(mols):
             shape, color = rdShapeAlign.ScoreMol(mols[i], moved, colors, colors, 0, conf.GetId())
             assert abs(shape - result.shape_tanimoto[k]) < 1e-3
             assert abs(color - result.color_tanimoto[k]) < 1e-3
+
+
+def test_shapes_that_never_overlap_score_zero():
+    # Every probe atom sits 7 A from the probe's center, beyond the 4.5 A cutoff from any
+    # query atom at every start pose. pubchem-align3d prunes every start here.
+    probe = Chem.MolFromSmiles("C.C.C.C.C.C.C.C")
+    conf = Chem.Conformer(probe.GetNumAtoms())
+    for i, corner in enumerate(itertools.product([-4.05, 4.05], repeat=3)):
+        conf.SetAtomPosition(i, Point3D(*corner))
+    conf.Set3D(True)
+    probe.AddConformer(conf)
+    result = overlay(ShapeSet.from_rdkit([embed("CC", 1)], conf_ids=[0]), ShapeSet.from_rdkit([probe]))
+    assert result.shape_tanimoto.tolist() == [0.0]
+    assert np.isfinite(result.transform).all()
 
 
 def test_search_matches_rdkit_with_colors(mols):
