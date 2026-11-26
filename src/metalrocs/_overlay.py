@@ -9,12 +9,13 @@ from metalrocs._shapeset import ShapeSet
 
 @dataclass(frozen=True)
 class Scores:
-    """One row per database conformer.
+    """Scored rows for a database against one query or a query batch.
 
-    ``transform[k]`` maps database conformer ``k`` from its input coordinates
-    onto the query's input coordinates at the pose that was scored.
-    ``color_tanimoto[k]`` is the color Tanimoto at that pose, and 0 when the
-    two conformers share no feature type.
+    For single-query calls, arrays have leading shape ``(N,)``; for batch
+    calls, arrays have leading shape ``(Q, N)``. ``transform`` maps each
+    database conformer from its input coordinates onto the query's input
+    coordinates at the scored pose. ``color_tanimoto`` is the color Tanimoto
+    at that pose, and 0 when the two conformers share no feature type.
     """
 
     shape_tanimoto: np.ndarray
@@ -26,10 +27,19 @@ class Scores:
 def score(query: ShapeSet, database: ShapeSet) -> Scores:
     """Score each database conformer where it sits, the way RDKit ``ScoreMol`` does."""
     _check_query(query)
-    poses = _invert_rigid(query.frame[0]) @ database.frame.astype(np.float64)
-    overlap, color = database._gpu.score(query._gpu, np.ascontiguousarray(poses[:, :3], dtype=np.float32))
-    transform = np.broadcast_to(np.eye(4, dtype=np.float32), (len(database), 4, 4))
-    return _scores(query, database, overlap, color, transform)
+    return _first(score_batch(query, database))
+
+
+def score_batch(queries: ShapeSet, database: ShapeSet) -> Scores:
+    """Score every ``(query, database)`` conformer pair where each sits, returning shape ``(Q, N)``."""
+    poses = _invert_rigid(queries.frame)[:, None] @ database.frame[None, :].astype(np.float64)
+    overlap, color = database._gpu.score(
+        queries._gpu, np.ascontiguousarray(poses[:, :, :3], dtype=np.float32)
+    )
+    transform = np.broadcast_to(
+        np.eye(4, dtype=np.float32), (len(queries), len(database), 4, 4)
+    )
+    return _scores_batch(queries, database, overlap, color, transform)
 
 
 def overlay(query: ShapeSet, database: ShapeSet) -> Scores:
@@ -40,25 +50,54 @@ def overlay(query: ShapeSet, database: ShapeSet) -> Scores:
     scored at the best shape pose. That is what RDKit does with ``opt_param=1.0``, its
     default and the only setting metal-rocs supports.
     """
-    overlap, color, pose, *_ = _search(query, database)
-    moved = np.zeros((len(database), 4, 4))
-    moved[:, :3] = pose
-    moved[:, 3, 3] = 1
-    transform = query.frame[0].astype(np.float64) @ moved @ _invert_rigid(database.frame)
-    return _scores(query, database, overlap, color, transform.astype(np.float32))
+    _check_query(query)
+    return _first(overlay_batch(query, database))
+
+
+def overlay_batch(queries: ShapeSet, database: ShapeSet) -> Scores:
+    """Overlay ``queries`` onto ``database`` in one GPU dispatch, returning shape ``(Q, N)``."""
+    overlap, color, pose, *_ = _search_batch(queries, database)
+    moved = np.zeros((len(queries), len(database), 4, 4))
+    moved[:, :, :3] = pose
+    moved[:, :, 3, 3] = 1
+    transform = (
+        queries.frame[:, None].astype(np.float64)
+        @ moved
+        @ _invert_rigid(database.frame)[None, :]
+    )
+    return _scores_batch(queries, database, overlap, color, transform.astype(np.float32))
 
 
 def _search(query: ShapeSet, database: ShapeSet) -> tuple:
     """Best overlap, color overlap at that pose, pose, evaluations, and pair steps per lane, per conformer."""
     _check_query(query)
-    degenerate = query.degenerate_axes[0] | database.degenerate_axes
-    self_sum = np.float64(query.self_overlap[0]) + database.self_overlap
-    return database._gpu.overlay(query._gpu, degenerate.astype(np.uint8), self_sum.astype(np.float32))
+    return tuple(item[0] for item in _search_batch(query, database))
+
+
+def _search_batch(queries: ShapeSet, database: ShapeSet) -> tuple:
+    return database._gpu.overlay(
+        queries._gpu,
+        queries.degenerate_axes.astype(np.uint8),
+        database.degenerate_axes.astype(np.uint8),
+        queries.self_overlap,
+        database.self_overlap,
+    )
 
 
 def _check_query(query: ShapeSet) -> None:
     if len(query) != 1:
-        raise ValueError(f"query must hold one conformer, got {len(query)}")
+        raise ValueError(
+            f"query must hold one conformer, got {len(query)}; use overlay_batch or score_batch for multiple queries"
+        )
+
+
+def _first(scores: Scores) -> Scores:
+    return Scores(
+        shape_tanimoto=scores.shape_tanimoto[0],
+        color_tanimoto=scores.color_tanimoto[0],
+        overlap=scores.overlap[0],
+        transform=scores.transform[0],
+    )
 
 
 def _invert_rigid(frame: np.ndarray) -> np.ndarray:
@@ -71,16 +110,16 @@ def _invert_rigid(frame: np.ndarray) -> np.ndarray:
     return inverse
 
 
-def _scores(query: ShapeSet, database: ShapeSet, overlap, color, transform) -> Scores:
+def _scores_batch(queries: ShapeSet, database: ShapeSet, overlap, color, transform) -> Scores:
     return Scores(
-        shape_tanimoto=_tanimoto(query.self_overlap[0], database.self_overlap, overlap),
-        color_tanimoto=_tanimoto(query.self_color[0], database.self_color, color),
+        shape_tanimoto=_tanimoto_batch(queries.self_overlap, database.self_overlap, overlap),
+        color_tanimoto=_tanimoto_batch(queries.self_color, database.self_color, color),
         overlap=overlap,
         transform=transform,
     )
 
 
-def _tanimoto(query_self: float, database_self: np.ndarray, overlap: np.ndarray) -> np.ndarray:
+def _tanimoto_batch(query_self: np.ndarray, database_self: np.ndarray, overlap: np.ndarray) -> np.ndarray:
     overlap = overlap.astype(np.float64)
-    union = float(query_self) + database_self.astype(np.float64) - overlap
+    union = query_self[:, None].astype(np.float64) + database_self[None, :].astype(np.float64) - overlap
     return np.divide(overlap, union, out=np.zeros_like(overlap), where=union > 0).astype(np.float32)

@@ -6,7 +6,7 @@ from rdkit.Chem import rdMolTransforms, rdShapeAlign
 from rdkit.Geometry import Point3D
 
 from conftest import embed, shape_only
-from metalrocs import ShapeSet, overlay
+from metalrocs import ShapeSet, overlay, overlay_batch
 
 
 def test_self_overlay_recovers_a_moved_copy(mols):
@@ -97,3 +97,65 @@ def test_search_is_at_least_as_good_as_rdkit(mols):
     assert len(delta) >= 200
     assert matched >= 0.98
     assert not_worse >= 0.99
+
+
+def test_overlay_batch_matches_single_query_and_mixed_starts(mols):
+    mixed_mols = [
+        embed("c1ccccc1", 1),
+        embed("CCCCCCCCCC(=O)O", 1),
+        embed("ClC(Cl)(Cl)Cl", 1),
+        embed("CC(=O)Oc1ccccc1C(=O)O", 2),
+    ]
+    for use_color in (True, False):
+        queries = ShapeSet.from_rdkit(mixed_mols, color=use_color)
+        database = ShapeSet.from_rdkit(mols[:6], color=use_color)
+        assert queries.degenerate_axes.any() and (~queries.degenerate_axes).any()
+
+        one_q = ShapeSet.from_rdkit([mixed_mols[0]], conf_ids=[0], color=use_color)
+        one_batch = overlay_batch(one_q, database)
+        assert one_batch.shape_tanimoto.shape == (1, len(database))
+        assert one_batch.transform.shape == (1, len(database), 4, 4)
+
+        batch = overlay_batch(queries, database)
+        assert batch.shape_tanimoto.shape == (len(queries), len(database))
+        assert batch.color_tanimoto.shape == (len(queries), len(database))
+        assert batch.overlap.shape == (len(queries), len(database))
+        assert batch.transform.shape == (len(queries), len(database), 4, 4)
+
+        for q in range(len(queries)):
+            q_mol = mixed_mols[int(queries.mol_index[q])]
+            q_cid = int(queries.conf_id[q])
+            single = overlay(ShapeSet.from_rdkit([q_mol], conf_ids=[q_cid], color=use_color), database)
+            np.testing.assert_allclose(batch.shape_tanimoto[q], single.shape_tanimoto, atol=1e-6)
+            np.testing.assert_allclose(batch.color_tanimoto[q], single.color_tanimoto, atol=1e-6)
+            np.testing.assert_allclose(batch.overlap[q], single.overlap, atol=1e-5)
+            np.testing.assert_allclose(batch.transform[q], single.transform, atol=1e-5)
+
+
+def test_overlay_batch_transforms_and_rdkit_parity(mols):
+    query_indices = list(range(0, len(mols), 3))
+    queries = ShapeSet.from_rdkit([mols[i] for i in query_indices], conf_ids=[0] * len(query_indices))
+    database = ShapeSet.from_rdkit(mols)
+    batch = overlay_batch(queries, database)
+    assert batch.shape_tanimoto.shape == (len(query_indices), len(database))
+
+    colors = rdShapeAlign.ShapeInputOptions()
+    theirs = []
+    for row, qi in enumerate(query_indices):
+        reference = rdShapeAlign.PrepareConformer(mols[qi], 0)
+        for k in range(len(database)):
+            j, cid = int(database.mol_index[k]), int(database.conf_id[k])
+            moved = Chem.Mol(mols[j])
+            rdMolTransforms.TransformConformer(moved.GetConformer(cid), batch.transform[row, k].astype(np.float64))
+            shape, color = rdShapeAlign.ScoreMol(mols[qi], moved, colors, colors, 0, cid)
+            assert abs(shape - batch.shape_tanimoto[row, k]) < 1e-3
+            assert abs(color - batch.color_tanimoto[row, k]) < 1e-3
+            probe = rdShapeAlign.PrepareConformer(mols[j], cid)
+            theirs.append(rdShapeAlign.AlignShapes(reference, probe)[:2])
+
+    ours = np.column_stack([batch.shape_tanimoto.ravel(), batch.color_tanimoto.ravel()])
+    delta = ours - np.array(theirs)
+    matched = np.abs(delta) < 1e-4
+    assert matched[:, 0].mean() >= 0.98
+    assert matched[:, 1].mean() >= 0.95
+    assert np.mean(np.abs(delta[:, 1]) < 3e-3) >= 0.99
