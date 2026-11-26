@@ -54,4 +54,14 @@ uv run python benchmarks/run.py
 
 It takes about 4 minutes on an M4 Pro and writes `benchmarks/results/<date>-<chip>.json` and `.md`, adding `-2`, `-3`, and so on to the name when those files exist. The tests and the benchmark need a real GPU, so they run locally, not on hosted CI.
 
+### Wheels
+
+Build and verify `macosx_13_0_arm64` wheels for Python 3.11 to 3.14 and the source distribution into `dist/`:
+
+```sh
+./scripts/build-wheels.sh
+```
+
+Pass specific Python versions as arguments to build a subset, such as `./scripts/build-wheels.sh 3.13`. The script checks archive contents and `otool -L` dependencies, rebuilds a wheel from the source distribution, and tests each wheel in fresh virtual environments with and without RDKit.
+
 metal-rocs is MIT licensed. It ports the search from NCBI [pubchem-align3d](https://github.com/ncbi/pubchem-align3d), which is public domain. The atom radius table comes from RDKit `External/pubchem_shape/PubChemShape.cpp`, which is BSD-3 licensed.

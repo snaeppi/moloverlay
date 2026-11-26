@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+OUT_DIR="${OUT_DIR:-$ROOT/dist}"
+export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-13.0}"
+
+if [ "$#" -gt 0 ]; then
+  PYTHONS=("$@")
+else
+  PYTHONS=("3.11" "3.12" "3.13" "3.14")
+fi
+
+TAG_OS="macosx_${MACOSX_DEPLOYMENT_TARGET/./_}_arm64"
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
+
+rm -rf "$OUT_DIR"
+mkdir -p "$OUT_DIR"
+
+echo "Building sdist..."
+uv build --sdist --out-dir "$OUT_DIR"
+SDIST="$(ls -1 "$OUT_DIR"/*.tar.gz)"
+
+for py in "${PYTHONS[@]}"; do
+  echo "Building wheel for Python $py (MACOSX_DEPLOYMENT_TARGET=$MACOSX_DEPLOYMENT_TARGET)..."
+  uv build --wheel --python "$py" --out-dir "$OUT_DIR"
+done
+
+echo "Verifying sdist contents and self-contained build..."
+tar -tzf "$SDIST" | grep -q "CMakeLists.txt"
+tar -tzf "$SDIST" | grep -q "src/metalrocs/kernels.metal"
+tar -tzf "$SDIST" | grep -q "src/metalrocs/py.typed"
+if tar -tzf "$SDIST" | grep -qE '(^|/)(tests|benchmarks|\.venv)/'; then
+  echo "ERROR: sdist contains excluded directory" >&2
+  exit 1
+fi
+mkdir -p "$TMP_DIR/sdist-src" "$TMP_DIR/sdist-wheel"
+tar -xzf "$SDIST" -C "$TMP_DIR/sdist-src"
+SDIST_DIR="$(find "$TMP_DIR/sdist-src" -mindepth 1 -maxdepth 1 -type d)"
+uv build --wheel --python "${PYTHONS[0]}" --out-dir "$TMP_DIR/sdist-wheel" "$SDIST_DIR"
+
+for py in "${PYTHONS[@]}"; do
+  cp_tag="cp${py/./}"
+  WHL="$(ls -1 "$OUT_DIR"/metal_rocs-*-"${cp_tag}-${cp_tag}-${TAG_OS}".whl)"
+  echo "Verifying $WHL..."
+
+  CONTENTS="$(unzip -Z1 "$WHL")"
+  for required in "metalrocs/__init__.py" "metalrocs/_overlay.py" "metalrocs/_shapeset.py" "metalrocs/py.typed" "licenses/LICENSE"; do
+    echo "$CONTENTS" | grep -q "$required" || {
+      echo "ERROR: $WHL missing $required" >&2
+      exit 1
+    }
+  done
+  echo "$CONTENTS" | grep -qE '^metalrocs/_core\..*\.so$' || {
+    echo "ERROR: $WHL missing compiled _core extension" >&2
+    exit 1
+  }
+  if echo "$CONTENTS" | grep -qE '\.(mm|metal)$'; then
+    echo "ERROR: $WHL bundles C++/Metal source files" >&2
+    exit 1
+  fi
+
+  UNPACK="$TMP_DIR/unpack-$py"
+  mkdir -p "$UNPACK"
+  unzip -q "$WHL" -d "$UNPACK"
+  SO_FILE="$(ls -1 "$UNPACK"/metalrocs/_core.*.so)"
+
+  DEPS="$(otool -L "$SO_FILE" | tail -n +2 | awk '{print $1}')"
+  echo "$DEPS" | while IFS= read -r dep; do
+    case "$dep" in
+      /System/Library/Frameworks/*|/usr/lib/*) ;;
+      *)
+        echo "ERROR: non-system link dependency in $SO_FILE: $dep" >&2
+        exit 1
+        ;;
+    esac
+  done
+  vtool -show-build "$SO_FILE" | grep -q "minos $MACOSX_DEPLOYMENT_TARGET" || {
+    echo "ERROR: unexpected minos in $SO_FILE" >&2
+    exit 1
+  }
+
+  SMOKE_VENV="$TMP_DIR/venv-smoke-$py"
+  uv venv --python "$py" "$SMOKE_VENV"
+  uv pip install --python "$SMOKE_VENV/bin/python" "$WHL"
+  (
+    cd /tmp
+    "$SMOKE_VENV/bin/python" -c "import metalrocs; name = metalrocs.device_name(); assert name.startswith('Apple'), name; print('smoke OK:', name)"
+  )
+
+  TEST_VENV="$TMP_DIR/venv-test-$py"
+  uv venv --python "$py" "$TEST_VENV"
+  uv pip install --python "$TEST_VENV/bin/python" "${WHL}[rdkit]" "pytest>=8"
+  (
+    cd /tmp
+    "$TEST_VENV/bin/python" -m pytest -q "$ROOT/tests"
+  )
+done
+
+echo "All wheels and sdist verified in $OUT_DIR"
