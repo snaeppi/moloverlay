@@ -42,7 +42,7 @@ Color is more sensitive than shape to where the climb stops. The climb's last st
 
 ## Data shape
 
-A `ShapeSet` holds many conformers packed into flat arrays. A query is a `ShapeSet` with one conformer.
+A `ShapeSet` holds many conformers packed into flat arrays. A query is a `ShapeSet` with one conformer for `overlay` and `score`, or multiple conformers for `overlay_batch` and `score_batch`.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -63,7 +63,7 @@ A `ShapeSet` holds many conformers packed into flat arrays. A query is a `ShapeS
 
 The GPU copy of `atoms`, `features`, and their offsets lives in one C++ object that the `ShapeSet` creates once. `overlay` never uploads the database again, which matches how FastROCS keeps the database resident on the GPU.
 
-`overlay(query, database)` returns one row per database conformer.
+`overlay(query, database)` returns one row per database conformer, and `overlay_batch(queries, database)` returns `(Q, N)` arrays (`(Q, N, 4, 4)` for `transform`) for `Q` queries against `N` database conformers in a single GPU dispatch.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -76,15 +76,15 @@ RDKit stays at the Python boundary. `ShapeSet.from_rdkit` reads molecules, picks
 
 ## GPU mapping
 
-One SIMD group of 32 lanes searches one database conformer. It climbs from each start pose in turn and keeps the best.
+One SIMD group of 32 lanes searches one `(query, database)` conformer pair over a 2D dispatch of `(N * 32, Q, 1)` threads. It climbs from each start pose in turn and keeps the best.
 
-- Query atoms sit in `constant` memory.
+- Query atoms and offsets sit in `device` memory, indexed by `gid.y`. `fixed_pose_overlap` and `fixed_pose_color` use the same 2D dispatch.
 - The lanes share the atom pairs of the conformer. The query splits into `G` strided chunks, so a conformer with `n` atoms makes `n * G` units, one for each database atom and chunk. Lane `l` takes units `l`, `l + 32`, and so on. A unit moves its database atom by the current pose and pairs it with each query atom in its chunk.
 - `lanes_of` picks `G` for each conformer to make the fewest pair steps per lane, and counts the pose a unit applies as one more step. Against a 22-atom query, a conformer with 16 atoms takes `G = 2` and keeps all 32 lanes busy, one with 20 atoms takes `G = 3`, and one with 25 to 32 atoms takes `G = 1`, one atom per lane.
 - Each lane sums the overlap and its 7-component gradient over its units. `simd_sum` reduces the sums, and every lane receives the same totals.
 - Every lane applies the same optimizer step, so the kernel needs no threadgroup barriers.
 
-Lanes in different chunks read different query atoms, so their `constant` reads are not uniform. The benchmark measured no cost from it. The query in device memory ran as fast, and a copy in threadgroup memory ran 2 to 4% slower.
+Single-query kernels previously read query atoms from `constant` memory. Moving query atoms to `device` memory for 2D batching kept single-query `overlay` scores identical across all 44,970 NCI benchmark pairs (`0` differences). Earlier measurements on a single query showed `constant` and `device` query reads ran at the same speed, while copying query atoms into threadgroup memory ran 2 to 4% slower.
 
 Between the two cycles of the search, a SIMD group keeps the state of each of its up to 16 starts: pose, overlap, last gradient, and step sizes. Every lane holds the same state, so lane 0 writes it to threadgroup memory, packed into 64 bytes, and every lane reads it back for the second cycle. Each SIMD group has its own row, so a SIMD-group barrier orders the writes and the reads. A threadgroup holds two SIMD groups and 2 KB of that state.
 
@@ -95,7 +95,7 @@ The threadgroup size matters more with the stash than without it. The search wit
 - Lane `s` kept the state of start `s` in its registers, and `simd_shuffle` handed it to every lane. The tiled run went 1.031 times as fast in the default threadgroups and 1.034 to 1.037 times at 8 SIMD groups.
 - One loop over both cycles, with one call site for the climb instead of two, ran 1.022 times as fast where two call sites ran 1.031 times.
 
-Color has its own kernels, and the shape kernels do not know about it. After the search, `overlay` runs a fixed-pose color kernel in the same command buffer, at the poses the search wrote. It gives one SIMD group to each conformer, keeps query features in `constant` memory, and strides lanes over database features. Two features of different types contribute 0. `score` runs the same kernel at the poses it builds. With 6.5 features per conformer on the benchmark database, color does not change throughput beyond the run-to-run spread, so the color kernels do not split the query.
+Color has its own kernels, and the shape kernels do not know about it. After the search, `overlay` and `overlay_batch` run a fixed-pose color kernel in the same command buffer, at the poses the search wrote. It gives one SIMD group to each `(query, database)` pair, reads query features from `device` memory, and strides lanes over database features. Two features of different types contribute 0. `score` and `score_batch` run the same kernel at the poses they build. With 6.5 features per conformer on the benchmark database, color does not change throughput beyond the run-to-run spread, so the color kernels do not split the query.
 
 Before the split, each lane held one database atom, so a conformer with 16 heavy atoms left half the lanes idle, and an idle lane cost as much as a busy one. The split raises the share of lane slots that do useful work on the benchmark database from 52% to 88%. Measured run by run against one atom per lane, the search runs 1.27 times as fast on the benchmark database. In the benchmark report, the tiled row runs 1.29 times as fast, and the whole-database row, which runs between RDKit runs and spreads more, runs 1.22 times as fast. Conformers with 10 to 16 heavy atoms run 1.46 times as fast against the 22-atom query. Those with 25 to 32 atoms keep `G = 1` and run 2% slower for the new loop. Three other layouts lost.
 
@@ -103,7 +103,9 @@ Before the split, each lane held one database atom, so a conformer with 16 heavy
 - Inner loops padded to the same length on every lane ran 9% slower than the split.
 - Packing two conformers into one SIMD group, 16 lanes each, ran 10% slower than the split. The two searches run different numbers of evaluations, and the group waits for the longer one.
 
-`fixed_pose_overlap`, which `score` runs, keeps one atom per lane. It runs one evaluation per conformer, and picking `G` there cost more than it saved. With the split, `score` ran at 0.62 times its speed. `self_overlap` runs once when a set is read and keeps one atom per lane too.
+`fixed_pose_overlap`, which `score` and `score_batch` run, keeps one atom per lane. It runs one evaluation per conformer, and picking `G` there cost more than it saved. With the split, `score` ran at 0.62 times its speed. `self_overlap` runs once when a set is read and keeps one atom per lane too.
+
+A scratch Metal prototype also tested IEEE `half` (`binary16`) pair arithmetic against RDKit on both the 576 test pairs and the 44,970 NCI benchmark pairs. Using `half` in the 7-pose nudged start picker alone matched the `float32` baseline on the test pairs (100.0% shape and 97.4% color within `1e-4`) and scored 99.60% shape and 98.17% color within `1e-4` on the NCI pairs. Using `half` in the `climb` pair loop broke the parity bars because `half` quantization (about `1e-3` relative) exceeds the `0.002` stopping threshold in the line search. When Cycle 0 ran in `half` and Cycle 1 ran in `float32`, shape within `1e-4` fell to 83.5% on the test pairs (84.4% on NCI) and color within `1e-4` fell to 58.9% (65.0% on NCI). Even rescoring kept starts in `float32` before Cycle 1 left shape within `1e-4` at 94.4% on the test pairs (88.7% on NCI) and color at 57.8% (60.4% on NCI). Running both cycles in `half` with a final `float32` overlap rescore gave 68.6% shape and 21.7% color within `1e-4` on the test pairs (71.7% and 41.1% on NCI), though 99.96% shape and 99.56% color on NCI stayed within `0.02`. So `metal-rocs` keeps `float32` for the search, and the nudged-start change stays out until it can be timed on a quiet GPU.
 
 After the split, an evaluation costs a fixed part plus a part for each pair step. On the M4 Pro, the benchmark fits 3.5 ns plus 0.41 ns per pair step, in wall time over the evaluations of all conformers. The search before start pruning fits the same line on the same day. The fixed part is the work outside the pair loops, such as the search step and the sums across lanes, and every lane runs it. It is 44% of an evaluation for conformers with 10 to 16 heavy atoms, so it limits small conformers. The pair loop, bound by arithmetic, limits large ones.
 
@@ -123,11 +125,12 @@ Each check uses a real oracle, never a value the code under test computed.
 | Search quality | RDKit `rdShapeAlign.AlignShapes`, shape only | 98% of test pairs within `1e-4`, 99% no lower than RDKit minus `1e-3`. The benchmark reports the share within `0.02`. |
 | Search quality with colors | `AlignShapes` with default options | Shape within `1e-4` on 98% of test pairs. Color within `1e-4` on 95% and within `3e-3` on 99%. The search reaches 100% for shape and 97.4% for color. Color misses come from float32 rounding at the end of the climb, as the Search section explains. The color bars leave room for a change in the order of the float32 sums, which flips a different handful of pairs. |
 | Shapes that never overlap | A probe whose atoms sit beyond the 4.5 Å cutoff from the query at every start pose, so every overlap is 0 | Shape Tanimoto 0 and a finite transform, where pubchem-align3d drops every start |
+| Query batching | Single-query `score` and `overlay`, plus `ScoreMol` and `AlignShapes`, across mixed 4-start and 16-start queries | `(Q, N)` output shape for `Q >= 1`, `score_batch` exact against `score`, `overlay_batch` within `1e-6` of `overlay` and clearing the RDKit search bars |
 
 ## Roadmap
 
 1. Setup slice: shape-only overlay, tests, and the first benchmark against RDKit.
 2. Color features and TanimotoCombo, matching RDKit with its default options. Done for `opt_param = 1.0`, where color is scored at the best shape pose. Optimizing color during the search is not supported.
-3. Throughput. Lane occupancy is done. Lanes split the query, 88% of lane slots do useful work instead of 52%, and the search runs 1.27 times as fast on the benchmark database. Start pruning is done, with threadgroups of two SIMD groups. The search runs the starts and iterations RDKit runs, 207 evaluations per overlay instead of 213, and it runs 1.08 times as fast on the benchmark database, measured run by run. Next are query batching and half precision where accuracy allows.
+3. Throughput. Lane occupancy is done. Lanes split the query, 88% of lane slots do useful work instead of 52%, and the search runs 1.27 times as fast on the benchmark database. Start pruning is done, with threadgroups of two SIMD groups. The search runs the starts and iterations RDKit runs, 207 evaluations per overlay instead of 213, and it runs 1.08 times as fast on the benchmark database, measured run by run. Query batching is done via `overlay_batch` and `score_batch` on a 2D Metal dispatch. Half precision failed the RDKit parity bars inside `climb` in accuracy prototypes on the 576 test pairs and 44,970 NCI pairs. Using `half` only for the nudged start picker preserved parity and awaits quiet-machine timing.
 4. Wheels. Verification runs locally on a Metal-capable Mac, because the tests and the benchmark need a real GPU. Hosted CI is deferred.
 5. Virtual screening enrichment against RDKit on a public benchmark set.

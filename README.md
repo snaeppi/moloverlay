@@ -32,7 +32,7 @@ for k in combo.argsort()[::-1][:3]:
 	print(database.mol_index[k], database.conf_id[k], scores.shape_tanimoto[k], scores.color_tanimoto[k])
 ```
 
-`ShapeSet.from_rdkit` reads the heavy atoms and color features of every conformer and keeps them on the GPU. Pass `color=False` to read atoms only. `overlay` returns one row per database conformer, with its best `shape_tanimoto`, the `color_tanimoto` at that pose, its `overlap`, and the `transform` that moves it onto the query. Their sum is the TanimotoCombo score of FastROCS. `score` scores each conformer where it sits, as RDKit `ScoreMol` does.
+`ShapeSet.from_rdkit` reads the heavy atoms and color features of every conformer and keeps them on the GPU. Pass `color=False` to read atoms only. `overlay` takes a single-conformer query and returns one row per database conformer, with its best `shape_tanimoto`, the `color_tanimoto` at that pose, its `overlap`, and the `transform` that moves it onto the query. Their sum is the TanimotoCombo score of FastROCS. `overlay_batch` overlays a multi-conformer query `ShapeSet` in one GPU dispatch and returns `(Q, N)` arrays. `score` and `score_batch` score conformers where they sit, as RDKit `ScoreMol` does.
 
 [The design note](docs/design.md) explains the scoring model, the search, and how the work maps onto the GPU.
 
