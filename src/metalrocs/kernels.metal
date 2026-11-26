@@ -281,100 +281,128 @@ inline float3 retry_step(float3 step, float3 now, float3 before, float3 g, float
   return select(next, bracket(now, before, g, old_g, size), signbit(g) != signbit(old_g));
 }
 
-struct Climb {
+// The state one start carries from cycle 0 into cycle 1.
+struct Search {
   float overlap;
   Rigid at;
+  Gradient old_g;
+  float qsize, tsize;
 };
 
-inline Climb climb(constant float4 *query, uint n_query, device const float4 *atoms,
-                   uint begin, const Lanes lanes, Rigid at, thread uint &evaluations) {
-  ++evaluations;
-  Overlap start = overlap_gradient(query, n_query, atoms, begin, lanes, pose_of(at));
-  float overlap = start.value;
-  Gradient old_g = start.grad;
-  Rigid before = at;
-  float qsize = -0.001f, tsize = -0.01f;
-
-  for (uint cycle = 0; cycle < 2; ++cycle) {
-    Gradient g = old_g;
-    uint first = cycle == 0 ? 0 : kPreIters;
-    uint last = cycle == 0 ? kPreIters : kPreIters + kPostIters;
-    for (uint iter = first; iter < last; ++iter) {
-      float3 step_q = iter == 0 ? qsize * g.q : first_step(at.q.yzw, before.q.yzw, g.q, old_g.q, qsize);
-      float3 step_t = iter == 0 ? tsize * g.t : first_step(at.t, before.t, g.t, old_g.t, tsize);
-      float old_overlap = overlap;
-      before = at;
-      old_g = g;
-
-      bool converged = false;
-      for (uint line = 0;; ++line) {
-        step_t = clamp_step(step_t, 0.5f);
-        step_q = clamp_step(step_q, 0.075f);
-        if (max_abs(step_q) < 0.0002f && max_abs(step_t) < 0.002f) {
-          overlap = 0.0f;
-          converged = true;
-          break;
-        }
-        Rigid step = {float4(sqrt(1.0f - dot(step_q, step_q)), step_q), step_t};
-        Pose moved = after(pose_of(step), pose_of(at));
-        Rigid trial = rigid_of(moved);
-        Overlap o = overlap_gradient(query, n_query, atoms, begin, lanes, moved);
-        ++evaluations;
-        overlap = o.value;
-        g = o.grad;
-        if (overlap > old_overlap) {
-          at = trial;
-          break;
-        }
-        if (line == 2) {
-          step_q = 0.1f * qsize * old_g.q;
-          step_t = 0.1f * tsize * old_g.t;
-          qsize *= 0.5f;
-          tsize *= 0.5f;
-        } else if (line > 3) {
-          converged = true;
-          at = trial;
-          break;
-        } else {
-          step_q = retry_step(step_q, trial.q.yzw, before.q.yzw, g.q, old_g.q, qsize, 0.1f, 0.001f, 0.0005f);
-          // The reference scales translation retries by the quaternion step size too.
-          step_t = retry_step(step_t, trial.t, before.t, g.t, old_g.t, qsize, 0.5f, 0.01f, 0.005f);
-        }
-      }
-
-      if (converged || overlap - old_overlap < 0.002f) {
-        if (old_overlap > overlap) {
-          overlap = old_overlap;
-          at = before;
-        }
-        break;
-      }
-    }
-  }
-  return {overlap, at};
+inline float tanimoto(float overlap, float self_sum) {
+  return self_sum > overlap ? overlap / (self_sum - overlap) : 0.0f;
 }
 
-// Two SIMD groups per threadgroup. The dispatch takes the pipeline's maximum, so this sets the
-// threadgroup size. It ran faster than the default of 1,024 threads, most on short dispatches.
-[[max_total_threads_per_threadgroup(64)]]
+inline Search start_search(constant float4 *query, uint n_query, device const float4 *atoms,
+                           uint begin, const Lanes lanes, Rigid at, thread uint &evaluations) {
+  ++evaluations;
+  Overlap start = overlap_gradient(query, n_query, atoms, begin, lanes, pose_of(at));
+  return {start.value, at, start.grad, -0.001f, -0.01f};
+}
+
+// Runs iterations first to last - 1 of the climb, from where search stopped.
+inline Search climb(constant float4 *query, uint n_query, device const float4 *atoms,
+                    uint begin, const Lanes lanes, Search search, uint first, uint last,
+                    thread uint &evaluations) {
+  float overlap = search.overlap, qsize = search.qsize, tsize = search.tsize;
+  Rigid at = search.at, before = search.at;
+  Gradient old_g = search.old_g, g = search.old_g;
+  for (uint iter = first; iter < last; ++iter) {
+    float3 step_q = iter == 0 ? qsize * g.q : first_step(at.q.yzw, before.q.yzw, g.q, old_g.q, qsize);
+    float3 step_t = iter == 0 ? tsize * g.t : first_step(at.t, before.t, g.t, old_g.t, tsize);
+    float old_overlap = overlap;
+    before = at;
+    old_g = g;
+
+    bool converged = false;
+    for (uint line = 0;; ++line) {
+      step_t = clamp_step(step_t, 0.5f);
+      step_q = clamp_step(step_q, 0.075f);
+      if (max_abs(step_q) < 0.0002f && max_abs(step_t) < 0.002f) {
+        overlap = 0.0f;
+        converged = true;
+        break;
+      }
+      Rigid step = {float4(sqrt(1.0f - dot(step_q, step_q)), step_q), step_t};
+      Pose moved = after(pose_of(step), pose_of(at));
+      Rigid trial = rigid_of(moved);
+      Overlap o = overlap_gradient(query, n_query, atoms, begin, lanes, moved);
+      ++evaluations;
+      overlap = o.value;
+      g = o.grad;
+      if (overlap > old_overlap) {
+        at = trial;
+        break;
+      }
+      if (line == 2) {
+        step_q = 0.1f * qsize * old_g.q;
+        step_t = 0.1f * tsize * old_g.t;
+        qsize *= 0.5f;
+        tsize *= 0.5f;
+      } else if (line > 3) {
+        converged = true;
+        at = trial;
+        break;
+      } else {
+        step_q = retry_step(step_q, trial.q.yzw, before.q.yzw, g.q, old_g.q, qsize, 0.1f, 0.001f, 0.0005f);
+        // The reference scales translation retries by the quaternion step size too.
+        step_t = retry_step(step_t, trial.t, before.t, g.t, old_g.t, qsize, 0.5f, 0.01f, 0.005f);
+      }
+    }
+
+    if (converged || overlap - old_overlap < 0.002f) {
+      if (old_overlap > overlap) {
+        overlap = old_overlap;
+        at = before;
+      }
+      break;
+    }
+  }
+  return {overlap, at, old_g, qsize, tsize};
+}
+
+// A Search in four float4, 64 bytes of threadgroup memory instead of the padded 96.
+struct Kept {
+  float4 q, t, gq, gt;
+};
+
+inline Kept pack(Search s) {
+  return {s.at.q, float4(s.at.t, s.overlap), float4(s.old_g.q, s.qsize), float4(s.old_g.t, s.tsize)};
+}
+
+inline Search unpack(Kept k) {
+  return {k.t.w, {k.q, k.t.xyz}, {k.gq.xyz, k.gt.xyz}, k.gq.w, k.gt.w};
+}
+
+// SIMD groups per threadgroup. The dispatch takes the pipeline's maximum, so this sets the
+// threadgroup size, and each SIMD group keeps its starts in its own row of threadgroup memory.
+constant uint kSimdGroups = 2;
+
+[[max_total_threads_per_threadgroup(kSimdGroups * 32)]]
 kernel void overlay(constant float4 *query [[buffer(0)]],
                     constant uint &n_query [[buffer(1)]],
                     device const float4 *atoms [[buffer(2)]],
                     device const uint *offsets [[buffer(3)]],
                     device const uchar *degenerate [[buffer(4)]],
-                    device float *best_overlap [[buffer(5)]],
-                    device Pose *best_pose [[buffer(6)]],
-                    device uint *evaluations [[buffer(7)]],
-                    device uint *steps [[buffer(8)]],
+                    device const float *self_sum [[buffer(5)]],
+                    device float *best_overlap [[buffer(6)]],
+                    device Pose *best_pose [[buffer(7)]],
+                    device uint *evaluations [[buffer(8)]],
+                    device uint *steps [[buffer(9)]],
                     uint gid [[thread_position_in_grid]],
-                    uint lane [[thread_index_in_simdgroup]]) {
+                    uint lane [[thread_index_in_simdgroup]],
+                    uint group [[simdgroup_index_in_threadgroup]]) {
+  threadgroup Kept kept[kSimdGroups][16];
   uint k = gid / 32;
   uint begin = offsets[k];
   Lanes lanes = lanes_of(offsets[k + 1] - begin, n_query, lane);
   bool wide = degenerate[k];
-  Climb best = {-1.0f, {float4(1, 0, 0, 0), float3(0)}};
+  uint n_starts = wide ? 16 : 4;
   uint count = 0;
-  for (uint s = 0; s < (wide ? 16u : 4u); ++s) {
+
+  // Cycle 0 runs on every start and keeps where each one stopped.
+  float prelim = 0.0f;
+  for (uint s = 0; s < n_starts; ++s) {
     Rigid start = {kStarts[s], float3(0)};
     if (!wide) {
       float top = -1.0f;
@@ -388,8 +416,22 @@ kernel void overlay(constant float4 *query [[buffer(0)]],
         }
       }
     }
-    Climb c = climb(query, n_query, atoms, begin, lanes, start, count);
-    if (c.overlap > best.overlap) best = c;
+    Search search = start_search(query, n_query, atoms, begin, lanes, start, count);
+    search = climb(query, n_query, atoms, begin, lanes, search, 0, kPreIters, count);
+    if (lane == 0) kept[group][s] = pack(search);
+    prelim = max(prelim, tanimoto(search.overlap, self_sum[k]));
+  }
+  simdgroup_barrier(mem_flags::mem_threadgroup);
+
+  // Cycle 1 continues the starts whose Tanimoto is above 0.7 times the best after cycle 0.
+  // When no start overlaps at all, pubchem-align3d drops every start and returns a pose it
+  // never computed, so every start continues here instead.
+  Search best = {-1.0f, {float4(1, 0, 0, 0), float3(0)}};
+  for (uint s = 0; s < n_starts; ++s) {
+    Search search = unpack(kept[group][s]);
+    if (prelim > 0.0f && tanimoto(search.overlap, self_sum[k]) <= 0.7f * prelim) continue;
+    search = climb(query, n_query, atoms, begin, lanes, search, kPreIters, kPreIters + kPostIters, count);
+    if (search.overlap > best.overlap) best = search;
   }
   if (lane == 0) {
     best_overlap[k] = best.overlap;

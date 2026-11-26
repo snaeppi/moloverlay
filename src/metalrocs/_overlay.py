@@ -35,19 +35,25 @@ def score(query: ShapeSet, database: ShapeSet) -> Scores:
 def overlay(query: ShapeSet, database: ShapeSet) -> Scores:
     """Find the pose of each database conformer that best overlays the query's shape.
 
-    The search is RDKit ``rdShapeAlign.AlignShapes`` with its defaults, run on the GPU
-    for every start pose. It climbs the shape overlap only, and the color Tanimoto is
+    The search is RDKit ``rdShapeAlign.AlignShapes`` with its defaults, run on the GPU,
+    start pruning included. It climbs the shape overlap only, and the color Tanimoto is
     scored at the best shape pose. That is what RDKit does with ``opt_param=1.0``, its
     default and the only setting metal-rocs supports.
     """
-    _check_query(query)
-    degenerate = query.degenerate_axes[0] | database.degenerate_axes
-    overlap, color, pose, *_ = database._gpu.overlay(query._gpu, degenerate.astype(np.uint8))
+    overlap, color, pose, *_ = _search(query, database)
     moved = np.zeros((len(database), 4, 4))
     moved[:, :3] = pose
     moved[:, 3, 3] = 1
     transform = query.frame[0].astype(np.float64) @ moved @ _invert_rigid(database.frame)
     return _scores(query, database, overlap, color, transform.astype(np.float32))
+
+
+def _search(query: ShapeSet, database: ShapeSet) -> tuple:
+    """Best overlap, color overlap at that pose, pose, evaluations, and pair steps per lane, per conformer."""
+    _check_query(query)
+    degenerate = query.degenerate_axes[0] | database.degenerate_axes
+    self_sum = np.float64(query.self_overlap[0]) + database.self_overlap
+    return database._gpu.overlay(query._gpu, degenerate.astype(np.uint8), self_sum.astype(np.float32))
 
 
 def _check_query(query: ShapeSet) -> None:

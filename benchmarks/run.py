@@ -15,6 +15,7 @@ from rdkit.Chem import rdShapeAlign
 import conformers
 import metalrocs
 from metalrocs import ShapeSet, _core, overlay
+from metalrocs._overlay import _search
 
 ROUNDS = 5
 SINGLE_CONFORMERS = 1000
@@ -96,8 +97,7 @@ def repeat_conformers(database, index, conformers_wanted):
 
 def work(query, database):
     """Objective evaluations per conformer, and the pair steps each lane spends per evaluation."""
-    degenerate = (query.degenerate_axes[0] | database.degenerate_axes).astype(np.uint8)
-    evaluations, steps = database._gpu.overlay(query._gpu, degenerate)[3:]
+    evaluations, steps = _search(query, database)[3:]
     return evaluations.astype(np.float64), steps.astype(np.float64)
 
 
