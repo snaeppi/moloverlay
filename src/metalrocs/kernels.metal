@@ -354,6 +354,9 @@ inline Climb climb(constant float4 *query, uint n_query, device const float4 *at
   return {overlap, at};
 }
 
+// Two SIMD groups per threadgroup. The dispatch takes the pipeline's maximum, so this sets the
+// threadgroup size. It ran faster than the default of 1,024 threads, most on short dispatches.
+[[max_total_threads_per_threadgroup(64)]]
 kernel void overlay(constant float4 *query [[buffer(0)]],
                     constant uint &n_query [[buffer(1)]],
                     device const float4 *atoms [[buffer(2)]],
