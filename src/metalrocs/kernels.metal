@@ -36,14 +36,57 @@ inline float3 apply(const Pose pose, float3 v) {
                 dot(pose.row[2].xyz, v) + pose.row[2].w);
 }
 
+// How the atom pairs of one conformer spread over the 32 lanes of its SIMD group.
+// The query splits into `groups` strided chunks. Unit u pairs database atom u % n with
+// query atoms u / n, u / n + groups, and so on, and lane l takes units l, l + 32, and so
+// on. Each lane spends `steps` pair steps per evaluation, idle ones included.
+struct Lanes {
+  uint n, groups, steps;
+  uint atom, chunk;
+  uint atom_step, chunk_step;
+};
+
+// A unit applies the pose to its atom and adds its own cross product, which the benchmark
+// measures at about the cost of one pair.
+constant uint kUnitCost = 1;
+
+inline Lanes lanes_of(uint n, uint n_query, uint lane) {
+  uint groups = 1, steps = 0, best = UINT_MAX;
+  for (uint g = 1; g <= min(n_query, 32u); ++g) {
+    uint rounds = (n * g + 31) / 32, chunk = (n_query + g - 1) / g;
+    if (rounds * (chunk + kUnitCost) < best) {
+      best = rounds * (chunk + kUnitCost);
+      groups = g;
+      steps = rounds * chunk;
+    }
+  }
+  return {n, groups, steps, lane % n, lane / n, 32 % n, 32 / n};
+}
+
+// One database atom per lane, with nothing to choose. In a kernel that runs one evaluation
+// per conformer, lanes_of costs more than the pair steps it saves.
+inline Lanes atom_per_lane(uint n, uint n_query, uint lane) {
+  return {n, 1, (n + 31) / 32 * n_query, lane, lane < n ? 0u : 1u, 32, 0};
+}
+
+// Moves a lane from unit u to unit u + 32.
+inline void advance(const Lanes lanes, thread uint &atom, thread uint &chunk) {
+  atom += lanes.atom_step;
+  chunk += lanes.chunk_step;
+  if (atom >= lanes.n) {
+    atom -= lanes.n;
+    ++chunk;
+  }
+}
+
 inline float overlap_sum(constant float4 *query, uint n_query,
-                         device const float4 *atoms, uint begin, uint end,
-                         const Pose pose, uint lane) {
+                         device const float4 *atoms, uint begin, const Lanes lanes,
+                         const Pose pose) {
   float sum = 0.0f;
-  for (uint i = begin + lane; i < end; i += 32) {
-    float4 a = atoms[i];
+  for (uint i = lanes.atom, g = lanes.chunk; g < lanes.groups; advance(lanes, i, g)) {
+    float4 a = atoms[begin + i];
     float4 moved = float4(apply(pose, a.xyz), a.w);
-    for (uint j = 0; j < n_query; ++j) sum += pair_overlap(moved, query[j]);
+    for (uint j = g; j < n_query; j += lanes.groups) sum += pair_overlap(moved, query[j]);
   }
   return simd_sum(sum);
 }
@@ -73,7 +116,8 @@ kernel void fixed_pose_overlap(constant float4 *query [[buffer(0)]],
                                uint gid [[thread_position_in_grid]],
                                uint lane [[thread_index_in_simdgroup]]) {
   uint k = gid / 32;
-  float sum = overlap_sum(query, n_query, atoms, offsets[k], offsets[k + 1], poses[k], lane);
+  Lanes lanes = atom_per_lane(offsets[k + 1] - offsets[k], n_query, lane);
+  float sum = overlap_sum(query, n_query, atoms, offsets[k], lanes, poses[k]);
   if (lane == 0) out[k] = sum;
 }
 
@@ -190,14 +234,14 @@ inline Rigid rigid_of(Pose m) {
 }
 
 inline Overlap overlap_gradient(constant float4 *query, uint n_query,
-                                device const float4 *atoms, uint begin, uint end,
-                                const Pose pose, uint lane) {
+                                device const float4 *atoms, uint begin, const Lanes lanes,
+                                const Pose pose) {
   float value = 0.0f;
   float3 dq = 0.0f, dt = 0.0f;
-  for (uint i = begin + lane; i < end; i += 32) {
-    float4 a = float4(apply(pose, atoms[i].xyz), atoms[i].w);
+  for (uint i = lanes.atom, g = lanes.chunk; g < lanes.groups; advance(lanes, i, g)) {
+    float4 a = float4(apply(pose, atoms[begin + i].xyz), atoms[begin + i].w);
     float3 pull = 0.0f;
-    for (uint j = 0; j < n_query; ++j) {
+    for (uint j = g; j < n_query; j += lanes.groups) {
       float4 b = query[j];
       float v = pair_overlap(a, b);
       value += v;
@@ -243,9 +287,9 @@ struct Climb {
 };
 
 inline Climb climb(constant float4 *query, uint n_query, device const float4 *atoms,
-                   uint begin, uint end, uint lane, Rigid at, thread uint &evaluations) {
+                   uint begin, const Lanes lanes, Rigid at, thread uint &evaluations) {
   ++evaluations;
-  Overlap start = overlap_gradient(query, n_query, atoms, begin, end, pose_of(at), lane);
+  Overlap start = overlap_gradient(query, n_query, atoms, begin, lanes, pose_of(at));
   float overlap = start.value;
   Gradient old_g = start.grad;
   Rigid before = at;
@@ -274,7 +318,7 @@ inline Climb climb(constant float4 *query, uint n_query, device const float4 *at
         Rigid step = {float4(sqrt(1.0f - dot(step_q, step_q)), step_q), step_t};
         Pose moved = after(pose_of(step), pose_of(at));
         Rigid trial = rigid_of(moved);
-        Overlap o = overlap_gradient(query, n_query, atoms, begin, end, moved, lane);
+        Overlap o = overlap_gradient(query, n_query, atoms, begin, lanes, moved);
         ++evaluations;
         overlap = o.value;
         g = o.grad;
@@ -318,10 +362,12 @@ kernel void overlay(constant float4 *query [[buffer(0)]],
                     device float *best_overlap [[buffer(5)]],
                     device Pose *best_pose [[buffer(6)]],
                     device uint *evaluations [[buffer(7)]],
+                    device uint *steps [[buffer(8)]],
                     uint gid [[thread_position_in_grid]],
                     uint lane [[thread_index_in_simdgroup]]) {
   uint k = gid / 32;
-  uint begin = offsets[k], end = offsets[k + 1];
+  uint begin = offsets[k];
+  Lanes lanes = lanes_of(offsets[k + 1] - begin, n_query, lane);
   bool wide = degenerate[k];
   Climb best = {-1.0f, {float4(1, 0, 0, 0), float3(0)}};
   uint count = 0;
@@ -331,7 +377,7 @@ kernel void overlay(constant float4 *query [[buffer(0)]],
       float top = -1.0f;
       for (uint m = 0; m < 7; ++m) {
         Rigid nudged = {kNudged[s][m], float3(0)};
-        float v = overlap_sum(query, n_query, atoms, begin, end, pose_of(nudged), lane);
+        float v = overlap_sum(query, n_query, atoms, begin, lanes, pose_of(nudged));
         ++count;
         if (v > top) {
           top = v;
@@ -339,12 +385,13 @@ kernel void overlay(constant float4 *query [[buffer(0)]],
         }
       }
     }
-    Climb c = climb(query, n_query, atoms, begin, end, lane, start, count);
+    Climb c = climb(query, n_query, atoms, begin, lanes, start, count);
     if (c.overlap > best.overlap) best = c;
   }
   if (lane == 0) {
     best_overlap[k] = best.overlap;
     best_pose[k] = pose_of(best.at);
     evaluations[k] = count;
+    steps[k] = lanes.steps;
   }
 }

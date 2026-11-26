@@ -94,15 +94,18 @@ def repeat_conformers(database, index, conformers_wanted):
     )
 
 
-def evaluations(query, database):
+def work(query, database):
+    """Objective evaluations per conformer, and the pair steps each lane spends per evaluation."""
     degenerate = (query.degenerate_axes[0] | database.degenerate_axes).astype(np.uint8)
-    return database._gpu.overlay(query._gpu, degenerate)[3]
+    evaluations, steps = database._gpu.overlay(query._gpu, degenerate)[3:]
+    return evaluations.astype(np.float64), steps.astype(np.float64)
 
 
 def terms(query, database):
-    count = evaluations(query, database) * float(len(query.atoms))
+    evaluations, steps = work(query, database)
     atoms = np.diff(database.offsets).astype(np.float64)
-    return float(np.sum(count * atoms)), float(np.sum(count * 32 * np.ceil(atoms / 32)))
+    used = float(np.sum(evaluations * atoms * len(query.atoms)))
+    return used, float(np.sum(evaluations * 32 * steps)), float(np.sum(evaluations))
 
 
 def lane_buckets(query, database):
@@ -117,13 +120,15 @@ def lane_buckets(query, database):
             overlay(query, bucket)
             walls.append(time.perf_counter() - start)
         wall = float(np.median(walls))
-        used, slots = terms(query, bucket)
+        used, slots, evaluations = terms(query, bucket)
         rows.append({
             "heavy_atoms": [lo, hi],
             "conformers": len(bucket),
             "lane_utilization": used / slots,
             "atom_pair_terms_per_s": used / wall,
             "lane_slot_terms_per_s": slots / wall,
+            "pair_steps_per_evaluation": slots / 32 / evaluations,
+            "ns_per_evaluation": wall / evaluations * 1e9,
             "overlays_per_s": len(bucket) / wall,
             "wall_s": walls,
         })
@@ -191,11 +196,15 @@ def markdown(report):
     align_only = summary([{**r, "align_s": r["wall_s"] * f} for r, f in zip(pool, share)], "align_s")["median"]
     q2 = f"the {d['query_heavy_atoms'][1]}-atom query"
     gpu = t["metal-rocs"]["overlays_per_s"]["median"]
+    rows = w["by_heavy_atoms"]
     buckets = "\n".join(
         f"| {b['heavy_atoms'][0]} to {b['heavy_atoms'][1]} | {b['lane_utilization']:.2f} | {b['atom_pair_terms_per_s'] / 1e9:.1f} G"
-        f" | {b['lane_slot_terms_per_s'] / 1e9:.1f} G | {b['overlays_per_s']:,.0f} |"
-        for b in w["by_heavy_atoms"]
+        f" | {b['lane_slot_terms_per_s'] / 1e9:.1f} G | {b['pair_steps_per_evaluation']:.1f} | {b['ns_per_evaluation']:.2f}"
+        f" | {b['overlays_per_s']:,.0f} |"
+        for b in rows
     )
+    per_step, fixed = np.polyfit([b["pair_steps_per_evaluation"] for b in rows], [b["ns_per_evaluation"] for b in rows], 1)
+    small = rows[0]
     def row(label, key, fmt):
         return f"| {label} | " + " | ".join(format(a[name][key], fmt) for name in MEASURES) + " |"
 
@@ -252,17 +261,23 @@ The table compares {a['shape']['pairs']:,} pairs.
 
 ## What limits the GPU
 
-One SIMD group of 32 lanes searches one database conformer, and each lane takes one database atom.
-A conformer with 16 heavy atoms leaves half the lanes idle.
+One SIMD group of 32 lanes searches one database conformer.
+The query splits into G strided chunks, so each database atom makes G units of work, and the 32 lanes take the units in turn.
+A lane pairs its database atom with every query atom in its chunk, one pair step each.
+The kernel picks G for each conformer to make the fewest pair steps per lane, counting the pose a unit applies to its atom as one more step.
 The table runs {q2} on at least {BUCKET_CONFORMERS:,} conformers from each heavy-atom range.
+Lane slots count the pair steps of all 32 lanes, idle ones included.
+The time per evaluation is the wall time over the evaluations of every conformer in the range.
 
-| Heavy atoms | Lane utilization | Atom-pair terms per second | Lane-slot terms per second | Overlays per second |
-| --- | --- | --- | --- | --- |
+| Heavy atoms | Lane utilization | Atom-pair terms per second | Lane-slot terms per second | Pair steps per evaluation | ns per evaluation | Overlays per second |
+| --- | --- | --- | --- | --- | --- | --- |
 {buckets}
 
-Lane-slot terms per second stay flat while lane utilization changes, so an idle lane costs as much as a busy one.
+A least-squares line through the rows puts an evaluation at {fixed:.2f} ns plus {per_step:.3f} ns per pair step.
+The fixed part is the work outside the pair loops, such as the search step and the sums across lanes.
+It is {fixed / small['ns_per_evaluation']:.0%} of an evaluation for conformers with {small['heavy_atoms'][0]} to {small['heavy_atoms'][1]} heavy atoms.
 `benchmarks/peak_fp32.swift` measures the GPU's peak at {m['gpu_peak_fma_lane_ops_per_s'] / 1e12:.2f} T fused multiply-adds per second across all lanes.
-At that rate, one lane-slot term costs about {m['gpu_peak_fma_lane_ops_per_s'] / np.median([b['lane_slot_terms_per_s'] for b in w['by_heavy_atoms']]):.0f} fused multiply-adds, so the kernel is bound by arithmetic, not memory.
+At that rate, one more pair step costs each lane about {m['gpu_peak_fma_lane_ops_per_s'] * per_step * 1e-9 / 32:.0f} fused multiply-adds, so the pair loop is bound by arithmetic, not memory.
 On this database, {w['lane_utilization']:.0%} of lane slots do useful work.
 The search ran {w['evaluations_per_overlay']:.0f} objective evaluations per overlay on average.
 The count includes 7 value-only evaluations that pick each start pose when a pair takes 4 start poses.
@@ -303,8 +318,8 @@ def main():
                 scores.append(s)
                 print(f"round {round_ + 1} {name}: {result['pairs'] / result['wall_s']:,.0f} overlays/s", flush=True)
 
-    gpu_evaluations = [evaluations(q, database) for q in queries]
-    atom_pairs, lane_slots = np.sum([terms(q, database) for q in queries], axis=0)
+    gpu_evaluations = [work(q, database)[0] for q in queries]
+    atom_pairs, lane_slots, _ = np.sum([terms(q, database) for q in queries], axis=0)
     atoms = np.diff(database.offsets).astype(np.float64)
 
     tiled = repeat_conformers(database, np.arange(len(database)), TILED_CONFORMERS)
