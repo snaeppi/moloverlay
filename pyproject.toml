@@ -11,6 +11,21 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = ["numpy>=1.26"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Science/Research",
+  "Operating System :: MacOS :: MacOS X",
+  "Programming Language :: C++",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Topic :: Scientific/Engineering :: Chemistry",
+]
+
+[project.urls]
+Repository = "https://github.com/snaeppi/metal-rocs"
 
 [project.optional-dependencies]
 rdkit = ["rdkit>=2025.9"]
@@ -22,6 +37,19 @@ dev = ["pytest>=8", "rdkit>=2026.9.2"]
 minimum-version = "build-system.requires"
 build-dir = "build/{wheel_tag}"
 wheel.packages = ["src/metalrocs"]
+wheel.exclude = ["*.mm", "*.metal"]
+sdist.exclude = [
+  ".gitignore",
+  ".python-version",
+  "assets/**",
+  "benchmarks/**",
+  "docs/**",
+  "scripts/**",
+  "tests/**",
+  "uv.lock",
+  "**/__pycache__/**",
+  "*.pyc",
+]
 cmake.build-type = "Release"
 
 [tool.uv]
