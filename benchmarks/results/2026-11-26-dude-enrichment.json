@@ -1,0 +1,637 @@
+{
+  "date": "2026-11-26",
+  "confs_per_mol": 10,
+  "seed": 61453,
+  "bedroc_alpha": 20.0,
+  "ef_fractions": [
+    0.01,
+    0.05
+  ],
+  "versions": {
+    "metal-rocs": "261df4f",
+    "rdkit": "2026.09.2",
+    "numpy": "2.5.5",
+    "python": "3.13.12"
+  },
+  "machine": {
+    "gpu": "Apple M4 Pro",
+    "macos": "27.3"
+  },
+  "targets": [
+    {
+      "target": "ampc",
+      "query_heavy_atoms": 23,
+      "molecules": 2898,
+      "actives": 48,
+      "decoys": 2850,
+      "conformers": 28980,
+      "prep_stats": {
+        "actives": {
+          "input": 48,
+          "kept": 48,
+          "skipped_parse": 0,
+          "skipped_empty": 0,
+          "skipped_element": 0,
+          "skipped_embed": 0
+        },
+        "decoys": {
+          "input": 2850,
+          "kept": 2850,
+          "skipped_parse": 0,
+          "skipped_empty": 0,
+          "skipped_element": 0,
+          "skipped_embed": 0
+        }
+      },
+      "enrichment": {
+        "shape": {
+          "metal_rocs": {
+            "roc_auc": 0.5788450292397767,
+            "bedroc_20": 0.1382008770818181,
+            "ef_1pct": 4.163793103448276,
+            "ef_5pct": 2.9146551724137932
+          },
+          "rdkit": {
+            "roc_auc": 0.5788596491228175,
+            "bedroc_20": 0.1381930041174527,
+            "ef_1pct": 4.163793103448276,
+            "ef_5pct": 2.9146551724137932
+          },
+          "delta": {
+            "roc_auc": -1.4619883040856152e-05,
+            "bedroc_20": 7.87296436541296e-06,
+            "ef_1pct": 0.0,
+            "ef_5pct": 0.0
+          },
+          "molecule_spearman": 0.9999912240536962
+        },
+        "color": {
+          "metal_rocs": {
+            "roc_auc": 0.7485014619883099,
+            "bedroc_20": 0.3875964089070465,
+            "ef_1pct": 22.90086206896552,
+            "ef_5pct": 7.494827586206896
+          },
+          "rdkit": {
+            "roc_auc": 0.7484649122807076,
+            "bedroc_20": 0.3877045346698323,
+            "ef_1pct": 22.90086206896552,
+            "ef_5pct": 7.494827586206896
+          },
+          "delta": {
+            "roc_auc": 3.6549707602362425e-05,
+            "bedroc_20": -0.00010812576278579344,
+            "ef_1pct": 0.0,
+            "ef_5pct": 0.0
+          },
+          "molecule_spearman": 0.9999851169574951
+        },
+        "combo": {
+          "metal_rocs": {
+            "roc_auc": 0.6881725146198864,
+            "bedroc_20": 0.33969988227326287,
+            "ef_1pct": 22.90086206896552,
+            "ef_5pct": 6.245689655172414
+          },
+          "rdkit": {
+            "roc_auc": 0.6881432748538044,
+            "bedroc_20": 0.3396159506646336,
+            "ef_1pct": 22.90086206896552,
+            "ef_5pct": 6.245689655172414
+          },
+          "delta": {
+            "roc_auc": 2.923976608193435e-05,
+            "bedroc_20": 8.393160862923965e-05,
+            "ef_1pct": 0.0,
+            "ef_5pct": 0.0
+          },
+          "molecule_spearman": 0.9999952031696637
+        }
+      },
+      "conformer_agreement": {
+        "shape": {
+          "pairs": 28980,
+          "mean_abs_error": 1.0812313025842865e-05,
+          "within_1e-4": 0.9928226363008972,
+          "within_0.01": 0.9998274672187716,
+          "within_0.02": 0.9999654934437543,
+          "min_delta": -0.011390698569724134,
+          "max_delta": 0.029199201823061793,
+          "bad_scores": 0
+        },
+        "color": {
+          "pairs": 28980,
+          "mean_abs_error": 2.9550271765419034e-05,
+          "within_1e-4": 0.9751552795031055,
+          "within_0.01": 0.999551414768806,
+          "within_0.02": 0.9998274672187716,
+          "min_delta": -0.02978087197331826,
+          "max_delta": 0.045557845098256,
+          "bad_scores": 0
+        },
+        "combo": {
+          "pairs": 28980,
+          "mean_abs_error": 3.3397174761320465e-05,
+          "within_1e-4": 0.974672187715666,
+          "within_0.01": 0.9994824016563147,
+          "within_0.02": 0.9997239475500345,
+          "min_delta": -0.03169537904666264,
+          "max_delta": 0.0489749148252957,
+          "bad_scores": 0
+        }
+      }
+    },
+    {
+      "target": "cxcr4",
+      "query_heavy_atoms": 27,
+      "molecules": 3445,
+      "actives": 40,
+      "decoys": 3405,
+      "conformers": 34450,
+      "prep_stats": {
+        "actives": {
+          "input": 40,
+          "kept": 40,
+          "skipped_parse": 0,
+          "skipped_empty": 0,
+          "skipped_element": 0,
+          "skipped_embed": 0
+        },
+        "decoys": {
+          "input": 3406,
+          "kept": 3405,
+          "skipped_parse": 0,
+          "skipped_empty": 0,
+          "skipped_element": 0,
+          "skipped_embed": 1
+        }
+      },
+      "enrichment": {
+        "shape": {
+          "metal_rocs": {
+            "roc_auc": 0.7823348017621287,
+            "bedroc_20": 0.473185361199136,
+            "ef_1pct": 19.685714285714287,
+            "ef_5pct": 10.454479768786127
+          },
+          "rdkit": {
+            "roc_auc": 0.7823274596182225,
+            "bedroc_20": 0.4731452395699939,
+            "ef_1pct": 19.685714285714287,
+            "ef_5pct": 10.454479768786127
+          },
+          "delta": {
+            "roc_auc": 7.342143906186038e-06,
+            "bedroc_20": 4.0121629142131354e-05,
+            "ef_1pct": 0.0,
+            "ef_5pct": 0.0
+          },
+          "molecule_spearman": 0.9999354517089205
+        },
+        "color": {
+          "metal_rocs": {
+            "roc_auc": 0.6281424375917823,
+            "bedroc_20": 0.14844740243167845,
+            "ef_1pct": 7.382142857142857,
+            "ef_5pct": 2.4891618497109826
+          },
+          "rdkit": {
+            "roc_auc": 0.6288619676945726,
+            "bedroc_20": 0.15259454271742354,
+            "ef_1pct": 7.382142857142857,
+            "ef_5pct": 2.9869942196531793
+          },
+          "delta": {
+            "roc_auc": -0.0007195301027902445,
+            "bedroc_20": -0.004147140285745088,
+            "ef_1pct": 0.0,
+            "ef_5pct": -0.4978323699421967
+          },
+          "molecule_spearman": 0.9990783548202667
+        },
+        "combo": {
+          "metal_rocs": {
+            "roc_auc": 0.7536563876652187,
+            "bedroc_20": 0.39920634908273234,
+            "ef_1pct": 27.067857142857143,
+            "ef_5pct": 7.467485549132948
+          },
+          "rdkit": {
+            "roc_auc": 0.7541483113069221,
+            "bedroc_20": 0.40109096813918205,
+            "ef_1pct": 27.067857142857143,
+            "ef_5pct": 7.467485549132948
+          },
+          "delta": {
+            "roc_auc": -0.0004919236417033623,
+            "bedroc_20": -0.00188461905644971,
+            "ef_1pct": 0.0,
+            "ef_5pct": 0.0
+          },
+          "molecule_spearman": 0.999824743354701
+        }
+      },
+      "conformer_agreement": {
+        "shape": {
+          "pairs": 34450,
+          "mean_abs_error": 1.462193795329886e-05,
+          "within_1e-4": 0.9874020319303338,
+          "within_0.01": 0.9998838896952105,
+          "within_0.02": 0.9999419448476052,
+          "min_delta": -0.020882695143170427,
+          "max_delta": 0.036133089317881506,
+          "bad_scores": 0
+        },
+        "color": {
+          "pairs": 34450,
+          "mean_abs_error": 5.617833847164528e-05,
+          "within_1e-4": 0.9711465892597968,
+          "within_0.01": 0.999100145137881,
+          "within_0.02": 0.9994484760522496,
+          "min_delta": -0.04038211122074106,
+          "max_delta": 0.128149157682421,
+          "bad_scores": 0
+        },
+        "combo": {
+          "pairs": 34450,
+          "mean_abs_error": 6.294377521743819e-05,
+          "within_1e-4": 0.9697822931785196,
+          "within_0.01": 0.998955007256894,
+          "within_0.02": 0.9994484760522496,
+          "min_delta": -0.04687466924450834,
+          "max_delta": 0.13274100631675034,
+          "bad_scores": 0
+        }
+      }
+    },
+    {
+      "target": "kif11",
+      "query_heavy_atoms": 33,
+      "molecules": 6966,
+      "actives": 116,
+      "decoys": 6850,
+      "conformers": 69660,
+      "prep_stats": {
+        "actives": {
+          "input": 116,
+          "kept": 116,
+          "skipped_parse": 0,
+          "skipped_empty": 0,
+          "skipped_element": 0,
+          "skipped_embed": 0
+        },
+        "decoys": {
+          "input": 6850,
+          "kept": 6850,
+          "skipped_parse": 0,
+          "skipped_empty": 0,
+          "skipped_element": 0,
+          "skipped_embed": 0
+        }
+      },
+      "enrichment": {
+        "shape": {
+          "metal_rocs": {
+            "roc_auc": 0.8120588975585419,
+            "bedroc_20": 0.37119518324549966,
+            "ef_1pct": 17.157635467980295,
+            "ef_5pct": 7.226855053848434
+          },
+          "rdkit": {
+            "roc_auc": 0.8120689655172632,
+            "bedroc_20": 0.37117187781400995,
+            "ef_1pct": 17.157635467980295,
+            "ef_5pct": 7.226855053848434
+          },
+          "delta": {
+            "roc_auc": -1.006795872127153e-05,
+            "bedroc_20": 2.330543148970632e-05,
+            "ef_1pct": 0.0,
+            "ef_5pct": 0.0
+          },
+          "molecule_spearman": 0.9999975664787885
+        },
+        "color": {
+          "metal_rocs": {
+            "roc_auc": 0.6751698968034539,
+            "bedroc_20": 0.22507718614797526,
+            "ef_1pct": 6.863054187192119,
+            "ef_5pct": 4.473767414287126
+          },
+          "rdkit": {
+            "roc_auc": 0.6750792851749606,
+            "bedroc_20": 0.225016838103607,
+            "ef_1pct": 6.863054187192119,
+            "ef_5pct": 4.473767414287126
+          },
+          "delta": {
+            "roc_auc": 9.061162849322013e-05,
+            "bedroc_20": 6.034804436824692e-05,
+            "ef_1pct": 0.0,
+            "ef_5pct": 0.0
+          },
+          "molecule_spearman": 0.9998684604385988
+        },
+        "combo": {
+          "metal_rocs": {
+            "roc_auc": 0.7985703498616006,
+            "bedroc_20": 0.4079634983732786,
+            "ef_1pct": 15.441871921182265,
+            "ef_5pct": 8.431330896156506
+          },
+          "rdkit": {
+            "roc_auc": 0.798551472438998,
+            "bedroc_20": 0.4079322526103033,
+            "ef_1pct": 15.441871921182265,
+            "ef_5pct": 8.431330896156506
+          },
+          "delta": {
+            "roc_auc": 1.8877422602536775e-05,
+            "bedroc_20": 3.124576297530712e-05,
+            "ef_1pct": 0.0,
+            "ef_5pct": 0.0
+          },
+          "molecule_spearman": 0.9999724349438581
+        }
+      },
+      "conformer_agreement": {
+        "shape": {
+          "pairs": 69660,
+          "mean_abs_error": 1.1504239068625421e-05,
+          "within_1e-4": 0.9907407407407407,
+          "within_0.01": 0.9998133792707437,
+          "within_0.02": 0.9999282227964399,
+          "min_delta": -0.03722924946688233,
+          "max_delta": 0.01550965603581611,
+          "bad_scores": 0
+        },
+        "color": {
+          "pairs": 69660,
+          "mean_abs_error": 4.0231844868514696e-05,
+          "within_1e-4": 0.974519092736147,
+          "within_0.01": 0.9993827160493827,
+          "within_0.02": 0.9997559575078955,
+          "min_delta": -0.058316669059869805,
+          "max_delta": 0.0946113675677073,
+          "bad_scores": 0
+        },
+        "combo": {
+          "pairs": 69660,
+          "mean_abs_error": 4.451379781850228e-05,
+          "within_1e-4": 0.9741889175997703,
+          "within_0.01": 0.9992965834051105,
+          "within_0.02": 0.9997416020671834,
+          "min_delta": -0.09049530387174654,
+          "max_delta": 0.10499242637490774,
+          "bad_scores": 0
+        }
+      }
+    },
+    {
+      "target": "cp3a4",
+      "query_heavy_atoms": 50,
+      "molecules": 11969,
+      "actives": 170,
+      "decoys": 11799,
+      "conformers": 119667,
+      "prep_stats": {
+        "actives": {
+          "input": 170,
+          "kept": 170,
+          "skipped_parse": 0,
+          "skipped_empty": 0,
+          "skipped_element": 0,
+          "skipped_embed": 0
+        },
+        "decoys": {
+          "input": 11800,
+          "kept": 11799,
+          "skipped_parse": 0,
+          "skipped_empty": 0,
+          "skipped_element": 0,
+          "skipped_embed": 1
+        }
+      },
+      "enrichment": {
+        "shape": {
+          "metal_rocs": {
+            "roc_auc": 0.5886525777359072,
+            "bedroc_20": 0.09324547343838491,
+            "ef_1pct": 2.346862745098039,
+            "ef_5pct": 1.7630855347147207
+          },
+          "rdkit": {
+            "roc_auc": 0.5886520791891712,
+            "bedroc_20": 0.09326743629531753,
+            "ef_1pct": 2.346862745098039,
+            "ef_5pct": 1.7630855347147207
+          },
+          "delta": {
+            "roc_auc": 4.985467360052454e-07,
+            "bedroc_20": -2.1962856932622454e-05,
+            "ef_1pct": 0.0,
+            "ef_5pct": 0.0
+          },
+          "molecule_spearman": 0.9999901967941021
+        },
+        "color": {
+          "metal_rocs": {
+            "roc_auc": 0.4936520044071375,
+            "bedroc_20": 0.0483841991932107,
+            "ef_1pct": 1.7601470588235295,
+            "ef_5pct": 0.8227732495335363
+          },
+          "rdkit": {
+            "roc_auc": 0.4930826640343264,
+            "bedroc_20": 0.048325004996517255,
+            "ef_1pct": 1.7601470588235295,
+            "ef_5pct": 0.8227732495335363
+          },
+          "delta": {
+            "roc_auc": 0.0005693403728111446,
+            "bedroc_20": 5.919419669344478e-05,
+            "ef_1pct": 0.0,
+            "ef_5pct": 0.0
+          },
+          "molecule_spearman": 0.999687240443975
+        },
+        "combo": {
+          "metal_rocs": {
+            "roc_auc": 0.5605604662409088,
+            "bedroc_20": 0.054523129459634785,
+            "ef_1pct": 1.1734313725490195,
+            "ef_5pct": 0.5876951782382401
+          },
+          "rdkit": {
+            "roc_auc": 0.5605963616059201,
+            "bedroc_20": 0.05457352146987545,
+            "ef_1pct": 1.1734313725490195,
+            "ef_5pct": 0.5876951782382401
+          },
+          "delta": {
+            "roc_auc": -3.589536501125146e-05,
+            "bedroc_20": -5.039201024066575e-05,
+            "ef_1pct": 0.0,
+            "ef_5pct": 0.0
+          },
+          "molecule_spearman": 0.9999758405739451
+        }
+      },
+      "conformer_agreement": {
+        "shape": {
+          "pairs": 119667,
+          "mean_abs_error": 9.44873833062322e-06,
+          "within_1e-4": 0.9924206339258108,
+          "within_0.01": 0.999849582591692,
+          "within_0.02": 0.9999665739092649,
+          "min_delta": -0.026749235838332386,
+          "max_delta": 0.040221421581099204,
+          "bad_scores": 0
+        },
+        "color": {
+          "pairs": 119667,
+          "mean_abs_error": 2.8627786915805425e-05,
+          "within_1e-4": 0.9799610586042936,
+          "within_0.01": 0.9995571042977596,
+          "within_0.02": 0.9997827304102217,
+          "min_delta": -0.0767033503711524,
+          "max_delta": 0.1121968852421297,
+          "bad_scores": 0
+        },
+        "combo": {
+          "pairs": 119667,
+          "mean_abs_error": 3.32221608181691e-05,
+          "within_1e-4": 0.9795432324701046,
+          "within_0.01": 0.9994568260255543,
+          "within_0.02": 0.9996991651833839,
+          "min_delta": -0.09410770800119128,
+          "max_delta": 0.11020368606572206,
+          "bad_scores": 0
+        }
+      }
+    },
+    {
+      "target": "gcr",
+      "query_heavy_atoms": 36,
+      "molecules": 15256,
+      "actives": 258,
+      "decoys": 14998,
+      "conformers": 152528,
+      "prep_stats": {
+        "actives": {
+          "input": 258,
+          "kept": 258,
+          "skipped_parse": 0,
+          "skipped_empty": 0,
+          "skipped_element": 0,
+          "skipped_embed": 0
+        },
+        "decoys": {
+          "input": 15000,
+          "kept": 14998,
+          "skipped_parse": 1,
+          "skipped_empty": 0,
+          "skipped_element": 0,
+          "skipped_embed": 1
+        }
+      },
+      "enrichment": {
+        "shape": {
+          "metal_rocs": {
+            "roc_auc": 0.5250400311772679,
+            "bedroc_20": 0.14825631832439734,
+            "ef_1pct": 8.116127070983433,
+            "ef_5pct": 2.8674652280370223
+          },
+          "rdkit": {
+            "roc_auc": 0.5250658744163158,
+            "bedroc_20": 0.14829780887584568,
+            "ef_1pct": 8.116127070983433,
+            "ef_5pct": 2.8674652280370223
+          },
+          "delta": {
+            "roc_auc": -2.5843239047862454e-05,
+            "bedroc_20": -4.149055144833658e-05,
+            "ef_1pct": 0.0,
+            "ef_5pct": 0.0
+          },
+          "molecule_spearman": 0.9999895049084507
+        },
+        "color": {
+          "metal_rocs": {
+            "roc_auc": 0.6146077874983272,
+            "bedroc_20": 0.18669282905196297,
+            "ef_1pct": 8.502609312458834,
+            "ef_5pct": 3.3324595893403233
+          },
+          "rdkit": {
+            "roc_auc": 0.6145137181082001,
+            "bedroc_20": 0.18681882454798107,
+            "ef_1pct": 8.502609312458834,
+            "ef_5pct": 3.3324595893403233
+          },
+          "delta": {
+            "roc_auc": 9.406939012712723e-05,
+            "bedroc_20": -0.00012599549601810534,
+            "ef_1pct": 0.0,
+            "ef_5pct": 0.0
+          },
+          "molecule_spearman": 0.9996395507719857
+        },
+        "combo": {
+          "metal_rocs": {
+            "roc_auc": 0.573352932845852,
+            "bedroc_20": 0.198994453756831,
+            "ef_1pct": 11.594467244262047,
+            "ef_5pct": 3.6424558302091903
+          },
+          "rdkit": {
+            "roc_auc": 0.5733958326226698,
+            "bedroc_20": 0.1990344405953638,
+            "ef_1pct": 11.594467244262047,
+            "ef_5pct": 3.6424558302091903
+          },
+          "delta": {
+            "roc_auc": -4.2899776817817425e-05,
+            "bedroc_20": -3.9986838532790614e-05,
+            "ef_1pct": 0.0,
+            "ef_5pct": 0.0
+          },
+          "molecule_spearman": 0.9999413236690543
+        }
+      },
+      "conformer_agreement": {
+        "shape": {
+          "pairs": 152528,
+          "mean_abs_error": 1.8181242725348007e-05,
+          "within_1e-4": 0.9821147592573167,
+          "within_0.01": 0.9998688765341446,
+          "within_0.02": 0.9999672191335361,
+          "min_delta": -0.03593754483402045,
+          "max_delta": 0.04433118803299779,
+          "bad_scores": 0
+        },
+        "color": {
+          "pairs": 152528,
+          "mean_abs_error": 5.9939035804935456e-05,
+          "within_1e-4": 0.9658751180111192,
+          "within_0.01": 0.9991018042588902,
+          "within_0.02": 0.9994689499632854,
+          "min_delta": -0.09408486097834896,
+          "max_delta": 0.08421180743799632,
+          "bad_scores": 0
+        },
+        "combo": {
+          "pairs": 152528,
+          "mean_abs_error": 6.669349236512702e-05,
+          "within_1e-4": 0.9652260568551347,
+          "within_0.01": 0.9988985628868142,
+          "within_0.02": 0.9994033882303577,
+          "min_delta": -0.09970530535749955,
+          "max_delta": 0.08422169465241836,
+          "bad_scores": 0
+        }
+      }
+    }
+  ]
+}
