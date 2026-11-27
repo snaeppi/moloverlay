@@ -46,7 +46,7 @@ for py in "${PYTHONS[@]}"; do
   echo "Verifying $WHL..."
 
   CONTENTS="$(unzip -Z1 "$WHL")"
-  for required in "metalrocs/__init__.py" "metalrocs/_overlay.py" "metalrocs/_shapeset.py" "metalrocs/py.typed" "licenses/LICENSE"; do
+  for required in "metalrocs/__init__.py" "metalrocs/_overlay.py" "metalrocs/_shapeset.py" "metalrocs/py.typed" "metalrocs/_core.pyi" "licenses/LICENSE"; do
     echo "$CONTENTS" | grep -q "$required" || {
       echo "ERROR: $WHL missing $required" >&2
       exit 1
