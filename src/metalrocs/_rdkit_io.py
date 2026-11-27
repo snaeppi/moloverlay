@@ -1,0 +1,440 @@
+from __future__ import annotations
+
+import concurrent.futures
+import functools
+import gzip
+import math
+import multiprocessing
+import os
+from collections import deque
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from pathlib import Path
+
+import numpy as np
+
+P = 2.7
+KAPPA = math.pi / (4 * math.pi / (3 * P)) ** (2 / 3)
+
+# Bondi radii from RDKit External/pubchem_shape/PubChemShape.cpp, keyed by atomic number.
+BONDI_RADII = {
+    2: 1.40, 3: 1.81, 4: 1.53, 5: 1.92, 6: 1.70, 7: 1.55, 8: 1.52, 9: 1.47,
+    10: 1.54, 11: 2.27, 12: 1.73, 13: 1.84, 14: 2.10, 15: 1.80, 16: 1.80,
+    17: 1.75, 18: 1.88, 19: 2.75, 20: 2.31, 31: 1.87, 32: 2.11, 33: 1.85,
+    34: 1.90, 35: 1.83, 36: 2.02, 37: 3.03, 38: 2.49, 49: 1.93, 50: 2.17,
+    51: 2.06, 52: 2.06, 53: 1.98, 54: 2.16, 55: 3.43, 56: 2.68, 81: 1.96,
+    82: 2.02, 83: 2.07, 84: 1.97, 85: 2.02, 86: 2.20, 87: 3.48, 88: 2.83,
+}
+
+# Color feature SMARTS from RDKit External/pubchem_shape/PubChemShape.cpp, after
+# Gobbi and Poppinger. Every match of every pattern is one feature, and family i
+# here is feature type i + 1.
+FEATURE_SMARTS = {
+    "donor": ("[$([N;!H0;v3,v4&+1]),$([O,S;H1;+0]),n&H1&+0]",),
+    "acceptor": (
+        "[$([O,S;H1;v2;!$(*-*=[O,N,P,S])]),$([O,S;H0;v2]),$([O,S;-]),$([N;v3;!$(N-*=[O,N,P,S])]),"
+        "n&H0&+0,$([o,s;+0;!$([o,s]:n);!$([o,s]:c:n)])]",
+    ),
+    "ring": (
+        "[r]1[r][r]1",
+        "[r]1[r][r][r]1",
+        "[r]1[r][r][r][r]1",
+        "[r]1[r][r][r][r][r]1",
+        "[r]1[r][r][r][r][r][r]1",
+    ),
+    "basic": (
+        "[#7;+,$([N;H2&+0][$([C,a]);!$([C,a](=O))]),$([N;H1&+0]([$([C,a]);!$([C,a](=O))])[$([C,a]);!$([C,a](=O))]),"
+        "$([N;H0&+0]([C;!$(C(=O))])([C;!$(C(=O))])[C;!$(C(=O))])]",
+    ),
+    "acidic": ("[$([C,S](=[O,S,P])-[O;H1,-1])]",),
+}
+
+_ExtractedMol = tuple[
+    list[np.ndarray],
+    list[np.ndarray],
+    list[int],
+    list[np.ndarray],
+    list[list[int]],
+    list[int],
+    list[int],
+    list[int],
+]
+
+
+@functools.cache
+def _feature_patterns() -> list:
+    from rdkit import Chem
+
+    return [[Chem.MolFromSmarts(s) for s in family] for family in FEATURE_SMARTS.values()]
+
+
+def _feature_weights(mol, index: list[int], families: list) -> tuple[np.ndarray, list[int]]:
+    column = {atom: j for j, atom in enumerate(index)}
+    weights, types = [], []
+    for kind, patterns in enumerate(families, start=1):
+        for pattern in patterns:
+            for match in mol.GetSubstructMatches(pattern):
+                row = np.zeros(len(index))
+                row[[column[atom] for atom in match]] = 1 / len(match)
+                weights.append(row)
+                types.append(kind)
+    return np.reshape(weights, (len(types), len(index))), types
+
+
+def _extract_mol(
+    mol,
+    mol_idx: int,
+    conf_ids_for_mol: int | Iterable[int] | None,
+    color: bool,
+    skip_invalid: bool,
+) -> _ExtractedMol | None:
+    if mol is None:
+        if skip_invalid:
+            return None
+        raise ValueError(f"molecule {mol_idx} is invalid")
+
+    heavy = [a for a in mol.GetAtoms() if a.GetAtomicNum() > 1]
+    if not heavy:
+        if skip_invalid:
+            return None
+        raise ValueError(f"molecule {mol_idx} has no heavy atoms")
+    for a in heavy:
+        if a.GetAtomicNum() not in BONDI_RADII:
+            if skip_invalid:
+                return None
+            raise ValueError(f"molecule {mol_idx}: no radius for element {a.GetSymbol()}")
+
+    index = [a.GetIdx() for a in heavy]
+    mol_radii = np.array([BONDI_RADII[a.GetAtomicNum()] for a in heavy], dtype=np.float64)
+    patterns = _feature_patterns() if color else []
+    weights, types = _feature_weights(mol, index, patterns)
+
+    if conf_ids_for_mol is None:
+        ids = [c.GetId() for c in mol.GetConformers()]
+    elif isinstance(conf_ids_for_mol, (int, np.integer)):
+        ids = [int(conf_ids_for_mol)]
+    else:
+        ids = [int(c) for c in conf_ids_for_mol]
+
+    coords, radii, sizes, feat_coords, feat_types, feat_sizes = [], [], [], [], [], []
+    mol_indices, conf_ids = [], []
+    for cid in ids:
+        try:
+            conf = mol.GetConformer(cid)
+        except (ValueError, OverflowError):
+            if skip_invalid:
+                continue
+            raise
+        if not conf.Is3D():
+            if skip_invalid:
+                continue
+            raise ValueError(f"molecule {mol_idx} conformer {cid} is not 3D")
+        pos = conf.GetPositions()[index]
+        with np.errstate(over="ignore"):
+            pos_ok = bool(np.isfinite(pos).all() and np.isfinite(pos.astype(np.float32)).all())
+            if pos_ok:
+                center = pos.mean(axis=0)
+                delta = pos - center
+                pos_ok = bool(
+                    np.isfinite(center.astype(np.float32)).all()
+                    and np.isfinite(np.sqrt(np.sum(delta * delta, axis=1)).astype(np.float32)).all()
+                )
+        if not pos_ok:
+            if skip_invalid:
+                continue
+            raise ValueError(
+                f"molecule {mol_idx} conformer {cid} has non-finite or out-of-range coordinates"
+            )
+        coords.append(pos)
+        radii.append(mol_radii)
+        sizes.append(len(index))
+        if color:
+            if types:
+                feat_coords.append(weights @ pos)
+                feat_types.append(types)
+            feat_sizes.append(len(types))
+        mol_indices.append(mol_idx)
+        conf_ids.append(cid)
+
+    if not coords:
+        return None
+    return coords, radii, sizes, feat_coords, feat_types, feat_sizes, mol_indices, conf_ids
+
+
+def _pack_extracted(records: Sequence[_ExtractedMol]) -> tuple | None:
+    coords, radii, sizes, feat_coords, feat_types, feat_sizes = [], [], [], [], [], []
+    mol_indices, conf_ids = [], []
+    for rec in records:
+        c, r, s, fc, ft, fs, mi, ci = rec
+        coords.extend(c)
+        radii.extend(r)
+        sizes.extend(s)
+        feat_coords.extend(fc)
+        feat_types.extend(ft)
+        feat_sizes.extend(fs)
+        mol_indices.extend(mi)
+        conf_ids.extend(ci)
+    if not coords:
+        return None
+    all_coords = np.concatenate(coords)
+    all_radii = np.concatenate(radii)
+    offsets = np.concatenate([[0], np.cumsum(sizes)]).astype(np.uint32)
+    if feat_sizes:
+        all_feat_coords = (
+            np.concatenate(feat_coords) if feat_coords else np.empty((0, 3), dtype=np.float64)
+        )
+        all_feat_types = (
+            np.concatenate(feat_types) if feat_types else np.empty((0,), dtype=np.int32)
+        )
+        feat_offsets = np.concatenate([[0], np.cumsum(feat_sizes)]).astype(np.uint32)
+    else:
+        all_feat_coords = None
+        all_feat_types = None
+        feat_offsets = None
+    return (
+        all_coords,
+        all_radii,
+        offsets,
+        all_feat_coords,
+        all_feat_types,
+        feat_offsets,
+        np.array(mol_indices, dtype=np.int32),
+        np.array(conf_ids, dtype=np.int32),
+    )
+
+
+def _extract_mol_binaries_chunk(
+    args: tuple[list[tuple[bytes, int, int | list[int] | None]], bool, bool],
+) -> list[_ExtractedMol]:
+    from rdkit import Chem
+
+    items, color, skip_invalid = args
+    out: list[_ExtractedMol] = []
+    for blob, mol_idx, cids in items:
+        mol = Chem.Mol(blob) if blob else None
+        rec = _extract_mol(mol, mol_idx, cids, color, skip_invalid)
+        if rec is not None:
+            out.append(rec)
+    return out
+
+
+def _extract_sdf_blocks_chunk(
+    args: tuple[list[tuple[int, str]], bool, bool, bool, bool],
+) -> list[_ExtractedMol]:
+    from rdkit import Chem
+
+    items, color, sanitize, remove_hs, skip_invalid = args
+    out: list[_ExtractedMol] = []
+    for mol_idx, block in items:
+        mol = Chem.MolFromMolBlock(block, sanitize=sanitize, removeHs=remove_hs)
+        rec = _extract_mol(mol, mol_idx, None, color, skip_invalid)
+        if rec is not None:
+            out.append(rec)
+    return out
+
+
+def _iter_sdf_blocks(path: str | os.PathLike[str]) -> Iterator[tuple[int, str]]:
+    target = Path(path)
+    with target.open("rb") as probe:
+        is_gz = probe.read(2) == b"\x1f\x8b"
+    opener = (
+        gzip.open(target, "rt", encoding="utf-8", errors="replace")
+        if is_gz
+        else target.open("rt", encoding="utf-8", errors="replace")
+    )
+    with opener as fh:
+        buf: list[str] = []
+        idx = 0
+        for line in fh:
+            if line.strip() == "$$$$":
+                yield idx, "".join(buf)
+                idx += 1
+                buf.clear()
+            else:
+                buf.append(line)
+        if buf and "".join(buf).strip():
+            yield idx, "".join(buf)
+
+
+def _check_positive_int(value: int, name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, (int, np.integer)) or int(value) < 1:
+        raise ValueError(f"{name} must be a positive integer")
+    return int(value)
+
+
+def _serialize_mol(mol, mol_idx: int, cids) -> tuple[bytes, int, int | list[int] | None]:
+    if mol is None:
+        return b"", mol_idx, None
+    from rdkit import Chem
+
+    cids_val = (
+        None
+        if cids is None
+        else (int(cids) if isinstance(cids, (int, np.integer)) else [int(c) for c in cids])
+    )
+    return mol.ToBinary(Chem.PropertyPickleOptions.CoordsAsDouble), mol_idx, cids_val
+
+
+def _chunk_tasks(items: Iterable, chunk_size: int, *extra) -> Iterator[tuple]:
+    buf = []
+    for item in items:
+        buf.append(item)
+        if len(buf) >= chunk_size:
+            yield (buf, *extra)
+            buf = []
+    if buf:
+        yield (buf, *extra)
+
+
+def _iter_parallel_chunks(
+    worker_fn: Callable, tasks: Iterable[tuple], workers: int
+) -> Iterator[_ExtractedMol]:
+    ctx = multiprocessing.get_context("spawn")
+    with concurrent.futures.ProcessPoolExecutor(max_workers=workers, mp_context=ctx) as pool:
+        inflight: deque[concurrent.futures.Future] = deque()
+        max_inflight = workers * 2
+        for task in tasks:
+            inflight.append(pool.submit(worker_fn, task))
+            if len(inflight) >= max_inflight:
+                yield from inflight.popleft().result()
+        while inflight:
+            yield from inflight.popleft().result()
+
+
+def _batch_records(records: Iterator[_ExtractedMol], batch_size: int) -> Iterator[tuple]:
+    pending: list[_ExtractedMol] = []
+    pending_confs = 0
+
+    def flush() -> tuple:
+        packed = _pack_extracted(pending)
+        pending.clear()
+        return packed
+
+    for rec in records:
+        rec_confs = len(rec[2])
+        if pending and pending_confs + rec_confs > batch_size:
+            yield flush()
+            pending_confs = 0
+        pending.append(rec)
+        pending_confs += rec_confs
+        if pending_confs >= batch_size:
+            yield flush()
+            pending_confs = 0
+    if pending:
+        yield flush()
+
+
+def _iter_rdkit_records(
+    mols: Iterable,
+    conf_ids: Sequence[int | Iterable[int]] | None,
+    color: bool,
+    skip_invalid: bool,
+    workers: int,
+    chunk_size: int,
+) -> Iterator[_ExtractedMol]:
+    if workers == 1:
+        for i, mol in enumerate(mols):
+            cids = None if conf_ids is None else conf_ids[i]
+            rec = _extract_mol(mol, i, cids, color, skip_invalid)
+            if rec is not None:
+                yield rec
+        return
+
+    serialized = (
+        _serialize_mol(mol, i, None if conf_ids is None else conf_ids[i])
+        for i, mol in enumerate(mols)
+    )
+    tasks = _chunk_tasks(serialized, chunk_size, color, skip_invalid)
+    yield from _iter_parallel_chunks(_extract_mol_binaries_chunk, tasks, workers)
+
+
+def _iter_sdf_records(
+    path: str | os.PathLike[str],
+    color: bool,
+    sanitize: bool,
+    remove_hs: bool,
+    skip_invalid: bool,
+    workers: int,
+    chunk_size: int,
+) -> Iterator[_ExtractedMol]:
+    if workers == 1:
+        from rdkit import Chem
+
+        for idx, block in _iter_sdf_blocks(path):
+            mol = Chem.MolFromMolBlock(block, sanitize=sanitize, removeHs=remove_hs)
+            rec = _extract_mol(mol, idx, None, color, skip_invalid)
+            if rec is not None:
+                yield rec
+        return
+
+    tasks = _chunk_tasks(
+        _iter_sdf_blocks(path), chunk_size, color, sanitize, remove_hs, skip_invalid
+    )
+    yield from _iter_parallel_chunks(_extract_sdf_blocks_chunk, tasks, workers)
+
+
+def extract_rdkit_packed(
+    mols: Iterable,
+    conf_ids: Sequence[int | Iterable[int]] | None,
+    color: bool,
+    workers: int,
+    skip_invalid: bool,
+) -> tuple | None:
+    workers = _check_positive_int(workers, "workers")
+    mol_list = list(mols)
+    if conf_ids is not None and len(conf_ids) != len(mol_list):
+        raise ValueError(
+            f"conf_ids length ({len(conf_ids)}) must match mols length ({len(mol_list)})"
+        )
+    if not mol_list:
+        return None
+    chunk_size = max(1, min(256, (len(mol_list) + workers * 2 - 1) // (workers * 2)))
+    return _pack_extracted(
+        list(_iter_rdkit_records(mol_list, conf_ids, color, skip_invalid, workers, chunk_size))
+    )
+
+
+def iter_rdkit_packed(
+    mols: Iterable,
+    batch_size: int,
+    color: bool,
+    skip_invalid: bool,
+    workers: int,
+) -> Iterator[tuple]:
+    batch_size = _check_positive_int(batch_size, "batch_size")
+    workers = _check_positive_int(workers, "workers")
+    chunk_size = max(16, min(256, batch_size))
+    yield from _batch_records(
+        _iter_rdkit_records(mols, None, color, skip_invalid, workers, chunk_size), batch_size
+    )
+
+
+def iter_sdf_packed(
+    path: str | os.PathLike[str],
+    batch_size: int,
+    color: bool,
+    sanitize: bool,
+    remove_hs: bool,
+    skip_invalid: bool,
+    workers: int,
+) -> Iterator[tuple]:
+    batch_size = _check_positive_int(batch_size, "batch_size")
+    workers = _check_positive_int(workers, "workers")
+    chunk_size = max(16, min(256, batch_size))
+    yield from _batch_records(
+        _iter_sdf_records(path, color, sanitize, remove_hs, skip_invalid, workers, chunk_size),
+        batch_size,
+    )
+
+
+def extract_sdf_packed(
+    path: str | os.PathLike[str],
+    color: bool,
+    sanitize: bool,
+    remove_hs: bool,
+    skip_invalid: bool,
+    workers: int,
+) -> tuple | None:
+    workers = _check_positive_int(workers, "workers")
+    return _pack_extracted(
+        list(_iter_sdf_records(path, color, sanitize, remove_hs, skip_invalid, workers, 256))
+    )

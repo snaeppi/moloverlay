@@ -1,7 +1,9 @@
+import gzip
+import warnings
 import numpy as np
 import pytest
 from rdkit import Chem
-from rdkit.Chem import rdMolTransforms, rdShapeAlign
+from rdkit.Chem import AllChem, rdMolTransforms, rdShapeAlign
 
 import oracle
 from conftest import embed, shape_only
@@ -348,3 +350,215 @@ def test_from_arrays_snapshots_caller_buffers_and_validates_ranges(tmp_path):
     tiny_path = tmp_path / "tiny.mrocs"
     tiny.save(tiny_path)
     assert ShapeSet.load(tiny_path).self_overlap.tolist() == tiny.self_overlap.tolist()
+
+
+def test_shapeset_indexing_slicing_and_concat(mols):
+    full = ShapeSet.from_rdkit(mols[:5])
+    q = ShapeSet.from_rdkit([mols[0]], conf_ids=[0])
+    full_scores = score(q, full)
+
+    single = full[-1]
+    assert len(single) == 1
+    assert single.mol_index.tolist() == [int(full.mol_index[-1])]
+    assert single.conf_id.tolist() == [int(full.conf_id[-1])]
+
+    cont = full[2:7]
+    assert len(cont) == 5
+    np.testing.assert_array_equal(cont.self_overlap, full.self_overlap[2:7])
+    np.testing.assert_array_equal(score(q, cont).shape_tanimoto, full_scores.shape_tanimoto[2:7])
+
+    strided = full[1:12:3]
+    idx = np.array([1, 4, 7, 10])
+    np.testing.assert_array_equal(strided.self_overlap, full.self_overlap[idx])
+    np.testing.assert_array_equal(strided.mol_index, full.mol_index[idx])
+    np.testing.assert_array_equal(
+        score(q, strided).shape_tanimoto, full_scores.shape_tanimoto[idx]
+    )
+
+    reordered = full[[4, -1, 0, 4]]
+    expected_idx = [4, len(full) - 1, 0, 4]
+    np.testing.assert_array_equal(reordered.self_overlap, full.self_overlap[expected_idx])
+    np.testing.assert_array_equal(reordered.conf_id, full.conf_id[expected_idx])
+
+    mask = full.mol_index % 2 == 0
+    masked = full[mask]
+    np.testing.assert_array_equal(masked.mol_index, full.mol_index[mask])
+    np.testing.assert_array_equal(
+        overlay(q, masked).shape_tanimoto, overlay(q, full).shape_tanimoto[mask]
+    )
+
+    joined = ShapeSet.concat([full[:6], full[6:]], reindex_molecules=False)
+    assert len(joined) == len(full)
+    np.testing.assert_array_equal(joined.atoms, full.atoms)
+    np.testing.assert_array_equal(joined.offsets, full.offsets)
+    np.testing.assert_array_equal(joined.mol_index, full.mol_index)
+
+    reindexed = ShapeSet.concat([full[:3], full[:3]], reindex_molecules=True)
+    assert reindexed.mol_index.tolist() == [0, 0, 0, 1, 1, 1]
+
+    with pytest.raises(IndexError):
+        _ = full[len(full)]
+    with pytest.raises(IndexError):
+        _ = full[np.array([True, False])]
+    with pytest.raises(TypeError):
+        _ = full[True]
+    with pytest.raises(ValueError):
+        _ = full[3:3]
+    with pytest.raises(ValueError):
+        _ = full[np.zeros(len(full), dtype=bool)]
+    with pytest.raises(ValueError):
+        ShapeSet.concat([])
+
+
+def test_from_rdkit_parallel_and_iter_rdkit(mols):
+    seq = ShapeSet.from_rdkit(mols, workers=1)
+    par = ShapeSet.from_rdkit(mols, workers=2)
+    np.testing.assert_allclose(par.atoms, seq.atoms, atol=1e-6)
+    np.testing.assert_allclose(par.features, seq.features, atol=1e-6)
+    np.testing.assert_array_equal(par.mol_index, seq.mol_index)
+    np.testing.assert_array_equal(par.conf_id, seq.conf_id)
+
+    for workers in (1, 2):
+        batches = list(ShapeSet.iter_rdkit(mols, batch_size=7, workers=workers))
+        assert len(batches) > 1
+        assert all(len(b) <= 7 for b in batches)
+        joined = ShapeSet.concat(batches, reindex_molecules=False)
+        np.testing.assert_allclose(joined.atoms, seq.atoms, atol=1e-6)
+        np.testing.assert_array_equal(joined.mol_index, seq.mol_index)
+        np.testing.assert_array_equal(joined.conf_id, seq.conf_id)
+
+    many_confs = [embed("CCCCO", 5), embed("c1ccccc1", 2)]
+    big_batches = list(ShapeSet.iter_rdkit(many_confs, batch_size=3))
+    assert [len(b) for b in big_batches] == [5, 2]
+    assert ShapeSet.concat(big_batches, reindex_molecules=False).mol_index.tolist() == [
+        0, 0, 0, 0, 0, 1, 1
+    ]
+
+
+def test_from_sdf_and_iter_sdf(mols, tmp_path):
+    sdf_path = tmp_path / "mols.sdf"
+    gz_path = tmp_path / "mols.sdf.gz"
+    subset = mols[:6]
+    writer = Chem.SDWriter(str(sdf_path))
+    for mol in subset:
+        writer.write(mol, confId=0)
+    writer.close()
+    gz_path.write_bytes(gzip.compress(sdf_path.read_bytes()))
+
+    ref = ShapeSet.from_rdkit(subset, conf_ids=[0] * len(subset))
+    sdf_ref = ShapeSet.from_rdkit(Chem.SDMolSupplier(str(sdf_path), removeHs=False))
+    for path in (sdf_path, gz_path):
+        for workers in (1, 2):
+            loaded = ShapeSet.from_sdf(path, workers=workers)
+            np.testing.assert_allclose(loaded.atoms, sdf_ref.atoms, atol=1e-6)
+            np.testing.assert_allclose(loaded.atoms, ref.atoms, atol=5e-4)
+            np.testing.assert_allclose(loaded.self_overlap, sdf_ref.self_overlap, rtol=1e-6)
+            np.testing.assert_array_equal(loaded.mol_index, sdf_ref.mol_index)
+
+            streamed = list(ShapeSet.iter_sdf(path, batch_size=2, workers=workers))
+            assert [len(b) for b in streamed] == [2, 2, 2]
+            joined = ShapeSet.concat(streamed, reindex_molecules=False)
+            np.testing.assert_allclose(joined.atoms, loaded.atoms, atol=1e-6)
+            np.testing.assert_array_equal(joined.mol_index, loaded.mol_index)
+
+    mol_2d = Chem.MolFromSmiles("CCO")
+    AllChem.Compute2DCoords(mol_2d)
+    mol_hg = Chem.AddHs(Chem.MolFromSmiles("C[Hg]C"))
+    AllChem.EmbedMolecule(mol_hg, randomSeed=1)
+    bad_sdf = tmp_path / "mixed.sdf"
+    w_mixed = Chem.SDWriter(str(bad_sdf))
+    w_mixed.write(subset[0], confId=0)
+    w_mixed.write(mol_2d, confId=0)
+    w_mixed.write(mol_hg, confId=0)
+    w_mixed.write(subset[1], confId=0)
+    w_mixed.close()
+    bad_sdf.write_text(bad_sdf.read_text() + "CORRUPT_BLOCK\n$$$$\n")
+
+    with pytest.raises(ValueError):
+        ShapeSet.from_sdf(bad_sdf, skip_invalid=False)
+    for workers in (1, 2):
+        clean = ShapeSet.from_sdf(bad_sdf, skip_invalid=True, workers=workers)
+        assert clean.mol_index.tolist() == [0, 3]
+        assert len(clean) == 2
+
+    empty_sdf = tmp_path / "empty.sdf"
+    empty_sdf.write_text("")
+    with pytest.raises(ValueError):
+        ShapeSet.from_sdf(empty_sdf)
+
+
+def test_parallel_and_skip_invalid_edge_cases(mols):
+    far = Chem.Mol(mols[0])
+    conf = far.GetConformer(0)
+    pos = conf.GetPositions() + np.array([1e8, 0.0, 0.0])
+    for idx, p in enumerate(pos):
+        conf.SetAtomPosition(idx, tuple(float(v) for v in p))
+    seq = ShapeSet.from_rdkit([far], workers=1)
+    par = ShapeSet.from_rdkit([far], workers=2)
+    np.testing.assert_allclose(par.atoms, seq.atoms, atol=1e-6)
+    np.testing.assert_allclose(par.self_overlap, seq.self_overlap, rtol=1e-6)
+
+    multi = embed("CCO", 2)
+    with pytest.raises(ValueError):
+        ShapeSet.from_rdkit([multi], conf_ids=[[77, 0]], skip_invalid=False)
+    for workers in (1, 2):
+        kept = ShapeSet.from_rdkit([multi], conf_ids=[[77, 0]], skip_invalid=True, workers=workers)
+        assert kept.conf_id.tolist() == [0]
+
+    nan_mol = embed("CCO", 2)
+    nan_mol.GetConformer(0).SetAtomPosition(0, (float("nan"), 0.0, 0.0))
+    with pytest.raises(ValueError):
+        ShapeSet.from_rdkit([nan_mol], skip_invalid=False)
+    for workers in (1, 2):
+        kept = ShapeSet.from_rdkit([nan_mol], skip_invalid=True, workers=workers)
+        assert kept.conf_id.tolist() == [1]
+
+    with pytest.raises(IndexError):
+        _ = seq[np.array([np.iinfo(np.uint64).max], dtype=np.uint64)]
+
+    i32 = np.iinfo(np.int32)
+    base_coords = np.array([[0.0, 0.0, 0.0], [1.5, 0.0, 0.0]], dtype=np.float64)
+    s1 = ShapeSet.from_arrays(
+        base_coords,
+        np.array([1.7, 1.7]),
+        offsets=np.array([0, 1, 2], dtype=np.uint32),
+        mol_index=np.array([i32.max, i32.min], dtype=np.int32),
+    )
+    s2 = ShapeSet.from_arrays(
+        base_coords[:1],
+        np.array([1.7]),
+        mol_index=np.array([i32.max], dtype=np.int32),
+    )
+    with pytest.raises(ValueError):
+        ShapeSet.concat([s1, s2], reindex_molecules=True)
+
+    for workers in (1, 2):
+        with pytest.raises(OverflowError):
+            ShapeSet.from_rdkit(
+                [multi], conf_ids=[[2**31, 0]], skip_invalid=False, workers=workers
+            )
+        kept = ShapeSet.from_rdkit(
+            [multi], conf_ids=[[2**31, 0]], skip_invalid=True, workers=workers
+        )
+        assert kept.conf_id.tolist() == [0]
+
+    extreme_mol = embed("CCO", 2)
+    c0 = extreme_mol.GetConformer(0)
+    c0.SetAtomPosition(0, (-3e38, 0.0, 0.0))
+    c0.SetAtomPosition(1, (3e38, 0.0, 0.0))
+    c0.SetAtomPosition(2, (3e38, 0.0, 0.0))
+    for workers in (1, 2):
+        with pytest.raises(ValueError):
+            ShapeSet.from_rdkit([extreme_mol], skip_invalid=False, workers=workers)
+        kept = ShapeSet.from_rdkit([extreme_mol], skip_invalid=True, workers=workers)
+        assert kept.conf_id.tolist() == [1]
+
+    inf_mol = embed("CCO", 2)
+    inf_mol.GetConformer(0).SetAtomPosition(0, (float("inf"), 0.0, 0.0))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        for workers in (1, 2):
+            with pytest.raises(ValueError):
+                ShapeSet.from_rdkit([inf_mol], skip_invalid=False, workers=workers)
+            kept = ShapeSet.from_rdkit([inf_mol], skip_invalid=True, workers=workers)
+            assert kept.conf_id.tolist() == [1]

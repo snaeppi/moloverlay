@@ -1,56 +1,27 @@
 from __future__ import annotations
 
-import functools
-import math
 import os
 import tempfile
 import zipfile
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 
 from metalrocs import _core
+from metalrocs._rdkit_io import (
+    BONDI_RADII,
+    KAPPA,
+    extract_rdkit_packed,
+    extract_sdf_packed,
+    iter_rdkit_packed,
+    iter_sdf_packed,
+)
 
-P = 2.7
-KAPPA = math.pi / (4 * math.pi / (3 * P)) ** (2 / 3)
 _FORMAT_MAGIC = np.frombuffer(b"MROCS001", dtype=np.uint8)
 _FORMAT_VERSION = 1
 _MAX_FEATURE_TYPE = 31
-
-# Bondi radii from RDKit External/pubchem_shape/PubChemShape.cpp, keyed by atomic number.
-BONDI_RADII = {
-    2: 1.40, 3: 1.81, 4: 1.53, 5: 1.92, 6: 1.70, 7: 1.55, 8: 1.52, 9: 1.47,
-    10: 1.54, 11: 2.27, 12: 1.73, 13: 1.84, 14: 2.10, 15: 1.80, 16: 1.80,
-    17: 1.75, 18: 1.88, 19: 2.75, 20: 2.31, 31: 1.87, 32: 2.11, 33: 1.85,
-    34: 1.90, 35: 1.83, 36: 2.02, 37: 3.03, 38: 2.49, 49: 1.93, 50: 2.17,
-    51: 2.06, 52: 2.06, 53: 1.98, 54: 2.16, 55: 3.43, 56: 2.68, 81: 1.96,
-    82: 2.02, 83: 2.07, 84: 1.97, 85: 2.02, 86: 2.20, 87: 3.48, 88: 2.83,
-}
-
-# Color feature SMARTS from RDKit External/pubchem_shape/PubChemShape.cpp, after
-# Gobbi and Poppinger. Every match of every pattern is one feature, and family i
-# here is feature type i + 1.
-FEATURE_SMARTS = {
-    "donor": ("[$([N;!H0;v3,v4&+1]),$([O,S;H1;+0]),n&H1&+0]",),
-    "acceptor": (
-        "[$([O,S;H1;v2;!$(*-*=[O,N,P,S])]),$([O,S;H0;v2]),$([O,S;-]),$([N;v3;!$(N-*=[O,N,P,S])]),"
-        "n&H0&+0,$([o,s;+0;!$([o,s]:n);!$([o,s]:c:n)])]",
-    ),
-    "ring": (
-        "[r]1[r][r]1",
-        "[r]1[r][r][r]1",
-        "[r]1[r][r][r][r]1",
-        "[r]1[r][r][r][r][r]1",
-        "[r]1[r][r][r][r][r][r]1",
-    ),
-    "basic": (
-        "[#7;+,$([N;H2&+0][$([C,a]);!$([C,a](=O))]),$([N;H1&+0]([$([C,a]);!$([C,a](=O))])[$([C,a]);!$([C,a](=O))]),"
-        "$([N;H0&+0]([C;!$(C(=O))])([C;!$(C(=O))])[C;!$(C(=O))])]",
-    ),
-    "acidic": ("[$([C,S](=[O,S,P])-[O;H1,-1])]",),
-}
 
 
 @dataclass(frozen=True, eq=False)
@@ -93,6 +64,141 @@ class ShapeSet:
 
     def __len__(self) -> int:
         return len(self.self_overlap)
+
+    def __getitem__(self, key) -> ShapeSet:
+        n = len(self)
+        if isinstance(key, bool):
+            raise TypeError("boolean index must be a 1D mask, not a scalar bool")
+        if isinstance(key, (int, np.integer)):
+            idx = int(key)
+            if idx < 0:
+                idx += n
+            if not (0 <= idx < n):
+                raise IndexError(f"conformer index {key} out of bounds for size {n}")
+            return self[idx : idx + 1]
+
+        if isinstance(key, slice):
+            start, stop, step = key.indices(n)
+            if step == 1:
+                if stop <= start:
+                    raise ValueError("cannot construct an empty ShapeSet")
+                a0, a1 = int(self.offsets[start]), int(self.offsets[stop])
+                f0, f1 = int(self.feature_offsets[start]), int(self.feature_offsets[stop])
+                atoms = np.ascontiguousarray(self.atoms[a0:a1])
+                offsets = np.ascontiguousarray(
+                    self.offsets[start : stop + 1] - np.uint32(a0), dtype=np.uint32
+                )
+                features = np.ascontiguousarray(self.features[f0:f1])
+                feature_offsets = np.ascontiguousarray(
+                    self.feature_offsets[start : stop + 1] - np.uint32(f0), dtype=np.uint32
+                )
+                sel = slice(start, stop)
+            else:
+                sel = np.arange(start, stop, step, dtype=np.int64)
+        else:
+            arr = np.asarray(key)
+            if arr.dtype == np.bool_:
+                if arr.ndim != 1 or len(arr) != n:
+                    raise IndexError(f"boolean mask must have shape ({n},), got {arr.shape}")
+                sel = np.flatnonzero(arr).astype(np.int64)
+            elif np.issubdtype(arr.dtype, np.integer) and arr.ndim == 1:
+                if len(arr) == 0:
+                    sel = np.empty(0, dtype=np.int64)
+                elif np.issubdtype(arr.dtype, np.unsignedinteger):
+                    if int(arr.max()) >= n:
+                        raise IndexError("conformer index out of bounds")
+                    sel = arr.astype(np.int64, copy=True)
+                else:
+                    if int(arr.min()) < -n or int(arr.max()) >= n:
+                        raise IndexError("conformer index out of bounds")
+                    sel = arr.astype(np.int64, copy=True)
+                    sel[sel < 0] += n
+            else:
+                raise IndexError(
+                    "ShapeSet index must be an int, slice, 1D integer sequence, or 1D boolean mask"
+                )
+
+        if not isinstance(sel, slice):
+            if len(sel) == 0:
+                raise ValueError("cannot construct an empty ShapeSet")
+            atoms, offsets = _core.gather_rows(self.atoms, self.offsets, sel)
+            features, feature_offsets = _core.gather_rows(
+                self.features, self.feature_offsets, sel
+            )
+
+        gpu = _core.Shapes(atoms, offsets, features, feature_offsets)
+        return ShapeSet(
+            atoms=atoms,
+            offsets=offsets,
+            self_overlap=np.ascontiguousarray(self.self_overlap[sel]),
+            features=features,
+            feature_offsets=feature_offsets,
+            self_color=np.ascontiguousarray(self.self_color[sel]),
+            frame=np.ascontiguousarray(self.frame[sel]),
+            mol_index=np.ascontiguousarray(self.mol_index[sel]),
+            conf_id=np.ascontiguousarray(self.conf_id[sel]),
+            degenerate_axes=np.ascontiguousarray(self.degenerate_axes[sel]),
+            _gpu=gpu,
+        )
+
+    @classmethod
+    def concat(cls, sets: Sequence[ShapeSet], *, reindex_molecules: bool = True) -> ShapeSet:
+        """Concatenate non-empty ShapeSets into a single GPU-resident ShapeSet."""
+        set_list = list(sets)
+        if not set_list:
+            raise ValueError("need at least one ShapeSet to concatenate")
+        if len(set_list) == 1:
+            return set_list[0]
+
+        max_u32 = np.iinfo(np.uint32).max
+        if sum(len(s.atoms) for s in set_list) > max_u32:
+            raise ValueError("concatenated atom count exceeds uint32 range")
+        if sum(len(s.features) for s in set_list) > max_u32:
+            raise ValueError("concatenated feature count exceeds uint32 range")
+
+        atoms = np.concatenate([s.atoms for s in set_list])
+        features = np.concatenate([s.features for s in set_list])
+        atom_counts = np.concatenate([np.diff(s.offsets.astype(np.uint64)) for s in set_list])
+        offsets = np.concatenate([[0], np.cumsum(atom_counts, dtype=np.uint64)]).astype(np.uint32)
+        feat_counts = np.concatenate(
+            [np.diff(s.feature_offsets.astype(np.uint64)) for s in set_list]
+        )
+        feature_offsets = np.concatenate([[0], np.cumsum(feat_counts, dtype=np.uint64)]).astype(
+            np.uint32
+        )
+
+        if reindex_molecules:
+            i32_min = np.iinfo(np.int32).min
+            i32_max = np.iinfo(np.int32).max
+            mol_parts = [set_list[0].mol_index]
+            next_mol = int(set_list[0].mol_index.max()) + 1
+            for s in set_list[1:]:
+                s_min = int(s.mol_index.min())
+                s_max = int(s.mol_index.max())
+                delta = next_mol - s_min
+                if s_min + delta < i32_min or s_max + delta > i32_max:
+                    raise ValueError("reindexed mol_index exceeds int32 range")
+                shifted = (s.mol_index.astype(np.int64) + delta).astype(np.int32)
+                mol_parts.append(shifted)
+                next_mol = s_max + delta + 1
+            mol_index = np.concatenate(mol_parts)
+        else:
+            mol_index = np.concatenate([s.mol_index for s in set_list])
+
+        gpu = _core.Shapes(atoms, offsets, features, feature_offsets)
+        return cls(
+            atoms=atoms,
+            offsets=offsets,
+            self_overlap=np.concatenate([s.self_overlap for s in set_list]),
+            features=features,
+            feature_offsets=feature_offsets,
+            self_color=np.concatenate([s.self_color for s in set_list]),
+            frame=np.concatenate([s.frame for s in set_list]),
+            mol_index=mol_index,
+            conf_id=np.concatenate([s.conf_id for s in set_list]),
+            degenerate_axes=np.concatenate([s.degenerate_axes for s in set_list]),
+            _gpu=gpu,
+        )
 
     @classmethod
     def from_arrays(
@@ -205,11 +311,39 @@ class ShapeSet:
         )
 
     @classmethod
+    def _from_packed(cls, packed: tuple | None) -> ShapeSet:
+        if packed is None:
+            raise ValueError("no conformers to read")
+        (
+            all_coords,
+            all_radii,
+            offsets,
+            all_feat_coords,
+            all_feat_types,
+            feat_offsets,
+            mol_index,
+            conf_id,
+        ) = packed
+        return cls.from_arrays(
+            all_coords,
+            all_radii,
+            offsets,
+            feature_coords=all_feat_coords,
+            feature_types=all_feat_types,
+            feature_offsets=feat_offsets,
+            mol_index=mol_index,
+            conf_id=conf_id,
+        )
+
+    @classmethod
     def from_rdkit(
         cls,
         mols: Iterable,
         conf_ids: Sequence[int | Iterable[int]] | None = None,
         color: bool = True,
+        *,
+        workers: int = 1,
+        skip_invalid: bool = False,
     ) -> ShapeSet:
         """Read the heavy atoms and color features of RDKit molecules.
 
@@ -218,78 +352,56 @@ class ShapeSet:
         ``color=False``, no color features are read, as with RDKit
         ``ShapeInputOptions.useColors = False``.
         """
-        mol_list = list(mols)
-        if conf_ids is not None and len(conf_ids) != len(mol_list):
-            raise ValueError(
-                f"conf_ids length ({len(conf_ids)}) must match mols length ({len(mol_list)})"
-            )
+        return cls._from_packed(
+            extract_rdkit_packed(mols, conf_ids, color, workers, skip_invalid)
+        )
 
-        coords, radii, sizes, mol_index, conf_id = [], [], [], [], []
-        feat_coords, feat_types, feat_sizes = [], [], []
-        patterns = _feature_patterns() if color else []
-        for i, mol in enumerate(mol_list):
-            heavy = [a for a in mol.GetAtoms() if a.GetAtomicNum() > 1]
-            if not heavy:
-                raise ValueError(f"molecule {i} has no heavy atoms")
-            for a in heavy:
-                if a.GetAtomicNum() not in BONDI_RADII:
-                    raise ValueError(
-                        f"molecule {i}: no radius for element {a.GetSymbol()}"
-                    )
-            index = [a.GetIdx() for a in heavy]
-            mol_radii = np.array([BONDI_RADII[a.GetAtomicNum()] for a in heavy], dtype=np.float64)
-            weights, types = _feature_weights(mol, index, patterns)
+    @classmethod
+    def iter_rdkit(
+        cls,
+        mols: Iterable,
+        *,
+        batch_size: int = 4096,
+        color: bool = True,
+        skip_invalid: bool = False,
+        workers: int = 1,
+    ) -> Iterator[ShapeSet]:
+        """Stream RDKit molecules into ``ShapeSet`` batches targeting ``batch_size`` conformers per batch while keeping each molecule's conformers together."""
+        for packed in iter_rdkit_packed(mols, batch_size, color, skip_invalid, workers):
+            yield cls._from_packed(packed)
 
-            if conf_ids is None:
-                ids = [c.GetId() for c in mol.GetConformers()]
-            elif isinstance(conf_ids[i], (int, np.integer)):
-                ids = [int(conf_ids[i])]
-            else:
-                ids = [int(c) for c in conf_ids[i]]
+    @classmethod
+    def iter_sdf(
+        cls,
+        path: str | os.PathLike[str],
+        *,
+        batch_size: int = 4096,
+        color: bool = True,
+        sanitize: bool = True,
+        remove_hs: bool = False,
+        skip_invalid: bool = False,
+        workers: int = 1,
+    ) -> Iterator[ShapeSet]:
+        """Stream an ``.sdf`` or ``.sdf.gz`` file into ``ShapeSet`` batches."""
+        for packed in iter_sdf_packed(
+            path, batch_size, color, sanitize, remove_hs, skip_invalid, workers
+        ):
+            yield cls._from_packed(packed)
 
-            for cid in ids:
-                conf = mol.GetConformer(cid)
-                if not conf.Is3D():
-                    raise ValueError(f"molecule {i} conformer {cid} is not 3D")
-                pos = conf.GetPositions()[index]
-                coords.append(pos)
-                radii.append(mol_radii)
-                sizes.append(len(index))
-                if color:
-                    if types:
-                        feat_coords.append(weights @ pos)
-                        feat_types.append(types)
-                    feat_sizes.append(len(types))
-                mol_index.append(i)
-                conf_id.append(cid)
-
-        if not coords:
-            raise ValueError("no conformers to read")
-        all_coords = np.concatenate(coords)
-        all_radii = np.concatenate(radii)
-        offsets = np.concatenate([[0], np.cumsum(sizes)]).astype(np.uint32)
-        if color:
-            all_feat_coords = (
-                np.concatenate(feat_coords) if feat_coords else np.empty((0, 3), dtype=np.float64)
-            )
-            all_feat_types = (
-                np.concatenate(feat_types) if feat_types else np.empty((0,), dtype=np.int32)
-            )
-            feat_offsets = np.concatenate([[0], np.cumsum(feat_sizes)]).astype(np.uint32)
-        else:
-            all_feat_coords = None
-            all_feat_types = None
-            feat_offsets = None
-
-        return cls.from_arrays(
-            all_coords,
-            all_radii,
-            offsets,
-            feature_coords=all_feat_coords,
-            feature_types=all_feat_types,
-            feature_offsets=feat_offsets,
-            mol_index=np.array(mol_index, dtype=np.int32),
-            conf_id=np.array(conf_id, dtype=np.int32),
+    @classmethod
+    def from_sdf(
+        cls,
+        path: str | os.PathLike[str],
+        *,
+        color: bool = True,
+        sanitize: bool = True,
+        remove_hs: bool = False,
+        skip_invalid: bool = False,
+        workers: int = 1,
+    ) -> ShapeSet:
+        """Read an ``.sdf`` or ``.sdf.gz`` file into a single GPU-resident ``ShapeSet``."""
+        return cls._from_packed(
+            extract_sdf_packed(path, color, sanitize, remove_hs, skip_invalid, workers)
         )
 
     def save(self, path: str | os.PathLike[str]) -> None:
@@ -433,14 +545,21 @@ class ShapeSet:
 
 
 def _as_float64_array(
-    value: np.ndarray, name: str, *, ndim: int, ncols: int | None = None
+    value: np.ndarray,
+    name: str,
+    *,
+    ndim: int | None = None,
+    ncols: int | None = None,
+    shape: tuple[int, ...] | None = None,
 ) -> np.ndarray:
     arr = np.asarray(value)
     if arr.dtype == np.bool_ or not (
         np.issubdtype(arr.dtype, np.number) and not np.issubdtype(arr.dtype, np.complexfloating)
     ):
         raise ValueError(f"{name} must be a real numeric array")
-    if arr.ndim != ndim or (ncols is not None and arr.shape[1] != ncols):
+    if shape is not None and arr.shape != shape:
+        raise ValueError(f"{name} must have shape {shape}, got {arr.shape}")
+    if ndim is not None and (arr.ndim != ndim or (ncols is not None and arr.shape[1] != ncols)):
         raise ValueError(f"{name} has invalid shape {arr.shape}")
     out = np.ascontiguousarray(arr, dtype=np.float64)
     if not np.isfinite(out).all():
@@ -505,24 +624,3 @@ def _checked_archive_array(
     if np.issubdtype(dtype, np.floating) and not np.isfinite(out).all():
         raise ValueError(f"archive field {name} contains non-finite values")
     return out
-
-
-@functools.cache
-def _feature_patterns() -> list:
-    from rdkit import Chem
-
-    return [[Chem.MolFromSmarts(s) for s in family] for family in FEATURE_SMARTS.values()]
-
-
-def _feature_weights(mol, index: list[int], families: list) -> tuple[np.ndarray, list[int]]:
-    """Each feature's weights over the heavy atoms ``index``, which average its matched atoms, and its type."""
-    column = {atom: j for j, atom in enumerate(index)}
-    weights, types = [], []
-    for kind, patterns in enumerate(families, start=1):
-        for pattern in patterns:
-            for match in mol.GetSubstructMatches(pattern):
-                row = np.zeros(len(index))
-                row[[column[atom] for atom in match]] = 1 / len(match)
-                weights.append(row)
-                types.append(kind)
-    return np.reshape(weights, (len(types), len(index))), types

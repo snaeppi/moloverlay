@@ -14,6 +14,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace nb = nanobind;
 
@@ -79,7 +80,9 @@ using Flags = nb::ndarray<const uint8_t, nb::numpy, nb::shape<-1>, nb::c_contig,
 using Values = nb::ndarray<const float, nb::numpy, nb::shape<-1>, nb::c_contig, nb::device::cpu>;
 using Coords64 = nb::ndarray<const double, nb::numpy, nb::shape<-1, 3>, nb::c_contig, nb::device::cpu>;
 using Alpha64 = nb::ndarray<const double, nb::numpy, nb::shape<-1>, nb::c_contig, nb::device::cpu>;
-using Types32 = nb::ndarray<const int32_t, nb::numpy, nb::shape<-1>, nb::c_contig, nb::device::cpu>;
+using Int32s = nb::ndarray<const int32_t, nb::numpy, nb::shape<-1>, nb::c_contig, nb::device::cpu>;
+using Indices64 = nb::ndarray<const int64_t, nb::numpy, nb::shape<-1>, nb::c_contig, nb::device::cpu>;
+using Matrix2D = nb::ndarray<const float, nb::numpy, nb::shape<-1, -1>, nb::c_contig, nb::device::cpu>;
 template <typename T>
 using Array = nb::ndarray<nb::numpy, T>;
 using FloatArray = Array<float>;
@@ -206,7 +209,7 @@ Array<T> alloc_array(std::initializer_list<size_t> shape, T *&out_ptr) {
 
 std::tuple<FloatArray, FloatArray, FloatArray, Array<bool>> prepare_conformers(
     Coords64 atom_xyz, Alpha64 atom_alpha, Offsets atom_offsets, Coords64 feature_xyz,
-    Types32 feature_types, Offsets feature_offsets) {
+    Int32s feature_types, Offsets feature_offsets) {
   if (atom_offsets.shape(0) < 2) throw std::invalid_argument("need at least one conformer");
   if (feature_offsets.shape(0) != atom_offsets.shape(0))
     throw std::invalid_argument("need one feature offset per atom offset");
@@ -377,6 +380,102 @@ std::tuple<FloatArray, FloatArray, FloatArray, Array<bool>> prepare_conformers(
   }
   if (nonfinite) throw std::invalid_argument("prepared conformer values overflow float32 range");
   return {std::move(atoms_arr), std::move(feats_arr), std::move(frames_arr), std::move(degen_arr)};
+}
+
+std::tuple<FloatArray, Array<uint32_t>> gather_rows(Points rows, Offsets offsets, Indices64 indices) {
+  if (offsets.shape(0) < 2) throw std::invalid_argument("need at least one conformer");
+  size_t n = offsets.shape(0) - 1;
+  size_t n_rows = rows.shape(0);
+  const uint32_t *off_ptr = offsets.data();
+  std::vector<uint32_t> off(off_ptr, off_ptr + n + 1);
+  if (off[0] != 0 || off[n] != n_rows)
+    throw std::invalid_argument("invalid offsets endpoints");
+  for (size_t k = 0; k < n; ++k) {
+    if (off[k + 1] < off[k])
+      throw std::invalid_argument("offsets must be non-decreasing");
+  }
+
+  size_t m = indices.shape(0);
+  const int64_t *idx_ptr = m > 0 ? indices.data() : nullptr;
+  std::vector<int64_t> idx_vec(idx_ptr, idx_ptr + m);
+  uint64_t total_rows = 0;
+  for (size_t i = 0; i < m; ++i) {
+    int64_t idx = idx_vec[i];
+    if (idx < 0 || static_cast<size_t>(idx) >= n)
+      throw std::out_of_range("conformer index out of range");
+    total_rows += off[idx + 1] - off[idx];
+  }
+  if (total_rows > std::numeric_limits<uint32_t>::max())
+    throw std::invalid_argument("gathered rows exceed uint32 offset range");
+
+  float *out_rows = nullptr;
+  uint32_t *out_off = nullptr;
+  FloatArray rows_arr = alloc_array({static_cast<size_t>(total_rows), 4}, out_rows);
+  Array<uint32_t> off_arr = alloc_array({m + 1}, out_off);
+  const float *src = n_rows > 0 ? rows.data() : nullptr;
+
+  {
+    nb::gil_scoped_release release;
+    size_t cursor = 0;
+    out_off[0] = 0;
+    for (size_t i = 0; i < m; ++i) {
+      int64_t idx = idx_vec[i];
+      size_t beg = off[idx];
+      size_t count = off[idx + 1] - beg;
+      if (count > 0) {
+        std::memcpy(out_rows + cursor * 4, src + beg * 4, count * 4 * sizeof(float));
+      }
+      cursor += count;
+      out_off[i + 1] = static_cast<uint32_t>(cursor);
+    }
+  }
+  return {std::move(rows_arr), std::move(off_arr)};
+}
+
+Array<int32_t> argmax_by_group(Matrix2D values, Int32s groups, uint32_t n_groups) {
+  size_t q_count = values.shape(0);
+  size_t n = values.shape(1);
+  if (q_count == 0 || n == 0) throw std::invalid_argument("values must be non-empty");
+  if (n > static_cast<size_t>(std::numeric_limits<int32_t>::max()))
+    throw std::invalid_argument("values width exceeds int32 index range");
+  if (groups.shape(0) != n) throw std::invalid_argument("groups length must match values width");
+  if (n_groups == 0) throw std::invalid_argument("n_groups must be positive");
+
+  const int32_t *grp_ptr = groups.data();
+  std::vector<int32_t> grp(grp_ptr, grp_ptr + n);
+  std::vector<uint8_t> seen(n_groups, 0);
+  for (size_t k = 0; k < n; ++k) {
+    int32_t g = grp[k];
+    if (g < 0 || static_cast<uint32_t>(g) >= n_groups)
+      throw std::invalid_argument("group index out of range");
+    seen[g] = 1;
+  }
+  for (uint32_t g = 0; g < n_groups; ++g) {
+    if (!seen[g]) throw std::invalid_argument("every group index in [0, n_groups) must occur");
+  }
+
+  int32_t *out_ptr = nullptr;
+  Array<int32_t> out = alloc_array({q_count, static_cast<size_t>(n_groups)}, out_ptr);
+  const float *val_ptr = values.data();
+
+  {
+    nb::gil_scoped_release release;
+    std::vector<float> best_val(n_groups);
+    for (size_t q = 0; q < q_count; ++q) {
+      const float *row = val_ptr + q * n;
+      int32_t *best_idx = out_ptr + q * n_groups;
+      std::fill(best_idx, best_idx + n_groups, -1);
+      for (size_t k = 0; k < n; ++k) {
+        int32_t g = grp[k];
+        float v = row[k];
+        if (best_idx[g] < 0 || v > best_val[g]) {
+          best_val[g] = v;
+          best_idx[g] = static_cast<int32_t>(k);
+        }
+      }
+    }
+  }
+  return out;
 }
 
 id<MTLBuffer> buffer(size_t bytes) {
@@ -580,6 +679,8 @@ NB_MODULE(_core, m) {
   m.def("device_name", [] { return std::string(gpu().device.name.UTF8String); });
   m.def("max_buffer_length", [] { return static_cast<size_t>(gpu().device.maxBufferLength); });
   m.def("prepare_conformers", &prepare_conformers);
+  m.def("gather_rows", &gather_rows);
+  m.def("argmax_by_group", &argmax_by_group);
   nb::class_<Shapes>(m, "Shapes")
       .def(nb::init<Points, Offsets, Points, Offsets>())
       .def("self_overlap", &Shapes::self_overlap)

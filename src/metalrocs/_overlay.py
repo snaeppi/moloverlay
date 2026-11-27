@@ -1,11 +1,29 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal
 
 import numpy as np
 
 from metalrocs import _core
-from metalrocs._shapeset import ShapeSet
+from metalrocs._shapeset import ShapeSet, _as_float64_array
+
+
+@dataclass(frozen=True)
+class MoleculeScores:
+    """Best-conformer scores per unique molecule in ``database.mol_index``."""
+
+    mol_index: np.ndarray
+    conf_index: np.ndarray
+    conf_id: np.ndarray
+    shape_tanimoto: np.ndarray
+    color_tanimoto: np.ndarray
+    overlap: np.ndarray
+    transform: np.ndarray
+
+    @property
+    def combo(self) -> np.ndarray:
+        return self.shape_tanimoto + self.color_tanimoto
 
 
 @dataclass(frozen=True)
@@ -23,6 +41,45 @@ class Scores:
     color_tanimoto: np.ndarray
     overlap: np.ndarray
     transform: np.ndarray
+
+    @property
+    def combo(self) -> np.ndarray:
+        return self.shape_tanimoto + self.color_tanimoto
+
+    def best_per_molecule(
+        self, database: ShapeSet, *, by: Literal["combo", "shape", "color"] = "combo"
+    ) -> MoleculeScores:
+        """Reduce conformer scores to the best conformer per molecule in ``database``."""
+        if len(database) != self.shape_tanimoto.shape[-1]:
+            raise ValueError(
+                f"database length ({len(database)}) does not match scores length ({self.shape_tanimoto.shape[-1]})"
+            )
+        metrics = {
+            "combo": self.combo,
+            "shape": self.shape_tanimoto,
+            "color": self.color_tanimoto,
+        }
+        if by not in metrics:
+            raise ValueError(f"by must be 'combo', 'shape', or 'color', got {by!r}")
+        metric = metrics[by]
+        is_1d = self.shape_tanimoto.ndim == 1
+        metric_2d = np.ascontiguousarray(metric[None, :] if is_1d else metric, dtype=np.float32)
+        unique_mols, inv = np.unique(database.mol_index, return_inverse=True)
+        best_conf_2d = _core.argmax_by_group(
+            metric_2d, np.ascontiguousarray(inv, dtype=np.int32), len(unique_mols)
+        )
+
+        conf_idx = best_conf_2d[0] if is_1d else best_conf_2d
+        sel = conf_idx if is_1d else (np.arange(self.shape_tanimoto.shape[0])[:, None], conf_idx)
+        return MoleculeScores(
+            mol_index=np.ascontiguousarray(unique_mols, dtype=np.int32),
+            conf_index=conf_idx,
+            conf_id=database.conf_id[conf_idx],
+            shape_tanimoto=self.shape_tanimoto[sel],
+            color_tanimoto=self.color_tanimoto[sel],
+            overlap=self.overlap[sel],
+            transform=self.transform[sel],
+        )
 
 
 def score(query: ShapeSet, database: ShapeSet) -> Scores:
@@ -136,3 +193,15 @@ def _tanimoto_batch(query_self: np.ndarray, database_self: np.ndarray, overlap: 
     union = query_self[:, None].astype(np.float64) + database_self[None, :].astype(np.float64) - overlap
     tanimoto = np.divide(overlap, union, out=np.zeros_like(overlap), where=union > 0)
     return np.clip(tanimoto, 0.0, 1.0).astype(np.float32)
+
+
+def apply_transform(mol, transform: np.ndarray, conf_id: int = -1, *, copy: bool = True):
+    """Apply a ``(4, 4)`` rigid transform matrix to an RDKit conformer."""
+    mat64 = _as_float64_array(transform, "transform", shape=(4, 4))
+
+    from rdkit import Chem
+    from rdkit.Chem import rdMolTransforms
+
+    out = Chem.Mol(mol) if copy else mol
+    rdMolTransforms.TransformConformer(out.GetConformer(int(conf_id)), mat64)
+    return out
