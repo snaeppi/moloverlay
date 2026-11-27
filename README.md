@@ -6,7 +6,7 @@ metal-rocs overlays molecular shapes on the Apple Silicon GPU, in the style of O
 
 On an M4 Pro, metal-rocs runs 427,000 overlays per second with color features, 15.9 times as fast as RDKit on all 12 CPU cores. Of the 44,970 pairs it scores, all but one land within 0.02 of RDKit's shape Tanimoto and 99.98% within 0.02 of its color Tanimoto. The [benchmark report](benchmarks/results/2026-11-26-m4pro.md) has the runs, the error counts, and what limits the GPU. On five complete DUD-E diverse targets (40,534 molecules, 405,285 conformers), TanimotoCombo ROC-AUC matches RDKit within 0.00049 and EF1% is identical across all five targets. See the [enrichment report](benchmarks/results/2026-11-26-dude-enrichment.md).
 
-The search climbs the shape overlap and scores color at the best shape pose, as RDKit does with `opt_param = 1.0`, its default. metal-rocs does not optimize color during the search. See the [roadmap](docs/design.md#roadmap).
+The search supports `opt_param` across `[0.0, 1.0]` (default `1.0`, pure shape), ranking start poses, pruning Cycle 0, and selecting Cycle 1 winners using `opt_param * shape_tanimoto + (1 - opt_param) * color_tanimoto`, matching RDKit `AlignShapes`. See the [roadmap](docs/design.md#roadmap).
 
 ## Overlay a query on a database
 
@@ -27,12 +27,12 @@ query = ShapeSet.from_rdkit([embed("CC(=O)Nc1ccc(O)cc1", 1)], conf_ids=[0])
 database = ShapeSet.from_rdkit([embed(s, 10) for s in ["CC(=O)Oc1ccccc1C(=O)O", "OCc1ccc(O)cc1", "CCCCCCCC"]])
 
 scores = overlay(query, database)
-combo = scores.shape_tanimoto + scores.color_tanimoto
-for k in combo.argsort()[::-1][:3]:
-	print(database.mol_index[k], database.conf_id[k], scores.shape_tanimoto[k], scores.color_tanimoto[k])
+best = scores.best_per_molecule(database)
+for idx in best.combo.argsort()[::-1][:3]:
+	print(best.mol_index[idx], best.conf_id[idx], best.shape_tanimoto[idx], best.color_tanimoto[idx])
 ```
 
-`ShapeSet.from_rdkit` reads the heavy atoms and color features of every conformer and keeps them on the GPU. Pass `color=False` to read atoms only. `overlay` takes a single-conformer query and returns one row per database conformer, with its best `shape_tanimoto`, the `color_tanimoto` at that pose, its `overlap`, and the `transform` that moves it onto the query. Their sum is the TanimotoCombo score of FastROCS. `overlay_batch` overlays a multi-conformer query `ShapeSet` in one GPU dispatch and returns `(Q, N)` arrays. `score` and `score_batch` score conformers where they sit, as RDKit `ScoreMol` does.
+`ShapeSet.from_rdkit`, `ShapeSet.from_sdf`, `ShapeSet.iter_rdkit`, `ShapeSet.iter_sdf`, and `ShapeSet.from_arrays` pack heavy atoms and color features once, canonicalize inertial frames in C++, and keep conformers resident on the GPU. Prepared libraries save and reload without RDKit via `ShapeSet.save` and `ShapeSet.load`, and support slicing, indexing, and `ShapeSet.concat`. `overlay` takes a single-conformer query and returns a `Scores` object with `shape_tanimoto`, `color_tanimoto`, `overlap`, `combo`, and `transform` (or `None` when `scores_only=True`). `overlay_batch` overlays multiple queries in one GPU dispatch, `Scores.best_per_molecule` selects per-molecule winners, `apply_transform` moves RDKit conformers by the returned matrices, and `score` and `score_batch` evaluate conformers where they sit.
 
 [The design note](docs/design.md) explains the scoring model, the search, and how the work maps onto the GPU.
 

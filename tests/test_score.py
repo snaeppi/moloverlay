@@ -79,3 +79,53 @@ def test_score_batch_matches_single_query_and_rdkit(mols):
             shape, color = rdShapeAlign.ScoreMol(mols[q], mols[j], colors, colors, 0, conf)
             assert abs(batch.shape_tanimoto[q, k] - shape) < 1e-4
             assert abs(batch.color_tanimoto[q, k] - color) < 1e-4
+
+
+def test_score_and_batch_scores_only(mols):
+    database = ShapeSet.from_rdkit(mols)
+    query = ShapeSet.from_rdkit([mols[0]], conf_ids=[0])
+    queries = ShapeSet.from_rdkit(mols[:5], conf_ids=[0] * 5)
+
+    full_single = score(query, database)
+    lean_single = score(query, database, scores_only=True)
+    assert lean_single.transform is None
+    np.testing.assert_array_equal(lean_single.shape_tanimoto, full_single.shape_tanimoto)
+    np.testing.assert_array_equal(lean_single.color_tanimoto, full_single.color_tanimoto)
+    np.testing.assert_array_equal(lean_single.overlap, full_single.overlap)
+
+    best_single_full = full_single.best_per_molecule(database)
+    best_single_lean = lean_single.best_per_molecule(database)
+    assert best_single_lean.transform is None
+    for field in (
+        "mol_index",
+        "conf_index",
+        "conf_id",
+        "shape_tanimoto",
+        "color_tanimoto",
+        "overlap",
+        "combo",
+    ):
+        np.testing.assert_array_equal(
+            getattr(best_single_lean, field), getattr(best_single_full, field)
+        )
+
+    full_batch = score_batch(queries, database)
+    lean_batch = score_batch(queries, database, scores_only=True)
+    assert lean_batch.transform is None
+    np.testing.assert_array_equal(lean_batch.shape_tanimoto, full_batch.shape_tanimoto)
+    np.testing.assert_array_equal(lean_batch.color_tanimoto, full_batch.color_tanimoto)
+    np.testing.assert_array_equal(lean_batch.overlap, full_batch.overlap)
+
+    best_full = full_batch.best_per_molecule(database)
+    best_lean = lean_batch.best_per_molecule(database)
+    assert best_lean.transform is None
+    for field in (
+        "mol_index",
+        "conf_index",
+        "conf_id",
+        "shape_tanimoto",
+        "color_tanimoto",
+        "overlap",
+        "combo",
+    ):
+        np.testing.assert_array_equal(getattr(best_lean, field), getattr(best_full, field))

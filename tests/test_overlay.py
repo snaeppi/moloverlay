@@ -7,7 +7,8 @@ from rdkit.Chem import rdMolTransforms, rdShapeAlign
 from rdkit.Geometry import Point3D
 
 from conftest import embed, shape_only
-from metalrocs import ShapeSet, apply_transform, overlay, overlay_batch
+from metalrocs import ShapeSet, apply_transform, overlay, overlay_batch, score
+from metalrocs._overlay import _search
 
 
 def test_self_overlay_recovers_a_moved_copy(mols):
@@ -316,3 +317,186 @@ def test_opt_param_zero_positive_tie_matches_rdkit():
     )
     assert abs(float(res.color_tanimoto[0]) - rd_color) < 1e-4
     assert abs(float(res.shape_tanimoto[0]) - rd_shape) < 1e-4
+
+
+def test_overlay_and_batch_scores_only(mols):
+    database = ShapeSet.from_rdkit(mols)
+    query = ShapeSet.from_rdkit([mols[0]], conf_ids=[0])
+    queries = ShapeSet.from_rdkit(mols[:4], conf_ids=[0] * 4)
+
+    for opt_param in (0.0, 0.5, 1.0):
+        full_single = overlay(query, database, opt_param=opt_param)
+        lean_single = overlay(query, database, opt_param=opt_param, scores_only=True)
+        assert lean_single.transform is None
+        np.testing.assert_array_equal(lean_single.shape_tanimoto, full_single.shape_tanimoto)
+        np.testing.assert_array_equal(lean_single.color_tanimoto, full_single.color_tanimoto)
+        np.testing.assert_array_equal(lean_single.overlap, full_single.overlap)
+
+        best_single_full = full_single.best_per_molecule(database)
+        best_single_lean = lean_single.best_per_molecule(database)
+        assert best_single_lean.transform is None
+        for field in (
+            "mol_index",
+            "conf_index",
+            "conf_id",
+            "shape_tanimoto",
+            "color_tanimoto",
+            "overlap",
+            "combo",
+        ):
+            np.testing.assert_array_equal(
+                getattr(best_single_lean, field), getattr(best_single_full, field)
+            )
+
+        full_batch = overlay_batch(queries, database, opt_param=opt_param)
+        lean_batch = overlay_batch(queries, database, opt_param=opt_param, scores_only=True)
+        assert lean_batch.transform is None
+        np.testing.assert_array_equal(lean_batch.shape_tanimoto, full_batch.shape_tanimoto)
+        np.testing.assert_array_equal(lean_batch.color_tanimoto, full_batch.color_tanimoto)
+        np.testing.assert_array_equal(lean_batch.overlap, full_batch.overlap)
+
+        best_full = full_batch.best_per_molecule(database)
+        best_lean = lean_batch.best_per_molecule(database)
+        assert best_lean.transform is None
+        for field in (
+            "mol_index",
+            "conf_index",
+            "conf_id",
+            "shape_tanimoto",
+            "color_tanimoto",
+            "overlap",
+            "combo",
+        ):
+            np.testing.assert_array_equal(getattr(best_lean, field), getattr(best_full, field))
+
+
+def _translate_mol(mol: Chem.Mol, offset: tuple[float, float, float]) -> Chem.Mol:
+    moved = Chem.Mol(mol)
+    xform = np.eye(4)
+    xform[:3, 3] = offset
+    for conf in moved.GetConformers():
+        rdMolTransforms.TransformConformer(conf, xform)
+    return moved
+
+
+def test_far_from_origin_score_and_overlay(mols):
+    shift = (500.0, -400.0, 300.0)
+    q_far = _translate_mol(mols[0], shift)
+    d0_same = _translate_mol(mols[0], shift)
+    d1_same = _translate_mol(mols[1], shift)
+    colors = rdShapeAlign.ShapeInputOptions()
+
+    q_set = ShapeSet.from_rdkit([q_far], conf_ids=[0])
+    scored = score(q_set, ShapeSet.from_rdkit([d0_same, d1_same], conf_ids=[0, 0]))
+    for idx, db_mol in enumerate((d0_same, d1_same)):
+        ref_shape, ref_color = rdShapeAlign.ScoreMol(q_far, db_mol, colors, colors, 0, 0)
+        assert abs(scored.shape_tanimoto[idx] - ref_shape) < 1e-3
+        assert abs(scored.color_tanimoto[idx] - ref_color) < 1e-3
+
+    same_res = overlay(q_set, ShapeSet.from_rdkit([d0_same], conf_ids=[0]))
+    assert same_res.shape_tanimoto[0] > 0.999
+    assert same_res.color_tanimoto[0] > 0.999
+    same_aligned = apply_transform(d0_same, same_res.transform[0], conf_id=0)
+    same_ref_shape, same_ref_color = rdShapeAlign.ScoreMol(q_far, same_aligned, colors, colors, 0, 0)
+    assert abs(same_res.shape_tanimoto[0] - same_ref_shape) < 1e-3
+    assert abs(same_res.color_tanimoto[0] - same_ref_color) < 1e-3
+
+    d0_origin = Chem.Mol(mols[0])
+    d1_shifted = _translate_mol(mols[1], (-250.0, 150.0, -100.0))
+    res = overlay(q_set, ShapeSet.from_rdkit([d0_origin, d1_shifted], conf_ids=[0, 0]))
+    assert res.shape_tanimoto[0] > 0.999
+    assert res.color_tanimoto[0] > 0.999
+    for idx, db_mol in enumerate((d0_origin, d1_shifted)):
+        aligned = apply_transform(db_mol, res.transform[idx], conf_id=0)
+        ref_shape, ref_color = rdShapeAlign.ScoreMol(q_far, aligned, colors, colors, 0, 0)
+        assert abs(res.shape_tanimoto[idx] - ref_shape) < 1e-3
+        assert abs(res.color_tanimoto[idx] - ref_color) < 1e-3
+
+    huge_shift = (1e7, -1e7, 1e7)
+    rng = np.random.default_rng(11)
+    rot, _ = np.linalg.qr(rng.normal(size=(3, 3)))
+    rot *= np.sign(np.linalg.det(rot))
+    rot_xform = np.eye(4)
+    rot_xform[:3, :3] = rot
+
+    q_orig = Chem.Mol(mols[0])
+    db_orig = Chem.Mol(mols[0])
+    rdMolTransforms.TransformConformer(db_orig.GetConformer(0), rot_xform)
+    q_orig_set = ShapeSet.from_rdkit([q_orig], conf_ids=[0])
+    db_orig_set = ShapeSet.from_rdkit([db_orig], conf_ids=[0])
+    origin_res = overlay(q_orig_set, db_orig_set)
+
+    q_huge = _translate_mol(q_orig, huge_shift)
+    db_huge = _translate_mol(db_orig, huge_shift)
+    q_huge_set = ShapeSet.from_rdkit([q_huge], conf_ids=[0])
+    db_huge_set = ShapeSet.from_rdkit([db_huge], conf_ids=[0])
+    huge_res = overlay(q_huge_set, db_huge_set)
+    assert huge_res.shape_tanimoto[0] > 0.999
+
+    heavy = [a.GetIdx() for a in mols[0].GetAtoms() if a.GetAtomicNum() > 1]
+    q_heavy = q_huge.GetConformer(0).GetPositions()[heavy]
+    got_aligned = (
+        apply_transform(db_huge, huge_res.transform[0], conf_id=0)
+        .GetConformer(0)
+        .GetPositions()[heavy]
+    )
+    got_rmsd = float(np.sqrt(np.mean(np.sum((got_aligned - q_heavy) ** 2, axis=1))))
+
+    p_origin = (
+        np.linalg.inv(q_orig_set.frame[0].astype(np.float64))
+        @ origin_res.transform[0].astype(np.float64)
+        @ db_orig_set.frame[0].astype(np.float64)
+    )
+    qf = q_huge_set.frame[0].astype(np.float64)
+    df = db_huge_set.frame[0].astype(np.float64)
+    f64_xform = (qf @ p_origin @ np.linalg.inv(df)).astype(np.float32)
+    ref_aligned = (
+        apply_transform(db_huge, f64_xform, conf_id=0).GetConformer(0).GetPositions()[heavy]
+    )
+    ref_rmsd = float(np.sqrt(np.mean(np.sum((ref_aligned - q_heavy) ** 2, axis=1))))
+    assert got_rmsd < 0.75
+    assert abs(got_rmsd - ref_rmsd) < 0.15
+
+
+def test_large_batch_scores_only(mols):
+    base = ShapeSet.from_rdkit(mols, conf_ids=[0] * len(mols))
+    q_repeats = (50 + len(base) - 1) // len(base)
+    d_repeats = (2000 + len(base) - 1) // len(base)
+    queries = ShapeSet.concat([base] * q_repeats, reindex_molecules=True)[:50]
+    database = ShapeSet.concat([base] * d_repeats, reindex_molecules=True)[:2000]
+    assert len(queries) == 50
+    assert len(database) == 2000
+
+    batch = overlay_batch(queries, database, scores_only=True)
+    assert batch.transform is None
+    assert batch.shape_tanimoto.shape == (50, 2000)
+    assert batch.color_tanimoto.shape == (50, 2000)
+    assert batch.overlap.shape == (50, 2000)
+    assert np.all(np.isfinite(batch.shape_tanimoto))
+    assert np.all((batch.shape_tanimoto >= 0.0) & (batch.shape_tanimoto <= 1.0))
+    assert np.all(np.isfinite(batch.color_tanimoto))
+    assert np.all((batch.color_tanimoto >= 0.0) & (batch.color_tanimoto <= 1.0))
+
+    for row in (0, 17):
+        ref = overlay(queries[row], database, scores_only=True)
+        np.testing.assert_array_equal(batch.shape_tanimoto[row], ref.shape_tanimoto)
+        np.testing.assert_array_equal(batch.color_tanimoto[row], ref.color_tanimoto)
+        np.testing.assert_array_equal(batch.overlap[row], ref.overlap)
+
+
+def test_search_telemetry(mols):
+    query = ShapeSet.from_rdkit([mols[0]], conf_ids=[0])
+    database = ShapeSet.from_rdkit(mols[:4], conf_ids=[0] * 4)
+    overlap, color, transform, evaluations, steps = _search(query, database)
+    ref = overlay(query, database)
+    assert overlap.shape == (len(database),)
+    assert color.shape == (len(database),)
+    assert transform.shape == (len(database), 4, 4)
+    assert np.all(np.isfinite(overlap))
+    assert np.all(np.isfinite(color))
+    assert np.all(np.isfinite(transform))
+    np.testing.assert_array_equal(overlap, ref.overlap)
+    np.testing.assert_array_equal(color, ref.color_tanimoto)
+    np.testing.assert_array_equal(transform, ref.transform)
+    assert np.all(evaluations > 0)
+    assert np.all(steps > 0)
