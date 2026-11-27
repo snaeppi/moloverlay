@@ -167,6 +167,58 @@ def test_diverse_molecules_fixed_pose_score_matches_rdkit(diverse_mols):
     assert expected_outside == 0.0
 
 
+def _assert_diverse_overlay_parity(diverse_mols, names, database, query_names, batch, opt_param: float, score_stride: int):
+    colors = rdShapeAlign.ShapeInputOptions()
+    ours, theirs = [], []
+    for qi, qname in enumerate(query_names):
+        qmol = diverse_mols[qname]
+        reference = rdShapeAlign.PrepareConformer(qmol, 0)
+        for k in range(len(database)):
+            dname = names[int(database.mol_index[k])]
+            cid = int(database.conf_id[k])
+            dmol = diverse_mols[dname]
+            probe = rdShapeAlign.PrepareConformer(dmol, cid)
+            al_shape, al_color = rdShapeAlign.AlignShapes(
+                reference, probe, opt_param=opt_param
+            )[:2]
+            rdkit_dropped = opt_param == 0.0 and al_shape == 0.0 and al_color == 0.0
+            if k % score_stride == 0 or rdkit_dropped:
+                moved = Chem.Mol(dmol)
+                rdMolTransforms.TransformConformer(
+                    moved.GetConformer(cid), batch.transform[qi, k].astype(np.float64)
+                )
+                sc_shape, sc_color = rdShapeAlign.ScoreMol(qmol, moved, colors, colors, 0, cid)
+                assert abs(sc_shape - batch.shape_tanimoto[qi, k]) < 1e-3, f"{qname} vs {dname}"
+                if np.isnan(sc_color):
+                    assert batch.color_tanimoto[qi, k] == 0.0, f"{qname} vs {dname}"
+                else:
+                    assert abs(sc_color - batch.color_tanimoto[qi, k]) < 1e-3, f"{qname} vs {dname}"
+            if rdkit_dropped:
+                assert batch.color_tanimoto[qi, k] < 1e-6
+                assert batch.shape_tanimoto[qi, k] > 0.0
+                assert np.isfinite(batch.transform[qi, k]).all()
+                continue
+            ours.append((float(batch.shape_tanimoto[qi, k]), float(batch.color_tanimoto[qi, k])))
+            theirs.append((float(al_shape), float(al_color)))
+
+    if opt_param > 0.0:
+        assert len(ours) == len(query_names) * len(database)
+    else:
+        assert len(ours) >= 880
+
+    delta = np.array(ours) - np.array(theirs)
+    matched = np.abs(delta) < 1e-4
+    print(
+        f"\n{len(delta)} diverse stress pairs (opt={opt_param}); within 1e-4: shape {matched[:, 0].mean():.1%},"
+        f" color {matched[:, 1].mean():.1%}; max |delta| shape {np.abs(delta[:, 0]).max():.2e},"
+        f" color {np.abs(delta[:, 1]).max():.2e}"
+    )
+    assert matched[:, 0].mean() >= 0.98
+    assert np.mean(delta[:, 0] >= -1e-3) >= 0.99
+    assert matched[:, 1].mean() >= 0.95
+    assert np.mean(np.abs(delta[:, 1]) < 3e-3) >= 0.99
+
+
 def test_diverse_molecules_overlay_batch_matches_rdkit(diverse_mols):
     names = list(diverse_mols)
     database = ShapeSet.from_rdkit([diverse_mols[n] for n in names])
@@ -198,37 +250,21 @@ def test_diverse_molecules_overlay_batch_matches_rdkit(diverse_mols):
         assert 0.9999 <= batch.shape_tanimoto[qi, db_k] <= 1.0
         assert 0.9999 <= batch.color_tanimoto[qi, db_k] <= 1.0
 
-    colors = rdShapeAlign.ShapeInputOptions()
-    ours, theirs = [], []
-    for qi, qname in enumerate(query_names):
-        qmol = diverse_mols[qname]
-        reference = rdShapeAlign.PrepareConformer(qmol, 0)
-        for k in range(len(database)):
-            dname = names[int(database.mol_index[k])]
-            cid = int(database.conf_id[k])
-            dmol = diverse_mols[dname]
-            moved = Chem.Mol(dmol)
-            rdMolTransforms.TransformConformer(moved.GetConformer(cid), batch.transform[qi, k].astype(np.float64))
-            sc_shape, sc_color = rdShapeAlign.ScoreMol(qmol, moved, colors, colors, 0, cid)
-            assert abs(sc_shape - batch.shape_tanimoto[qi, k]) < 1e-3, f"{qname} vs {dname}"
-            if np.isnan(sc_color):
-                assert batch.color_tanimoto[qi, k] == 0.0, f"{qname} vs {dname}"
-            else:
-                assert abs(sc_color - batch.color_tanimoto[qi, k]) < 1e-3, f"{qname} vs {dname}"
+    _assert_diverse_overlay_parity(diverse_mols, names, database, query_names, batch, opt_param=1.0, score_stride=1)
 
-            probe = rdShapeAlign.PrepareConformer(dmol, cid)
-            al_shape, al_color = rdShapeAlign.AlignShapes(reference, probe)[:2]
-            ours.append((float(batch.shape_tanimoto[qi, k]), float(batch.color_tanimoto[qi, k])))
-            theirs.append((float(al_shape), float(al_color)))
 
-    delta = np.array(ours) - np.array(theirs)
-    matched = np.abs(delta) < 1e-4
-    print(
-        f"\n{len(delta)} diverse stress pairs; within 1e-4: shape {matched[:, 0].mean():.1%},"
-        f" color {matched[:, 1].mean():.1%}; max |delta| shape {np.abs(delta[:, 0]).max():.2e},"
-        f" color {np.abs(delta[:, 1]).max():.2e}"
+@pytest.mark.parametrize("opt_param", [0.5, 0.0])
+def test_diverse_molecules_opt_param_matches_rdkit(diverse_mols, opt_param):
+    names = list(diverse_mols)
+    database = ShapeSet.from_rdkit([diverse_mols[n] for n in names])
+    query_names = list(STRESS_QUERY_NAMES)
+    queries = ShapeSet.from_rdkit(
+        [diverse_mols[n] for n in query_names], conf_ids=[0] * len(query_names)
     )
-    assert matched[:, 0].mean() >= 0.98
-    assert np.mean(delta[:, 0] >= -1e-3) >= 0.99
-    assert matched[:, 1].mean() >= 0.95
-    assert np.mean(np.abs(delta[:, 1]) < 3e-3) >= 0.99
+    batch = overlay_batch(queries, database, opt_param=opt_param)
+
+    assert np.isfinite(batch.shape_tanimoto).all()
+    assert np.isfinite(batch.color_tanimoto).all()
+    assert np.all((batch.shape_tanimoto >= 0.0) & (batch.shape_tanimoto <= 1.0))
+    assert np.all((batch.color_tanimoto >= 0.0) & (batch.color_tanimoto <= 1.0))
+    _assert_diverse_overlay_parity(diverse_mols, names, database, query_names, batch, opt_param=opt_param, score_stride=5)

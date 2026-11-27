@@ -133,26 +133,20 @@ def test_overlay_batch_matches_single_query_and_mixed_starts(mols):
             np.testing.assert_allclose(batch.transform[q], single.transform, atol=1e-5)
 
 
-def test_overlay_batch_transforms_and_rdkit_parity(mols):
-    query_indices = list(range(0, len(mols), 3))
-    queries = ShapeSet.from_rdkit([mols[i] for i in query_indices], conf_ids=[0] * len(query_indices))
-    database = ShapeSet.from_rdkit(mols)
-    batch = overlay_batch(queries, database)
-    assert batch.shape_tanimoto.shape == (len(query_indices), len(database))
-
+def _assert_rdkit_batch_parity(mols, query_indices, database, batch, opt_param: float, score_stride: int = 1):
     colors = rdShapeAlign.ShapeInputOptions()
     theirs = []
     for row, qi in enumerate(query_indices):
         reference = rdShapeAlign.PrepareConformer(mols[qi], 0)
         for k in range(len(database)):
             j, cid = int(database.mol_index[k]), int(database.conf_id[k])
-            moved = Chem.Mol(mols[j])
-            rdMolTransforms.TransformConformer(moved.GetConformer(cid), batch.transform[row, k].astype(np.float64))
-            shape, color = rdShapeAlign.ScoreMol(mols[qi], moved, colors, colors, 0, cid)
-            assert abs(shape - batch.shape_tanimoto[row, k]) < 1e-3
-            assert abs(color - batch.color_tanimoto[row, k]) < 1e-3
+            if k % score_stride == 0:
+                moved = apply_transform(mols[j], batch.transform[row, k], conf_id=cid, copy=True)
+                shape, color = rdShapeAlign.ScoreMol(mols[qi], moved, colors, colors, 0, cid)
+                assert abs(shape - batch.shape_tanimoto[row, k]) < 1e-3
+                assert abs(color - batch.color_tanimoto[row, k]) < 1e-3
             probe = rdShapeAlign.PrepareConformer(mols[j], cid)
-            theirs.append(rdShapeAlign.AlignShapes(reference, probe)[:2])
+            theirs.append(rdShapeAlign.AlignShapes(reference, probe, opt_param=opt_param)[:2])
 
     ours = np.column_stack([batch.shape_tanimoto.ravel(), batch.color_tanimoto.ravel()])
     delta = ours - np.array(theirs)
@@ -160,6 +154,15 @@ def test_overlay_batch_transforms_and_rdkit_parity(mols):
     assert matched[:, 0].mean() >= 0.98
     assert matched[:, 1].mean() >= 0.95
     assert np.mean(np.abs(delta[:, 1]) < 3e-3) >= 0.99
+
+
+def test_overlay_batch_transforms_and_rdkit_parity(mols):
+    query_indices = list(range(0, len(mols), 3))
+    queries = ShapeSet.from_rdkit([mols[i] for i in query_indices], conf_ids=[0] * len(query_indices))
+    database = ShapeSet.from_rdkit(mols)
+    batch = overlay_batch(queries, database)
+    assert batch.shape_tanimoto.shape == (len(query_indices), len(database))
+    _assert_rdkit_batch_parity(mols, query_indices, database, batch, opt_param=1.0, score_stride=1)
 
 
 def test_best_per_molecule_and_apply_transform(mols):
@@ -233,3 +236,83 @@ def test_best_per_molecule_and_apply_transform(mols):
         apply_transform(mols[0], np.eye(3))
     with pytest.raises(ValueError):
         apply_transform(mols[0], np.full((4, 4), np.nan))
+
+
+@pytest.mark.parametrize("opt_param", [0.5, 0.0])
+def test_opt_param_matches_rdkit(mols, opt_param):
+    query_indices = list(range(0, len(mols), 3))
+    queries = ShapeSet.from_rdkit(
+        [mols[i] for i in query_indices], conf_ids=[0] * len(query_indices)
+    )
+    database = ShapeSet.from_rdkit(mols)
+    baseline = overlay_batch(queries, database, opt_param=1.0)
+    batch = overlay_batch(queries, database, opt_param=opt_param)
+
+    single = overlay(ShapeSet.from_rdkit([mols[0]], conf_ids=[0]), database, opt_param=opt_param)
+    np.testing.assert_allclose(batch.shape_tanimoto[0], single.shape_tanimoto, atol=1e-6)
+    np.testing.assert_allclose(batch.color_tanimoto[0], single.color_tanimoto, atol=1e-6)
+
+    changed = (np.abs(batch.shape_tanimoto - baseline.shape_tanimoto) > 1e-4) | (
+        np.abs(batch.color_tanimoto - baseline.color_tanimoto) > 1e-4
+    )
+    assert int(np.sum(changed)) > 200
+    _assert_rdkit_batch_parity(mols, query_indices, database, batch, opt_param=opt_param, score_stride=4)
+
+
+def test_opt_param_disjoint_features_and_validation(mols):
+    benzene = ShapeSet.from_rdkit([embed("c1ccccc1", 1)])
+    ethanol = ShapeSet.from_rdkit([embed("CCO", 1)])
+    disjoint_1 = overlay(benzene, ethanol, opt_param=1.0)
+    disjoint_0 = overlay(benzene, ethanol, opt_param=0.0)
+    np.testing.assert_allclose(disjoint_0.shape_tanimoto, disjoint_1.shape_tanimoto, atol=1e-6)
+    assert disjoint_0.color_tanimoto.tolist() == [0.0]
+
+    q_nc = ShapeSet.from_rdkit([mols[0]], conf_ids=[0], color=False)
+    db_nc = ShapeSet.from_rdkit(mols[:5], color=False)
+    nc_1 = overlay_batch(q_nc, db_nc, opt_param=1.0)
+    nc_0 = overlay_batch(q_nc, db_nc, opt_param=0.0)
+    np.testing.assert_allclose(nc_0.shape_tanimoto, nc_1.shape_tanimoto, atol=1e-6)
+
+    q = ShapeSet.from_rdkit([mols[0]], conf_ids=[0])
+    for bad in (-0.1, 1.1, float("nan"), float("inf"), True, np.bool_(True), "bad"):
+        with pytest.raises(ValueError):
+            overlay(q, db_nc, opt_param=bad)
+        with pytest.raises(ValueError):
+            overlay_batch(q, db_nc, opt_param=bad)
+
+
+def test_opt_param_zero_positive_tie_matches_rdkit():
+    mol = Chem.MolFromSmiles("CCOCC")
+    conf = Chem.Conformer(mol.GetNumAtoms())
+    pts = [
+        (-2.2, 0.8, 0.4),
+        (-1.1, -0.3, -0.5),
+        (0.0, 0.0, 0.0),
+        (1.1, 0.3, 0.5),
+        (2.2, -0.8, -0.4),
+    ]
+    for i, p in enumerate(pts):
+        conf.SetAtomPosition(i, Point3D(*p))
+    mol.AddConformer(conf, assignId=True)
+
+    rng = np.random.default_rng(0)
+    rot, _ = np.linalg.qr(rng.normal(size=(3, 3)))
+    rot *= np.sign(np.linalg.det(rot))
+    xform = np.eye(4)
+    xform[:3, :3] = rot
+    moved = Chem.Mol(mol)
+    rdMolTransforms.TransformConformer(moved.GetConformer(0), xform)
+
+    opts = rdShapeAlign.ShapeInputOptions()
+    rd_shape, rd_color, _ = rdShapeAlign.AlignShapes(
+        rdShapeAlign.PrepareConformer(mol, 0, opts),
+        rdShapeAlign.PrepareConformer(moved, 0, opts),
+        opt_param=0.0,
+    )
+    res = overlay(
+        ShapeSet.from_rdkit([mol], conf_ids=[0]),
+        ShapeSet.from_rdkit([moved], conf_ids=[0]),
+        opt_param=0.0,
+    )
+    assert abs(float(res.color_tanimoto[0]) - rd_color) < 1e-4
+    assert abs(float(res.shape_tanimoto[0]) - rd_shape) < 1e-4

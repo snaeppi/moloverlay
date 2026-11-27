@@ -36,6 +36,17 @@ inline float3 apply(const Pose pose, float3 v) {
                 dot(pose.row[2].xyz, v) + pose.row[2].w);
 }
 
+inline float color_sum(device const float4 *q_features, uint n_q_features,
+                       device const float4 *features, uint f_begin, uint f_end,
+                       const Pose pose, uint lane) {
+  float sum = 0.0f;
+  for (uint i = f_begin + lane; i < f_end; i += 32) {
+    float4 moved = float4(apply(pose, features[i].xyz), features[i].w);
+    for (uint j = 0; j < n_q_features; ++j) sum += color_overlap(moved, q_features[j]);
+  }
+  return simd_sum(sum);
+}
+
 // How the atom pairs of one conformer spread over the 32 lanes of its SIMD group.
 // The query splits into `groups` strided chunks. Unit u pairs database atom u % n with
 // query atoms u / n, u / n + groups, and so on, and lane l takes units l, l + 32, and so
@@ -153,22 +164,18 @@ kernel void fixed_pose_color(device const float4 *query_features [[buffer(0)]],
   uint k = gid.x / 32, q = gid.y;
   if (k >= n_db) return;
   ulong idx = ulong(q) * ulong(n_db) + ulong(k);
-  const Pose pose = poses[idx];
-  uint q_begin = query_offsets[q], q_end = query_offsets[q + 1];
-  float sum = 0.0f;
-  for (uint i = offsets[k] + lane; i < offsets[k + 1]; i += 32) {
-    float4 moved = float4(apply(pose, features[i].xyz), features[i].w);
-    for (uint j = q_begin; j < q_end; ++j) sum += color_overlap(moved, query_features[j]);
-  }
-  sum = simd_sum(sum);
+  uint q_begin = query_offsets[q], n_q = query_offsets[q + 1] - q_begin;
+  float sum = color_sum(query_features + q_begin, n_q, features, offsets[k], offsets[k + 1],
+                        poses[idx], lane);
   if (lane == 0) out[idx] = sum;
 }
 
-// The rest of this file ports the shape-only search of pubchem-align3d
+// The rest of this file ports the search of pubchem-align3d
 // Neighbor_Conformers (shape_neighbor.cpp).
 
 constant uint kPreIters = 10;
 constant uint kPostIters = 30;
+constant float kCycle1ScoreRatio = 0.7f;
 
 constant float kH = 0.707106781187f;
 constant float4 kStarts[16] = {
@@ -301,6 +308,28 @@ inline float tanimoto(float overlap, float self_sum) {
   return self_sum > overlap ? overlap / (self_sum - overlap) : 0.0f;
 }
 
+inline float combined_score(float shape_ov, float sum_shape,
+                            float color_ov, float sum_color,
+                            float opt_param) {
+  float fst = tanimoto(shape_ov, sum_shape);
+  float fct = tanimoto(color_ov, sum_color);
+  return opt_param * (fst - fct) + fct;
+}
+
+inline float color_combined_score(float shape_ov, float sum_shape,
+                                  device const float4 *q_feat, uint n_q_feat,
+                                  device const float4 *features, uint f_begin, uint f_end,
+                                  const Pose pose, float sum_color,
+                                  float opt_param, uint lane) {
+  float cv = color_sum(q_feat, n_q_feat, features, f_begin, f_end, pose, lane);
+  return combined_score(shape_ov, sum_shape, cv, sum_color, opt_param);
+}
+
+struct SearchParams {
+  uint n_db;
+  float opt_param;
+};
+
 inline Search start_search(device const float4 *query, uint n_query, device const float4 *atoms,
                            uint begin, const Lanes lanes, Rigid at, thread uint &evaluations) {
   ++evaluations;
@@ -395,24 +424,38 @@ kernel void overlay(device const float4 *query_atoms [[buffer(0)]],
                     device const uchar *db_degenerate [[buffer(5)]],
                     device const float *query_self [[buffer(6)]],
                     device const float *db_self [[buffer(7)]],
-                    device float *best_overlap [[buffer(8)]],
-                    device Pose *best_pose [[buffer(9)]],
-                    device uint *evaluations [[buffer(10)]],
-                    device uint *steps [[buffer(11)]],
-                    constant uint &n_db [[buffer(12)]],
+                    device const float4 *query_features [[buffer(8)]],
+                    device const uint *query_feature_offsets [[buffer(9)]],
+                    device const float4 *features [[buffer(10)]],
+                    device const uint *feature_offsets [[buffer(11)]],
+                    device const float *query_self_color [[buffer(12)]],
+                    device const float *db_self_color [[buffer(13)]],
+                    device const uint *query_feature_mask [[buffer(14)]],
+                    device const uint *db_feature_mask [[buffer(15)]],
+                    device float *best_overlap [[buffer(16)]],
+                    device Pose *best_pose [[buffer(17)]],
+                    device uint *evaluations [[buffer(18)]],
+                    device uint *steps [[buffer(19)]],
+                    constant SearchParams &params [[buffer(20)]],
                     uint2 gid [[thread_position_in_grid]],
                     uint lane [[thread_index_in_simdgroup]],
                     uint group [[simdgroup_index_in_threadgroup]]) {
   threadgroup Kept kept[kSimdGroups][16];
+  threadgroup float kept_score[kSimdGroups][16];
   uint k = gid.x / 32, q = gid.y;
-  if (k >= n_db) return;
-  ulong idx = ulong(q) * ulong(n_db) + ulong(k);
+  if (k >= params.n_db) return;
+  ulong idx = ulong(q) * ulong(params.n_db) + ulong(k);
   uint q_begin = query_offsets[q], n_query = query_offsets[q + 1] - q_begin;
   device const float4 *q_atoms = query_atoms + q_begin;
   uint begin = offsets[k];
   Lanes lanes = lanes_of(offsets[k + 1] - begin, n_query, lane);
   bool wide = query_degenerate[q] || db_degenerate[k];
   float sum_self = query_self[q] + db_self[k];
+  bool use_color = (params.opt_param < 1.0f) && ((query_feature_mask[q] & db_feature_mask[k]) != 0u);
+  uint qf_begin = query_feature_offsets[q], n_q_feat = query_feature_offsets[q + 1] - qf_begin;
+  device const float4 *q_feat = query_features + qf_begin;
+  uint f_begin = feature_offsets[k], f_end = feature_offsets[k + 1];
+  float sum_color = query_self_color[q] + db_self_color[k];
   uint n_starts = wide ? 16 : 4;
   uint count = 0;
 
@@ -424,30 +467,55 @@ kernel void overlay(device const float4 *query_atoms [[buffer(0)]],
       float top = -1.0f;
       for (uint m = 0; m < 7; ++m) {
         Rigid nudged = {kNudged[s][m], float3(0)};
-        float v = overlap_sum(q_atoms, n_query, atoms, begin, lanes, pose_of(nudged));
+        Pose p = pose_of(nudged);
+        float v = overlap_sum(q_atoms, n_query, atoms, begin, lanes, p);
         ++count;
-        if (v > top) {
-          top = v;
+        float metric = use_color
+            ? color_combined_score(v, sum_self, q_feat, n_q_feat, features, f_begin, f_end,
+                                   p, sum_color, params.opt_param, lane)
+            : v;
+        if (metric > top) {
+          top = metric;
           start = nudged;
         }
       }
     }
     Search search = start_search(q_atoms, n_query, atoms, begin, lanes, start, count);
     search = climb(q_atoms, n_query, atoms, begin, lanes, search, 0, kPreIters, count);
-    if (lane == 0) kept[group][s] = pack(search);
-    prelim = max(prelim, tanimoto(search.overlap, sum_self));
+    float score0 = use_color
+        ? color_combined_score(search.overlap, sum_self, q_feat, n_q_feat, features,
+                               f_begin, f_end, pose_of(search.at), sum_color,
+                               params.opt_param, lane)
+        : tanimoto(search.overlap, sum_self);
+    if (lane == 0) {
+      kept[group][s] = pack(search);
+      kept_score[group][s] = score0;
+    }
+    prelim = max(prelim, score0);
   }
   simdgroup_barrier(mem_flags::mem_threadgroup);
 
-  // Cycle 1 continues the starts whose Tanimoto is above 0.7 times the best after cycle 0.
-  // When no start overlaps at all, pubchem-align3d drops every start and returns a pose it
-  // never computed, so every start continues here instead.
+  // When no start scores above 0 after cycle 0, pubchem-align3d drops every start and returns
+  // a pose it never computed, so every start continues here instead.
   Search best = {-1.0f, {float4(1, 0, 0, 0), float3(0)}};
+  float best_metric = -1.0f;
   for (uint s = 0; s < n_starts; ++s) {
+    if (prelim > 0.0f && kept_score[group][s] <= kCycle1ScoreRatio * prelim) continue;
     Search search = unpack(kept[group][s]);
-    if (prelim > 0.0f && tanimoto(search.overlap, sum_self) <= 0.7f * prelim) continue;
     search = climb(q_atoms, n_query, atoms, begin, lanes, search, kPreIters, kPreIters + kPostIters, count);
-    if (search.overlap > best.overlap) best = search;
+    float metric = use_color
+        ? color_combined_score(search.overlap, sum_self, q_feat, n_q_feat, features,
+                               f_begin, f_end, pose_of(search.at), sum_color,
+                               params.opt_param, lane)
+        : search.overlap;
+    bool better = metric > best_metric;
+    if (!better && best_metric == 0.0f && metric == 0.0f && search.overlap > best.overlap) {
+      better = true;
+    }
+    if (better) {
+      best_metric = metric;
+      best = search;
+    }
   }
   if (lane == 0) {
     best_overlap[idx] = best.overlap;
