@@ -135,48 +135,4 @@ Each check uses a real oracle, never a value the code under test computed.
 
 ## Roadmap
 
-Items 1 to 7 are complete on `main` (`PR #1` to `PR #9`, `PR #13` to `PR #15`). Items 8 and 9 remain and are gated on quiet-GPU M4 Pro benchmarking.
-
-### Completed
-
-1. **Setup slice** (`PR #1`): shape-only Metal overlay, RDKit parity tests, and the initial benchmark harness against RDKit.
-2. **Color features and TanimotoCombo** (`PR #2`): five pharmacophore feature families matching RDKit `PubChemShape.cpp` defaults and color Tanimoto scoring at the best shape pose (`opt_param = 1.0`; joint `opt_param` search completed in item 7).
-3. **Throughput, first pass** (`PR #3`, `PR #4`, `PR #5`):
-   - Split-query lane occupancy (`PR #3`): raised useful lane slots from 52% to 88% (`1.27x` faster on the benchmark database).
-   - Two-cycle start pruning with 2-SIMD-group threadgroups (`PR #4`): cut evaluations per overlay from 213 to 207 (`1.08x` faster, matching RDKit's start schedule).
-   - 2D query batching (`PR #5`): added `overlay_batch` and `score_batch` in a single 2D Metal dispatch.
-   - Initial `half` precision prototypes ran on the 576 test pairs and 44,970 NCI pairs and established the accuracy constraints for item 9.
-4. **Wheels** (`PR #6`): `macosx_13_0_arm64` wheels for Python 3.11 to 3.14 and a source distribution, built and verified locally by `scripts/build-wheels.sh` (no bundled `.mm`/`.metal` sources, `py.typed` included, system-only links, tested in clean virtual environments with and without RDKit).
-5. **Virtual screening enrichment and edge-case coverage** (`PR #7`, `PR #8`):
-   - Five-target DUD-E enrichment validation in `benchmarks/enrichment.py` (`PR #7`, 40,534 molecules, 405,285 conformers): `TanimotoCombo` ROC-AUC within `0.00049`, identical EF1%, Spearman `0.999825` to `0.999995`, `0` bad scores.
-   - Fast diverse edge-case suite in `tests/test_diverse_molecules.py` (`PR #8`, 31 edge-case molecules, 915 search pairs) as the primary accuracy gate across molecular classes, including clamping `float32` self-overlay overshoot.
-6. **Database persistence, C++ preprocessing, and Python API ergonomics** (`PR #9`, `PR #13`):
-   - Atomic `ShapeSet.save` and `ShapeSet.load` plus `ShapeSet.from_arrays` so prepared conformer libraries persist and reload without RDKit (`PR #9`).
-   - Moved `eigen_sym3`, `prepare_conformers`, `gather_rows`, and `argmax_by_group` into GIL-free C++ in `_core.mm`, keeping RDKit strictly in `_rdkit_io.py` and `apply_transform` (`PR #9`, `PR #13`).
-   - Added bounded-memory `spawn` multiprocessing and `.sdf`/`.sdf.gz` streaming (`from_sdf`, `iter_sdf`, `iter_rdkit`, `workers`, `skip_invalid`), `ShapeSet` indexing and `concat`, `Scores.combo`, `Scores.best_per_molecule`, and `apply_transform` (`PR #13`).
-7. **Joint shape and color optimization and Metal post-processing** (`PR #14`, `PR #15`):
-   - Supported `opt_param` across `[0.0, 1.0]` matching RDKit `AlignShapes` across the 7-pose nudged start picker, Cycle 0 pruning, and Cycle 1 winner selection, skipping color work when `opt_param == 1.0` or feature masks are disjoint (`PR #14`).
-   - Fused Tanimoto clamping, color evaluation, `relative_pose`, and 64-byte resident `ConformerMeta` lookups into `score_pair` and `overlay`, paired with GIL-free `compose_transforms_double` in C++ and `scores_only=True` to skip allocating `(Q, N, 4, 4)` transform buffers (`PR #15`).
-
-### Remaining
-
-8. **Float32 kernel and GPU optimization** (quiet M4 Pro benchmarking):
-   - [ ] Establish an idle-GPU baseline for `overlay_batch`, fused Metal post-processing, `scores_only=True`, and `opt_param < 1.0` against the single-query baseline (`benchmarks/results/2026-11-26-m4pro.md`).
-   - [ ] Simplify inner-loop pair arithmetic: compute `inv_s = 1 / (a.w + b.w)` and `rsqrt(s)` once, reuse `gamma = a.w * b.w * inv_s` in `overlap_gradient`, and benchmark early `d2 >= kCutoff2` skipping and inner-loop unrolling.
-   - [ ] Replace `pose_of`, `after`, and `rigid_of` inside `climb` with direct quaternion composition to cut the 3.5 ns fixed overhead per evaluation (44% of small-conformer time).
-   - [ ] Benchmark sorting conformers by `(degenerate_axes, n_atoms)` to improve SIMD-group load balance across threadgroups.
-   - [ ] Time the `half` 7-pose nudged start picker on a quiet GPU (already parity-verified in prototypes).
-9. **Precision modes (`full`, mixed precision, and fast `half2`)**:
-   - [ ] **Mixed precision (primary):** speed up search with minimal accuracy loss, for example by decoupling Cycle 0 early stopping from `binary16` noise while polishing Cycle 1 in `float32`, while keeping a strict full-precision `float32` mode available if any tradeoff remains.
-   - [ ] **Fast `half2` mode (secondary):** evaluate an opt-in low-precision mode using packed `half2` arithmetic, gated on quiet-GPU speedup and DUD-E enrichment parity rather than strict `1e-4` per-pair parity.
-
-### Deferred
-
-- **Hosted CI:** deferred because running the test and benchmark suites requires a Metal GPU runner; verification runs locally via `uv run pytest` and `scripts/build-wheels.sh`.
-- **Per-family `kSimdGroups` tuning (`Apple7`/`Apple8` vs. `Apple9`):** current kernels use baseline `Apple7` Metal with no M4-only features; parameterizing `kSimdGroups` via a Metal function constant waits until M1 to M3 profiling data is available.
-
-### Scope boundaries
-
-- **No conformer generation.** Porting RDKit `ETKDGv3` and force-field minimization is an order of magnitude larger than `metal-rocs` and would turn a focused FastROCS engine into a general cheminformatics library. Conformer generation stays offline (RDKit, OMEGA, or external tools) and feeds `metal-rocs` via `ShapeSet.save` and `ShapeSet.load`.
-- **RDKit stays at the Python boundary.** The C++ extension (`_core.mm`) never links `libRDKit*.dylib`, keeping wheels portable across RDKit versions and Python environments.
-- **No M5/M6 tensor-core rewrite for Gaussian overlay.** Metal 4 Neural Accelerators target dense matrix multiplication tiles, which fit `K = 3` nonlinear `exp(-gamma * d^2)` pair loops with a 4.5 Å cutoff and sequential line searches poorly. Future Apple Silicon gains come from regular SIMD ALU throughput, occupancy, and `half2` packing.
+Completed milestones, active development tracks, deferred items, and scope boundaries live in [roadmap.md](roadmap.md).

@@ -6,7 +6,7 @@ metal-rocs overlays molecular shapes on the Apple Silicon GPU, in the style of O
 
 On an M4 Pro, metal-rocs runs 427,000 overlays per second with color features, 15.9 times as fast as RDKit on all 12 CPU cores. Of the 44,970 pairs it scores, all but one land within 0.02 of RDKit's shape Tanimoto and 99.98% within 0.02 of its color Tanimoto. The [benchmark report](benchmarks/results/2026-11-26-m4pro.md) has the runs, the error counts, and what limits the GPU. On five complete DUD-E diverse targets (40,534 molecules, 405,285 conformers), TanimotoCombo ROC-AUC matches RDKit within 0.00049 and EF1% is identical across all five targets. See the [enrichment report](benchmarks/results/2026-11-26-dude-enrichment.md).
 
-The search supports `opt_param` across `[0.0, 1.0]` (default `1.0`, pure shape), ranking start poses, pruning Cycle 0, and selecting Cycle 1 winners using `opt_param * shape_tanimoto + (1 - opt_param) * color_tanimoto`, matching RDKit `AlignShapes`. See the [roadmap](docs/design.md#roadmap).
+The search supports `opt_param` across `[0.0, 1.0]` (default `1.0`, pure shape), ranking start poses, pruning Cycle 0, and selecting Cycle 1 winners using `opt_param * shape_tanimoto + (1 - opt_param) * color_tanimoto`, matching RDKit `AlignShapes`. See the [roadmap](docs/roadmap.md).
 
 ## Overlay a query on a database
 
