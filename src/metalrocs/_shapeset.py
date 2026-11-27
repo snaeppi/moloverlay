@@ -126,18 +126,31 @@ class ShapeSet:
                 self.features, self.feature_offsets, sel
             )
 
-        gpu = _core.Shapes(atoms, offsets, features, feature_offsets)
+        frame = np.ascontiguousarray(self.frame[sel])
+        degenerate = np.ascontiguousarray(self.degenerate_axes[sel])
+        self_overlap = np.ascontiguousarray(self.self_overlap[sel])
+        self_color = np.ascontiguousarray(self.self_color[sel])
+        gpu = _core.Shapes(
+            atoms,
+            offsets,
+            features,
+            feature_offsets,
+            frame,
+            degenerate,
+            self_overlap,
+            self_color,
+        )
         return ShapeSet(
             atoms=atoms,
             offsets=offsets,
-            self_overlap=np.ascontiguousarray(self.self_overlap[sel]),
+            self_overlap=self_overlap,
             features=features,
             feature_offsets=feature_offsets,
-            self_color=np.ascontiguousarray(self.self_color[sel]),
-            frame=np.ascontiguousarray(self.frame[sel]),
+            self_color=self_color,
+            frame=frame,
             mol_index=np.ascontiguousarray(self.mol_index[sel]),
             conf_id=np.ascontiguousarray(self.conf_id[sel]),
-            degenerate_axes=np.ascontiguousarray(self.degenerate_axes[sel]),
+            degenerate_axes=degenerate,
             _gpu=gpu,
         )
 
@@ -185,18 +198,31 @@ class ShapeSet:
         else:
             mol_index = np.concatenate([s.mol_index for s in set_list])
 
-        gpu = _core.Shapes(atoms, offsets, features, feature_offsets)
+        self_overlap = np.concatenate([s.self_overlap for s in set_list])
+        self_color = np.concatenate([s.self_color for s in set_list])
+        frame = np.concatenate([s.frame for s in set_list])
+        degenerate = np.concatenate([s.degenerate_axes for s in set_list])
+        gpu = _core.Shapes(
+            atoms,
+            offsets,
+            features,
+            feature_offsets,
+            frame,
+            degenerate,
+            self_overlap,
+            self_color,
+        )
         return cls(
             atoms=atoms,
             offsets=offsets,
-            self_overlap=np.concatenate([s.self_overlap for s in set_list]),
+            self_overlap=self_overlap,
             features=features,
             feature_offsets=feature_offsets,
-            self_color=np.concatenate([s.self_color for s in set_list]),
-            frame=np.concatenate([s.frame for s in set_list]),
+            self_color=self_color,
+            frame=frame,
             mol_index=mol_index,
             conf_id=np.concatenate([s.conf_id for s in set_list]),
-            degenerate_axes=np.concatenate([s.degenerate_axes for s in set_list]),
+            degenerate_axes=degenerate,
             _gpu=gpu,
         )
 
@@ -295,7 +321,7 @@ class ShapeSet:
         atoms, features, frames, degenerate = _core.prepare_conformers(
             coords_arr, alpha_arr, atom_offsets, feat_coords_arr, feat_types_arr, feat_offsets
         )
-        gpu = _core.Shapes(atoms, atom_offsets, features, feat_offsets)
+        gpu = _core.Shapes(atoms, atom_offsets, features, feat_offsets, frames, degenerate)
         return cls(
             atoms=atoms,
             offsets=atom_offsets,
@@ -528,7 +554,16 @@ class ShapeSet:
             ):
                 raise ValueError("invalid feature type values in ShapeSet archive")
 
-        gpu = _core.Shapes(atoms, offsets, features, feature_offsets)
+        gpu = _core.Shapes(
+            atoms,
+            offsets,
+            features,
+            feature_offsets,
+            frame,
+            degenerate_axes,
+            self_overlap,
+            self_color,
+        )
         return cls(
             atoms=atoms,
             offsets=offsets,
