@@ -6,8 +6,12 @@
 #include <nanobind/stl/tuple.h>
 #include <nanobind/stl/string.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <functional>
+#include <limits>
 #include <stdexcept>
 #include <string>
 
@@ -73,9 +77,307 @@ using Offsets = nb::ndarray<const uint32_t, nb::numpy, nb::shape<-1>, nb::c_cont
 using Poses = nb::ndarray<const float, nb::numpy, nb::shape<-1, -1, 3, 4>, nb::c_contig, nb::device::cpu>;
 using Flags = nb::ndarray<const uint8_t, nb::numpy, nb::shape<-1>, nb::c_contig, nb::device::cpu>;
 using Values = nb::ndarray<const float, nb::numpy, nb::shape<-1>, nb::c_contig, nb::device::cpu>;
+using Coords64 = nb::ndarray<const double, nb::numpy, nb::shape<-1, 3>, nb::c_contig, nb::device::cpu>;
+using Alpha64 = nb::ndarray<const double, nb::numpy, nb::shape<-1>, nb::c_contig, nb::device::cpu>;
+using Types32 = nb::ndarray<const int32_t, nb::numpy, nb::shape<-1>, nb::c_contig, nb::device::cpu>;
 template <typename T>
 using Array = nb::ndarray<nb::numpy, T>;
 using FloatArray = Array<float>;
+
+constexpr float kQratThreshold = 0.7225f;
+
+void eigen_sym3(const double A[3][3], double d[3], double Q[3][3]) {
+  double scale = std::max({std::abs(A[0][0]), std::abs(A[1][0]), std::abs(A[2][0]),
+                           std::abs(A[1][1]), std::abs(A[2][1]), std::abs(A[2][2])});
+  for (int r = 0; r < 3; ++r)
+    for (int c = 0; c < 3; ++c) Q[r][c] = (r == c) ? 1.0 : 0.0;
+  if (!(scale > 0.0) || !std::isfinite(scale)) {
+    d[0] = d[1] = d[2] = 0.0;
+    return;
+  }
+
+  bool subnormal = scale < std::numeric_limits<double>::min();
+  int exp = 0;
+  double a00, a10, a20, a11, a21, a22;
+  if (subnormal) {
+    std::frexp(scale, &exp);
+    a00 = std::ldexp(A[0][0], -exp);
+    a10 = std::ldexp(A[1][0], -exp);
+    a20 = std::ldexp(A[2][0], -exp);
+    a11 = std::ldexp(A[1][1], -exp);
+    a21 = std::ldexp(A[2][1], -exp);
+    a22 = std::ldexp(A[2][2], -exp);
+  } else {
+    double inv = 1.0 / scale;
+    a00 = A[0][0] * inv;
+    a10 = A[1][0] * inv;
+    a20 = A[2][0] * inv;
+    a11 = A[1][1] * inv;
+    a21 = A[2][1] * inv;
+    a22 = A[2][2] * inv;
+  }
+  double e[2] = {0.0, 0.0};
+  d[0] = a00;
+  if (a20 == 0.0) {
+    e[0] = a10;
+    d[1] = a11;
+    d[2] = a22;
+    e[1] = a21;
+  } else {
+    double beta = std::hypot(a10, a20);
+    if (a10 > 0.0) beta = -beta;
+    double v1 = a20 / (a10 - beta);
+    double h = (beta - a10) / beta;
+    double w0 = h * (a11 + a21 * v1);
+    double w1 = h * (a21 + a22 * v1);
+    double k = 0.5 * h * (w0 + w1 * v1);
+    double p0 = w0 - k;
+    double p1 = w1 - k * v1;
+    d[1] = a11 - 2.0 * p0;
+    d[2] = a22 - 2.0 * p1 * v1;
+    e[0] = beta;
+    e[1] = a21 - p0 * v1 - p1;
+    Q[1][1] = 1.0 - h;
+    Q[1][2] = -h * v1;
+    Q[2][1] = -h * v1;
+    Q[2][2] = 1.0 - h * v1 * v1;
+  }
+
+  const double eps = std::numeric_limits<double>::epsilon();
+  int end = 2;
+  for (int iter = 0; iter < 90; ++iter) {
+    while (end > 0 && std::abs(e[end - 1]) <= eps * (std::abs(d[end - 1]) + std::abs(d[end]))) {
+      e[end - 1] = 0.0;
+      --end;
+    }
+    if (end == 0) break;
+    int start = end - 1;
+    while (start > 0 && std::abs(e[start - 1]) > eps * (std::abs(d[start - 1]) + std::abs(d[start]))) {
+      --start;
+    }
+    if (start > 0) e[start - 1] = 0.0;
+
+    double td = 0.5 * (d[end - 1] - d[end]);
+    double e_val = e[end - 1];
+    double mu = d[end];
+    if (td == 0.0) {
+      mu -= std::abs(e_val);
+    } else {
+      double h = std::hypot(td, e_val);
+      mu -= (e_val * e_val) / (td + (td > 0.0 ? h : -h));
+    }
+
+    double x = d[start] - mu;
+    double z = e[start];
+    for (int k = start; k < end; ++k) {
+      double r = std::hypot(x, z);
+      double c = (r == 0.0) ? 1.0 : x / r;
+      double s = (r == 0.0) ? 0.0 : -z / r;
+      double sdk = s * d[k] + c * e[k];
+      double dkp1 = s * e[k] + c * d[k + 1];
+      d[k] = c * (c * d[k] - s * e[k]) - s * (c * e[k] - s * d[k + 1]);
+      d[k + 1] = s * sdk + c * dkp1;
+      e[k] = c * sdk - s * dkp1;
+      if (k > start) e[k - 1] = c * x - s * z;
+      if (k < end - 1) {
+        x = e[k];
+        z = -s * e[k + 1];
+        e[k + 1] = c * e[k + 1];
+      }
+      for (int row = 0; row < 3; ++row) {
+        double qk = Q[row][k], qk1 = Q[row][k + 1];
+        Q[row][k] = c * qk - s * qk1;
+        Q[row][k + 1] = s * qk + c * qk1;
+      }
+    }
+  }
+  for (int i = 0; i < 3; ++i) d[i] = subnormal ? std::ldexp(d[i], exp) : d[i] * scale;
+}
+
+template <typename T>
+Array<T> alloc_array(std::initializer_list<size_t> shape, T *&out_ptr) {
+  size_t size = 1;
+  for (size_t s : shape) size *= s;
+  T *data = new T[size];
+  out_ptr = data;
+  nb::capsule owner(data, [](void *p) noexcept { delete[] static_cast<T *>(p); });
+  return Array<T>(data, shape, owner);
+}
+
+std::tuple<FloatArray, FloatArray, FloatArray, Array<bool>> prepare_conformers(
+    Coords64 atom_xyz, Alpha64 atom_alpha, Offsets atom_offsets, Coords64 feature_xyz,
+    Types32 feature_types, Offsets feature_offsets) {
+  if (atom_offsets.shape(0) < 2) throw std::invalid_argument("need at least one conformer");
+  if (feature_offsets.shape(0) != atom_offsets.shape(0))
+    throw std::invalid_argument("need one feature offset per atom offset");
+  size_t n = atom_offsets.shape(0) - 1;
+  size_t n_atoms_total = atom_xyz.shape(0);
+  size_t n_feat_total = feature_xyz.shape(0);
+  if (atom_alpha.shape(0) != n_atoms_total)
+    throw std::invalid_argument("atom_alpha length must match atom_xyz");
+  if (feature_types.shape(0) != n_feat_total)
+    throw std::invalid_argument("feature_types length must match feature_xyz");
+
+  const uint32_t *a_ptr = atom_offsets.data();
+  const uint32_t *f_ptr = feature_offsets.data();
+  std::vector<uint32_t> a_off(a_ptr, a_ptr + n + 1);
+  std::vector<uint32_t> f_off(f_ptr, f_ptr + n + 1);
+  if (a_off[0] != 0 || a_off[n] != n_atoms_total)
+    throw std::invalid_argument("invalid atom_offsets endpoints");
+  if (f_off[0] != 0 || f_off[n] != n_feat_total)
+    throw std::invalid_argument("invalid feature_offsets endpoints");
+  for (size_t k = 0; k < n; ++k) {
+    if (a_off[k + 1] <= a_off[k])
+      throw std::invalid_argument("each conformer must have at least one heavy atom");
+    if (f_off[k + 1] < f_off[k])
+      throw std::invalid_argument("feature_offsets must be non-decreasing");
+  }
+
+  float *out_atoms = nullptr, *out_feats = nullptr, *out_frames = nullptr;
+  bool *out_degen = nullptr;
+  FloatArray atoms_arr = alloc_array({n_atoms_total, 4}, out_atoms);
+  FloatArray feats_arr = alloc_array({n_feat_total, 4}, out_feats);
+  FloatArray frames_arr = alloc_array({n, 4, 4}, out_frames);
+  Array<bool> degen_arr = alloc_array({n}, out_degen);
+
+  const double *xyz_ptr = atom_xyz.data();
+  const double *alpha_ptr = atom_alpha.data();
+  const double *fxyz_ptr = n_feat_total > 0 ? feature_xyz.data() : nullptr;
+  const int32_t *ftypes_ptr = n_feat_total > 0 ? feature_types.data() : nullptr;
+  bool nonfinite = false;
+
+  {
+    nb::gil_scoped_release release;
+    for (size_t k = 0; k < n; ++k) {
+      size_t a_beg = a_off[k], a_end = a_off[k + 1];
+      size_t f_beg = f_off[k], f_end = f_off[k + 1];
+      size_t count = a_end - a_beg;
+
+      double center[3] = {0.0, 0.0, 0.0};
+      for (size_t i = a_beg; i < a_end; ++i) {
+        center[0] += xyz_ptr[3 * i];
+        center[1] += xyz_ptr[3 * i + 1];
+        center[2] += xyz_ptr[3 * i + 2];
+      }
+      double inv_count = 1.0 / static_cast<double>(count);
+      center[0] *= inv_count;
+      center[1] *= inv_count;
+      center[2] *= inv_count;
+
+      double rot[3][3] = {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}};
+      if (count > 1) {
+        double cov[3][3] = {{0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}};
+        for (size_t i = a_beg; i < a_end; ++i) {
+          double dx = xyz_ptr[3 * i] - center[0];
+          double dy = xyz_ptr[3 * i + 1] - center[1];
+          double dz = xyz_ptr[3 * i + 2] - center[2];
+          cov[0][0] += dx * dx;
+          cov[0][1] += dx * dy;
+          cov[0][2] += dx * dz;
+          cov[1][1] += dy * dy;
+          cov[1][2] += dy * dz;
+          cov[2][2] += dz * dz;
+        }
+        cov[1][0] = cov[0][1];
+        cov[2][0] = cov[0][2];
+        cov[2][1] = cov[1][2];
+
+        double eigvals[3], Q[3][3];
+        eigen_sym3(cov, eigvals, Q);
+        int order[3] = {0, 1, 2};
+        std::sort(order, order + 3,
+                  [&](int a, int b) { return eigvals[a] > eigvals[b]; });
+        for (int r = 0; r < 3; ++r)
+          for (int c = 0; c < 3; ++c) rot[r][c] = Q[c][order[r]];
+        double det = rot[0][0] * (rot[1][1] * rot[2][2] - rot[1][2] * rot[2][1]) -
+                     rot[0][1] * (rot[1][0] * rot[2][2] - rot[1][2] * rot[2][0]) +
+                     rot[0][2] * (rot[1][0] * rot[2][1] - rot[1][1] * rot[2][0]);
+        if (det < 0.0) {
+          rot[2][0] = -rot[2][0];
+          rot[2][1] = -rot[2][1];
+          rot[2][2] = -rot[2][2];
+        }
+      }
+
+      double s[3][3] = {{0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}};
+      for (size_t i = a_beg; i < a_end; ++i) {
+        double dx = xyz_ptr[3 * i] - center[0];
+        double dy = xyz_ptr[3 * i + 1] - center[1];
+        double dz = xyz_ptr[3 * i + 2] - center[2];
+        float x = static_cast<float>(rot[0][0] * dx + rot[0][1] * dy + rot[0][2] * dz);
+        float y = static_cast<float>(rot[1][0] * dx + rot[1][1] * dy + rot[1][2] * dz);
+        float z = static_cast<float>(rot[2][0] * dx + rot[2][1] * dy + rot[2][2] * dz);
+        float a = static_cast<float>(alpha_ptr[i]);
+        if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) || !std::isfinite(a))
+          nonfinite = true;
+        out_atoms[4 * i] = x;
+        out_atoms[4 * i + 1] = y;
+        out_atoms[4 * i + 2] = z;
+        out_atoms[4 * i + 3] = a;
+        double xd = x, yd = y, zd = z;
+        s[0][0] += xd * xd;
+        s[0][1] += xd * yd;
+        s[0][2] += xd * zd;
+        s[1][1] += yd * yd;
+        s[1][2] += yd * zd;
+        s[2][2] += zd * zd;
+      }
+
+      for (size_t j = f_beg; j < f_end; ++j) {
+        double dx = fxyz_ptr[3 * j] - center[0];
+        double dy = fxyz_ptr[3 * j + 1] - center[1];
+        double dz = fxyz_ptr[3 * j + 2] - center[2];
+        float x = static_cast<float>(rot[0][0] * dx + rot[0][1] * dy + rot[0][2] * dz);
+        float y = static_cast<float>(rot[1][0] * dx + rot[1][1] * dy + rot[1][2] * dz);
+        float z = static_cast<float>(rot[2][0] * dx + rot[2][1] * dy + rot[2][2] * dz);
+        if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) nonfinite = true;
+        out_feats[4 * j] = x;
+        out_feats[4 * j + 1] = y;
+        out_feats[4 * j + 2] = z;
+        out_feats[4 * j + 3] = static_cast<float>(ftypes_ptr[j]);
+        double xd = x, yd = y, zd = z;
+        s[0][0] += xd * xd;
+        s[0][1] += xd * yd;
+        s[0][2] += xd * zd;
+        s[1][1] += yd * yd;
+        s[1][2] += yd * zd;
+        s[2][2] += zd * zd;
+      }
+
+      float *frame = out_frames + k * 16;
+      for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 3; ++c) {
+          float fr = static_cast<float>(rot[c][r]);
+          if (!std::isfinite(fr)) nonfinite = true;
+          frame[r * 4 + c] = fr;
+        }
+        float fc = static_cast<float>(center[r]);
+        if (!std::isfinite(fc)) nonfinite = true;
+        frame[r * 4 + 3] = fc;
+      }
+      frame[12] = frame[13] = frame[14] = 0.0f;
+      frame[15] = 1.0f;
+
+      double tensor[3][3] = {
+          {s[1][1] + s[2][2], s[0][1], s[0][2]},
+          {s[0][1], s[0][0] + s[2][2], s[1][2]},
+          {s[0][2], s[1][2], s[0][0] + s[1][1]},
+      };
+      double ev[3], unused[3][3];
+      eigen_sym3(tensor, ev, unused);
+      float e0 = static_cast<float>(ev[0]);
+      float e1 = static_cast<float>(ev[1]);
+      float e2 = static_cast<float>(ev[2]);
+      float moments[3] = {e1 + e2 - e0, e0 + e2 - e1, e0 + e1 - e2};
+      std::sort(moments, moments + 3, std::greater<float>());
+      out_degen[k] = !(moments[1] > 0.0f) ||
+                     (moments[1] / moments[0] > kQratThreshold) ||
+                     (moments[2] / moments[1] > kQratThreshold);
+    }
+  }
+  if (nonfinite) throw std::invalid_argument("prepared conformer values overflow float32 range");
+  return {std::move(atoms_arr), std::move(feats_arr), std::move(frames_arr), std::move(degen_arr)};
+}
 
 id<MTLBuffer> buffer(size_t bytes) {
   if (bytes > gpu().device.maxBufferLength)
@@ -100,10 +402,10 @@ template <typename T = float>
 Array<T> to_numpy(id<MTLBuffer> buffer, std::initializer_list<size_t> shape) {
   size_t size = 1;
   for (size_t s : shape) size *= s;
-  T *data = new T[size];
+  T *data = nullptr;
+  Array<T> out = alloc_array(shape, data);
   std::memcpy(data, buffer.contents, size * sizeof(T));
-  nb::capsule owner(data, [](void *p) noexcept { delete[] static_cast<T *>(p); });
-  return Array<T>(data, shape, owner);
+  return out;
 }
 
 void dispatch_simdgroups(id<MTLComputeCommandEncoder> encoder, id<MTLComputePipelineState> state,
@@ -131,21 +433,49 @@ void run(void (^encode)(id<MTLComputeCommandEncoder>)) {
 
 class Shapes {
  public:
-  Shapes(Points atoms, Offsets offsets, Points features, Offsets feature_offsets)
-      : count_(offsets.shape(0) - 1),
-        atoms_(upload(atoms.data(), atoms.nbytes())),
-        offsets_(upload(offsets.data(), offsets.nbytes())),
-        features_(upload(features.data(), features.nbytes())),
-        feature_offsets_(upload(feature_offsets.data(), feature_offsets.nbytes())) {
+  Shapes(Points atoms, Offsets offsets, Points features, Offsets feature_offsets) {
     if (offsets.shape(0) < 2)
       throw std::invalid_argument("need at least one conformer");
+    size_t count = offsets.shape(0) - 1;
     if (feature_offsets.shape(0) != offsets.shape(0))
       throw std::invalid_argument("need one feature offset per atom offset");
+    const uint32_t *o_ptr = offsets.data();
+    const uint32_t *fo_ptr = feature_offsets.data();
+    if (o_ptr[0] != 0 || fo_ptr[0] != 0)
+      throw std::invalid_argument("offsets must start at 0");
+    for (size_t k = 0; k < count; ++k) {
+      if (o_ptr[k] > o_ptr[k + 1] || fo_ptr[k] > fo_ptr[k + 1])
+        throw std::invalid_argument("offsets must be non-decreasing");
+    }
+    if (o_ptr[count] > atoms.shape(0) || fo_ptr[count] > features.shape(0))
+      throw std::invalid_argument("offsets exceed array length");
+
+    count_ = count;
+    atoms_ = upload(atoms.data(), atoms.nbytes());
+    offsets_ = upload(o_ptr, offsets.nbytes());
+    features_ = upload(features.data(), features.nbytes());
+    feature_offsets_ = upload(fo_ptr, feature_offsets.nbytes());
   }
 
-  FloatArray self_overlap() const { return self_sum(gpu().self_overlap, atoms_, offsets_); }
+  FloatArray self_overlap() const {
+    FloatArray out = self_sum(gpu().self_overlap, atoms_, offsets_);
+    const float *vals = out.data();
+    for (size_t k = 0; k < count_; ++k) {
+      if (!std::isfinite(vals[k]) || !(vals[k] > 0.0f))
+        throw std::invalid_argument("non-finite or non-positive conformer self-overlap");
+    }
+    return out;
+  }
 
-  FloatArray self_color() const { return self_sum(gpu().self_color, features_, feature_offsets_); }
+  FloatArray self_color() const {
+    FloatArray out = self_sum(gpu().self_color, features_, feature_offsets_);
+    const float *vals = out.data();
+    for (size_t k = 0; k < count_; ++k) {
+      if (!std::isfinite(vals[k]) || vals[k] < 0.0f)
+        throw std::invalid_argument("non-finite or negative conformer self-color");
+    }
+    return out;
+  }
 
   std::tuple<FloatArray, FloatArray> score(const Shapes &query, Poses poses) const {
     if (poses.shape(0) != query.count_ || poses.shape(1) != count_)
@@ -249,6 +579,7 @@ class Shapes {
 NB_MODULE(_core, m) {
   m.def("device_name", [] { return std::string(gpu().device.name.UTF8String); });
   m.def("max_buffer_length", [] { return static_cast<size_t>(gpu().device.maxBufferLength); });
+  m.def("prepare_conformers", &prepare_conformers);
   nb::class_<Shapes>(m, "Shapes")
       .def(nb::init<Points, Offsets, Points, Offsets>())
       .def("self_overlap", &Shapes::self_overlap)
