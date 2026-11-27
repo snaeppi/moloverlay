@@ -530,6 +530,11 @@ void run(void (^encode)(id<MTLComputeCommandEncoder>)) {
                              command.error.localizedDescription.UTF8String);
 }
 
+struct SearchParams {
+  uint32_t n_db;
+  float opt_param;
+};
+
 class Shapes {
  public:
   Shapes(Points atoms, Offsets offsets, Points features, Offsets feature_offsets) {
@@ -549,11 +554,27 @@ class Shapes {
     if (o_ptr[count] > atoms.shape(0) || fo_ptr[count] > features.shape(0))
       throw std::invalid_argument("offsets exceed array length");
 
+    std::vector<uint32_t> masks(count, 0);
+    if (features.shape(0) > 0) {
+      const float *f_ptr = features.data();
+      for (size_t k = 0; k < count; ++k) {
+        uint32_t mask = 0;
+        for (size_t i = fo_ptr[k]; i < fo_ptr[k + 1]; ++i) {
+          int t = static_cast<int>(f_ptr[4 * i + 3]);
+          if (t < 1 || t > 31)
+            throw std::invalid_argument("feature type must be in [1, 31]");
+          mask |= (1u << t);
+        }
+        masks[k] = mask;
+      }
+    }
+
     count_ = count;
     atoms_ = upload(atoms.data(), atoms.nbytes());
     offsets_ = upload(o_ptr, offsets.nbytes());
     features_ = upload(features.data(), features.nbytes());
     feature_offsets_ = upload(fo_ptr, feature_offsets.nbytes());
+    feature_mask_ = upload(masks.data(), masks.size() * sizeof(uint32_t));
   }
 
   FloatArray self_overlap() const {
@@ -594,7 +615,7 @@ class Shapes {
 
   std::tuple<FloatArray, FloatArray, FloatArray, Array<uint32_t>, Array<uint32_t>> overlay(
       const Shapes &query, Flags query_degenerate, Flags db_degenerate, Values query_self,
-      Values db_self) const {
+      Values db_self, Values query_self_color, Values db_self_color, float opt_param) const {
     if (query_degenerate.shape(0) != query.count_)
       throw std::invalid_argument("need one degenerate flag per query conformer");
     if (db_degenerate.shape(0) != count_)
@@ -603,17 +624,23 @@ class Shapes {
       throw std::invalid_argument("need one self overlap per query conformer");
     if (db_self.shape(0) != count_)
       throw std::invalid_argument("need one self overlap per database conformer");
+    if (query_self_color.shape(0) != query.count_)
+      throw std::invalid_argument("need one self color per query conformer");
+    if (db_self_color.shape(0) != count_)
+      throw std::invalid_argument("need one self color per database conformer");
     size_t total = query.count_ * count_;
     id<MTLBuffer> q_flags = upload(query_degenerate.data(), query_degenerate.nbytes());
     id<MTLBuffer> d_flags = upload(db_degenerate.data(), db_degenerate.nbytes());
     id<MTLBuffer> q_self = upload(query_self.data(), query_self.nbytes());
     id<MTLBuffer> d_self = upload(db_self.data(), db_self.nbytes());
+    id<MTLBuffer> q_scolor = upload(query_self_color.data(), query_self_color.nbytes());
+    id<MTLBuffer> d_scolor = upload(db_self_color.data(), db_self_color.nbytes());
     id<MTLBuffer> overlap = buffer(total * sizeof(float));
     id<MTLBuffer> color = buffer(total * sizeof(float));
     id<MTLBuffer> poses = buffer(total * 12 * sizeof(float));
     id<MTLBuffer> evaluations = buffer(total * sizeof(uint32_t));
     id<MTLBuffer> steps = buffer(total * sizeof(uint32_t));
-    uint32_t n_db = count_;
+    SearchParams params{static_cast<uint32_t>(count_), opt_param};
     run(^(id<MTLComputeCommandEncoder> encoder) {
       [encoder setBuffer:query.atoms_ offset:0 atIndex:0];
       [encoder setBuffer:query.offsets_ offset:0 atIndex:1];
@@ -623,11 +650,19 @@ class Shapes {
       [encoder setBuffer:d_flags offset:0 atIndex:5];
       [encoder setBuffer:q_self offset:0 atIndex:6];
       [encoder setBuffer:d_self offset:0 atIndex:7];
-      [encoder setBuffer:overlap offset:0 atIndex:8];
-      [encoder setBuffer:poses offset:0 atIndex:9];
-      [encoder setBuffer:evaluations offset:0 atIndex:10];
-      [encoder setBuffer:steps offset:0 atIndex:11];
-      [encoder setBytes:&n_db length:sizeof(n_db) atIndex:12];
+      [encoder setBuffer:query.features_ offset:0 atIndex:8];
+      [encoder setBuffer:query.feature_offsets_ offset:0 atIndex:9];
+      [encoder setBuffer:features_ offset:0 atIndex:10];
+      [encoder setBuffer:feature_offsets_ offset:0 atIndex:11];
+      [encoder setBuffer:q_scolor offset:0 atIndex:12];
+      [encoder setBuffer:d_scolor offset:0 atIndex:13];
+      [encoder setBuffer:query.feature_mask_ offset:0 atIndex:14];
+      [encoder setBuffer:feature_mask_ offset:0 atIndex:15];
+      [encoder setBuffer:overlap offset:0 atIndex:16];
+      [encoder setBuffer:poses offset:0 atIndex:17];
+      [encoder setBuffer:evaluations offset:0 atIndex:18];
+      [encoder setBuffer:steps offset:0 atIndex:19];
+      [encoder setBytes:&params length:sizeof(params) atIndex:20];
       dispatch_simdgroups(encoder, gpu().overlay, count_, query.count_);
       fixed_pose(encoder, gpu().fixed_pose_color, query.features_, query.feature_offsets_,
                  query.count_, features_, feature_offsets_, poses, color);
@@ -671,6 +706,7 @@ class Shapes {
   id<MTLBuffer> offsets_;
   id<MTLBuffer> features_;
   id<MTLBuffer> feature_offsets_;
+  id<MTLBuffer> feature_mask_;
 };
 
 }

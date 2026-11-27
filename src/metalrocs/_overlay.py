@@ -101,21 +101,21 @@ def score_batch(queries: ShapeSet, database: ShapeSet) -> Scores:
     return _scores_batch(queries, database, overlap, color, transform)
 
 
-def overlay(query: ShapeSet, database: ShapeSet) -> Scores:
-    """Find the pose of each database conformer that best overlays the query's shape.
+def overlay(query: ShapeSet, database: ShapeSet, *, opt_param: float = 1.0) -> Scores:
+    """Find the pose of each database conformer that best overlays the query's shape and color.
 
-    The search is RDKit ``rdShapeAlign.AlignShapes`` with its defaults, run on the GPU,
-    start pruning included. It climbs the shape overlap only, and the color Tanimoto is
-    scored at the best shape pose. That is what RDKit does with ``opt_param=1.0``, its
-    default and the only setting metal-rocs supports.
+    The search matches RDKit ``rdShapeAlign.AlignShapes``, start pruning included,
+    ranking poses by ``opt_param * shape_tanimoto + (1 - opt_param) * color_tanimoto``.
     """
     _check_query(query)
-    return _first(overlay_batch(query, database))
+    return _first(overlay_batch(query, database, opt_param=opt_param))
 
 
-def overlay_batch(queries: ShapeSet, database: ShapeSet) -> Scores:
-    """Overlay ``queries`` onto ``database`` in one GPU dispatch, returning shape ``(Q, N)``."""
-    overlap, color, pose, *_ = _search_batch(queries, database)
+def overlay_batch(
+    queries: ShapeSet, database: ShapeSet, *, opt_param: float = 1.0
+) -> Scores:
+    """Overlay ``queries`` onto ``database`` in one GPU dispatch, ranking poses by ``opt_param``."""
+    overlap, color, pose, *_ = _search_batch(queries, database, opt_param=opt_param)
     moved = np.zeros((len(queries), len(database), 4, 4))
     moved[:, :, :3] = pose
     moved[:, :, 3, 3] = 1
@@ -127,13 +127,14 @@ def overlay_batch(queries: ShapeSet, database: ShapeSet) -> Scores:
     return _scores_batch(queries, database, overlap, color, transform.astype(np.float32))
 
 
-def _search(query: ShapeSet, database: ShapeSet) -> tuple:
+def _search(query: ShapeSet, database: ShapeSet, *, opt_param: float = 1.0) -> tuple:
     """Best overlap, color overlap at that pose, pose, evaluations, and pair steps per lane, per conformer."""
     _check_query(query)
-    return tuple(item[0] for item in _search_batch(query, database))
+    return tuple(item[0] for item in _search_batch(query, database, opt_param=opt_param))
 
 
-def _search_batch(queries: ShapeSet, database: ShapeSet) -> tuple:
+def _search_batch(queries: ShapeSet, database: ShapeSet, *, opt_param: float = 1.0) -> tuple:
+    opt = _check_opt_param(opt_param)
     _check_batch_size(queries, database)
     return database._gpu.overlay(
         queries._gpu,
@@ -141,7 +142,22 @@ def _search_batch(queries: ShapeSet, database: ShapeSet) -> tuple:
         database.degenerate_axes.astype(np.uint8),
         queries.self_overlap,
         database.self_overlap,
+        queries.self_color,
+        database.self_color,
+        opt,
     )
+
+
+def _check_opt_param(opt_param: float) -> float:
+    if isinstance(opt_param, (bool, np.bool_)):
+        raise ValueError(f"opt_param must be in [0.0, 1.0], got {opt_param!r}")
+    try:
+        value = float(opt_param)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"opt_param must be in [0.0, 1.0], got {opt_param!r}") from exc
+    if not (0.0 <= value <= 1.0):
+        raise ValueError(f"opt_param must be in [0.0, 1.0], got {opt_param!r}")
+    return value
 
 
 def _check_batch_size(queries: ShapeSet, database: ShapeSet) -> None:
