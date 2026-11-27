@@ -113,14 +113,23 @@ def test_diverse_molecules_match_rdkit_prepared_shapes(diverse_mols):
         expected_xyz = np.reshape(prepared.coord, (-1, 3))
         n_atoms = len(atoms)
 
-        np.testing.assert_allclose(atoms[:, :3], expected_xyz[:n_atoms], atol=1e-5, err_msg=name)
+        np.testing.assert_allclose(atoms[:, :3].mean(axis=0), 0.0, atol=1e-5, err_msg=name)
+        cov = atoms[:, :3].T @ atoms[:, :3]
+        assert np.max(np.abs(cov - np.diag(np.diag(cov)))) < 1e-4, name
+        expected_cov = expected_xyz[:n_atoms].T @ expected_xyz[:n_atoms]
+        np.testing.assert_allclose(np.diag(cov), np.diag(expected_cov), atol=1e-3, rtol=1e-5, err_msg=name)
+
+        rd_rot = np.asarray(rdMolTransforms.ComputeCanonicalTransform(mol.GetConformer(cid)))[:3, :3]
+        rot = rd_rot @ shapes.frame[k, :3, :3]
+        assert abs(np.linalg.det(rot) - 1.0) < 1e-5, name
+        np.testing.assert_allclose(atoms[:, :3] @ rot.T, expected_xyz[:n_atoms], atol=1e-5, err_msg=name)
         np.testing.assert_allclose(atoms[:, 3], prepared.alpha_vector[:n_atoms], rtol=1e-6, err_msg=name)
         assert shapes.self_overlap[k] == pytest.approx(prepared.sov, rel=1e-4), name
 
         assert features[:, 3].tolist() == list(prepared.atom_type_vector)[n_atoms:], name
         if len(features):
             np.testing.assert_allclose(prepared.alpha_vector[n_atoms:], 1.9999715, rtol=1e-5, err_msg=name)
-            np.testing.assert_allclose(features[:, :3], expected_xyz[n_atoms:], atol=1e-5, err_msg=name)
+            np.testing.assert_allclose(features[:, :3] @ rot.T, expected_xyz[n_atoms:], atol=1e-5, err_msg=name)
             assert shapes.self_color[k] == pytest.approx(prepared.sof, rel=1e-4), name
         else:
             assert shapes.self_color[k] == 0.0, name
