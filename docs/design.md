@@ -135,27 +135,45 @@ Each check uses a real oracle, never a value the code under test computed.
 
 ## Roadmap
 
-1. Setup slice: shape-only overlay, tests, and the first benchmark against RDKit.
-2. Color features and TanimotoCombo, matching RDKit with its default options. Done for `opt_param = 1.0`, where color is scored at the best shape pose. Joint shape and color optimization during the search moved to item 7.
-3. Throughput (first pass). Lane occupancy is done. Lanes split the query, 88% of lane slots do useful work instead of 52%, and the search runs 1.27 times as fast on the benchmark database. Start pruning is done, with threadgroups of two SIMD groups. The search runs the starts and iterations RDKit runs, 207 evaluations per overlay instead of 213, and it runs 1.08 times as fast on the benchmark database, measured run by run. Query batching is done via `overlay_batch` and `score_batch` on a 2D Metal dispatch. Initial `half` precision accuracy prototypes ran on the 576 test pairs and 44,970 NCI pairs and inform item 9.
-4. Wheels. Done for macOS 13.0+ Apple Silicon (`arm64`) wheels on Python 3.11 to 3.14 and a source distribution, verified locally by `scripts/build-wheels.sh`. Wheels omit `.mm` and `.metal` sources, ship `py.typed`, link only system frameworks and `/usr/lib/*`, and pass import smoke tests without RDKit and the full test suite in clean virtual environments. Hosted CI remains deferred because tests need a Metal GPU.
-5. Virtual screening enrichment and edge-case coverage. A five-target DUD-E enrichment check (`PR #7`, 40,534 molecules, 405,285 conformers) confirmed ranking parity against RDKit (`TanimotoCombo` ROC-AUC within `0.00049`, identical EF1%, Spearman `0.999825` to `0.999995`, `0` bad scores) and remains in `benchmarks/enrichment.py` as a demo. As the primary fast development accuracy gate across molecular classes, `tests/test_diverse_molecules.py` tests 31 hand-picked edge-case molecules against RDKit, which surfaced and fixed a float32 self-overlay `>1.0` overshoot.
-6. Database persistence, C++ preprocessing, and Python API ergonomics. Done (`feat/shapeset-prep-and-io`, `feat/shapeset-ergonomics`).
-   - Added atomic `ShapeSet.save` and `ShapeSet.load` alongside `ShapeSet.from_arrays` so prepared conformer libraries persist and load without RDKit.
-   - Moved `eigen_sym3`, `prepare_conformers`, `gather_rows`, and `argmax_by_group` into GIL-free C++ inside `_core.mm`, isolating RDKit strictly in `_rdkit_io.py` and `apply_transform`.
-   - Added bounded-memory spawn multiprocessing and `.sdf` / `.sdf.gz` streaming (`from_sdf`, `iter_sdf`, `iter_rdkit`, `workers`, `skip_invalid`), `ShapeSet` slicing, indexing, and `concat`, `Scores.combo`, `Scores.best_per_molecule`, and `apply_transform`.
-7. Joint shape and color optimization and Metal post-processing. Done (`feat/opt-param`, `feat/metal-postprocessing`).
-   - Added `opt_param` across `[0.0, 1.0]` matching RDKit `AlignShapes` (`color_sum`, `combined_score`, `color_combined_score`, Cycle 0 pruning, and Cycle 1 selection, gated by shared-feature bitmasks).
-   - Fused Tanimoto clamping, color evaluation, `relative_pose`, and resident 64-byte `ConformerMeta` lookups into `score_pair` and `overlay`, paired with `compose_transforms_double` in GIL-free C++ and `scores_only=True` to skip allocating `(Q, N, 4, 4)` transform buffers. Quiet-GPU speedup timing against item 7's baseline runs in item 8.
-8. Float32 kernel and GPU optimization (quiet M4 Pro benchmarking). Tune the finished search kernel once hardware timings are clean.
-   - Benchmark `overlay_batch` against the single-query baseline on an idle GPU.
-   - Simplify inner-loop pair arithmetic (compute `inv_s = 1 / (a.w + b.w)` and `rsqrt(s)` once, reuse `gamma = a.w * b.w * inv_s` in `overlap_gradient`, test early `d2 >= kCutoff2` skip and inner-loop unrolling).
-   - Replace `pose_of`, `after`, and `rigid_of` inside `climb` with direct quaternion composition to cut the 3.5 ns fixed overhead per evaluation (44% of small-conformer time).
-   - Test sorting conformers by `(degenerate_axes, n_atoms)` to improve SIMD-group load balance across threadgroups.
-   - Parameterize `kSimdGroups` via a Metal function constant by GPU family (`Apple9` vs `Apple7`/`Apple8`) if M1 to M3 profiling data becomes available. Current kernels already use baseline Apple7 Metal with no M4-only features.
-9. Precision modes (`full`, mixed precision, and fast `half2`). Layer precision options onto the optimized `float32` kernel.
-   - **Primary goal (mixed precision).** Speed up search with minimal accuracy loss, for example by decoupling Cycle 0 early stopping from `binary16` noise while polishing Cycle 1 in `float32`. Keep a strict full-precision `float32` mode available for maximum accuracy if mixed precision introduces any measurable tradeoff.
-   - **Secondary goal (fast `half2` mode).** Evaluate an opt-in low-precision mode using packed `half2` arithmetic, gated on quiet-GPU speedup and DUD-E enrichment parity rather than strict `1e-4` per-pair parity.
+Items 1 to 7 are complete on `main` (`PR #1` to `PR #9`, `PR #13` to `PR #15`). Items 8 and 9 remain and are gated on quiet-GPU M4 Pro benchmarking.
+
+### Completed
+
+1. **Setup slice** (`PR #1`): shape-only Metal overlay, RDKit parity tests, and the initial benchmark harness against RDKit.
+2. **Color features and TanimotoCombo** (`PR #2`): five pharmacophore feature families matching RDKit `PubChemShape.cpp` defaults and color Tanimoto scoring at the best shape pose (`opt_param = 1.0`; joint `opt_param` search completed in item 7).
+3. **Throughput, first pass** (`PR #3`, `PR #4`, `PR #5`):
+   - Split-query lane occupancy (`PR #3`): raised useful lane slots from 52% to 88% (`1.27x` faster on the benchmark database).
+   - Two-cycle start pruning with 2-SIMD-group threadgroups (`PR #4`): cut evaluations per overlay from 213 to 207 (`1.08x` faster, matching RDKit's start schedule).
+   - 2D query batching (`PR #5`): added `overlay_batch` and `score_batch` in a single 2D Metal dispatch.
+   - Initial `half` precision prototypes ran on the 576 test pairs and 44,970 NCI pairs and established the accuracy constraints for item 9.
+4. **Wheels** (`PR #6`): `macosx_13_0_arm64` wheels for Python 3.11 to 3.14 and a source distribution, built and verified locally by `scripts/build-wheels.sh` (no bundled `.mm`/`.metal` sources, `py.typed` included, system-only links, tested in clean virtual environments with and without RDKit).
+5. **Virtual screening enrichment and edge-case coverage** (`PR #7`, `PR #8`):
+   - Five-target DUD-E enrichment validation in `benchmarks/enrichment.py` (`PR #7`, 40,534 molecules, 405,285 conformers): `TanimotoCombo` ROC-AUC within `0.00049`, identical EF1%, Spearman `0.999825` to `0.999995`, `0` bad scores.
+   - Fast diverse edge-case suite in `tests/test_diverse_molecules.py` (`PR #8`, 31 edge-case molecules, 915 search pairs) as the primary accuracy gate across molecular classes, including clamping `float32` self-overlay overshoot.
+6. **Database persistence, C++ preprocessing, and Python API ergonomics** (`PR #9`, `PR #13`):
+   - Atomic `ShapeSet.save` and `ShapeSet.load` plus `ShapeSet.from_arrays` so prepared conformer libraries persist and reload without RDKit (`PR #9`).
+   - Moved `eigen_sym3`, `prepare_conformers`, `gather_rows`, and `argmax_by_group` into GIL-free C++ in `_core.mm`, keeping RDKit strictly in `_rdkit_io.py` and `apply_transform` (`PR #9`, `PR #13`).
+   - Added bounded-memory `spawn` multiprocessing and `.sdf`/`.sdf.gz` streaming (`from_sdf`, `iter_sdf`, `iter_rdkit`, `workers`, `skip_invalid`), `ShapeSet` indexing and `concat`, `Scores.combo`, `Scores.best_per_molecule`, and `apply_transform` (`PR #13`).
+7. **Joint shape and color optimization and Metal post-processing** (`PR #14`, `PR #15`):
+   - Supported `opt_param` across `[0.0, 1.0]` matching RDKit `AlignShapes` across the 7-pose nudged start picker, Cycle 0 pruning, and Cycle 1 winner selection, skipping color work when `opt_param == 1.0` or feature masks are disjoint (`PR #14`).
+   - Fused Tanimoto clamping, color evaluation, `relative_pose`, and 64-byte resident `ConformerMeta` lookups into `score_pair` and `overlay`, paired with GIL-free `compose_transforms_double` in C++ and `scores_only=True` to skip allocating `(Q, N, 4, 4)` transform buffers (`PR #15`).
+
+### Remaining
+
+8. **Float32 kernel and GPU optimization** (quiet M4 Pro benchmarking):
+   - [ ] Establish an idle-GPU baseline for `overlay_batch`, fused Metal post-processing, `scores_only=True`, and `opt_param < 1.0` against the single-query baseline (`benchmarks/results/2026-11-26-m4pro.md`).
+   - [ ] Simplify inner-loop pair arithmetic: compute `inv_s = 1 / (a.w + b.w)` and `rsqrt(s)` once, reuse `gamma = a.w * b.w * inv_s` in `overlap_gradient`, and benchmark early `d2 >= kCutoff2` skipping and inner-loop unrolling.
+   - [ ] Replace `pose_of`, `after`, and `rigid_of` inside `climb` with direct quaternion composition to cut the 3.5 ns fixed overhead per evaluation (44% of small-conformer time).
+   - [ ] Benchmark sorting conformers by `(degenerate_axes, n_atoms)` to improve SIMD-group load balance across threadgroups.
+   - [ ] Time the `half` 7-pose nudged start picker on a quiet GPU (already parity-verified in prototypes).
+9. **Precision modes (`full`, mixed precision, and fast `half2`)**:
+   - [ ] **Mixed precision (primary):** speed up search with minimal accuracy loss, for example by decoupling Cycle 0 early stopping from `binary16` noise while polishing Cycle 1 in `float32`, while keeping a strict full-precision `float32` mode available if any tradeoff remains.
+   - [ ] **Fast `half2` mode (secondary):** evaluate an opt-in low-precision mode using packed `half2` arithmetic, gated on quiet-GPU speedup and DUD-E enrichment parity rather than strict `1e-4` per-pair parity.
+
+### Deferred
+
+- **Hosted CI:** deferred because running the test and benchmark suites requires a Metal GPU runner; verification runs locally via `uv run pytest` and `scripts/build-wheels.sh`.
+- **Per-family `kSimdGroups` tuning (`Apple7`/`Apple8` vs. `Apple9`):** current kernels use baseline `Apple7` Metal with no M4-only features; parameterizing `kSimdGroups` via a Metal function constant waits until M1 to M3 profiling data is available.
 
 ### Scope boundaries
 
