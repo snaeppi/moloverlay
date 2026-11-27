@@ -1,12 +1,13 @@
 import itertools
 
 import numpy as np
+import pytest
 from rdkit import Chem
 from rdkit.Chem import rdMolTransforms, rdShapeAlign
 from rdkit.Geometry import Point3D
 
 from conftest import embed, shape_only
-from metalrocs import ShapeSet, overlay, overlay_batch
+from metalrocs import ShapeSet, apply_transform, overlay, overlay_batch
 
 
 def test_self_overlay_recovers_a_moved_copy(mols):
@@ -159,3 +160,76 @@ def test_overlay_batch_transforms_and_rdkit_parity(mols):
     assert matched[:, 0].mean() >= 0.98
     assert matched[:, 1].mean() >= 0.95
     assert np.mean(np.abs(delta[:, 1]) < 3e-3) >= 0.99
+
+
+def test_best_per_molecule_and_apply_transform(mols):
+    database = ShapeSet.from_rdkit(mols)
+    q = ShapeSet.from_rdkit([mols[0]], conf_ids=[0])
+    scores = overlay(q, database)
+    np.testing.assert_allclose(
+        scores.combo, scores.shape_tanimoto + scores.color_tanimoto, rtol=1e-6
+    )
+
+    for by, attr in (("combo", "combo"), ("shape", "shape_tanimoto"), ("color", "color_tanimoto")):
+        best = scores.best_per_molecule(database, by=by)
+        metric = getattr(scores, attr)
+        assert best.mol_index.tolist() == list(range(len(mols)))
+        for m in range(len(mols)):
+            rows = np.flatnonzero(database.mol_index == m)
+            expected_k = int(rows[np.argmax(metric[rows])])
+            assert int(best.conf_index[m]) == expected_k
+            assert int(best.conf_id[m]) == int(database.conf_id[expected_k])
+            assert best.shape_tanimoto[m] == scores.shape_tanimoto[expected_k]
+            assert best.color_tanimoto[m] == scores.color_tanimoto[expected_k]
+
+    colors = rdShapeAlign.ShapeInputOptions()
+    best_combo = scores.best_per_molecule(database, by="combo")
+    for m in range(0, len(mols), 4):
+        orig_pos = mols[m].GetConformer(int(best_combo.conf_id[m])).GetPositions().copy()
+        moved = apply_transform(
+            mols[m], best_combo.transform[m], conf_id=int(best_combo.conf_id[m]), copy=True
+        )
+        np.testing.assert_array_equal(
+            mols[m].GetConformer(int(best_combo.conf_id[m])).GetPositions(), orig_pos
+        )
+        shape, color = rdShapeAlign.ScoreMol(
+            mols[0], moved, colors, colors, 0, int(best_combo.conf_id[m])
+        )
+        assert abs(shape - best_combo.shape_tanimoto[m]) < 1e-3
+        assert abs(color - best_combo.color_tanimoto[m]) < 1e-3
+
+    in_place = Chem.Mol(mols[1])
+    returned = apply_transform(
+        in_place, best_combo.transform[1], conf_id=int(best_combo.conf_id[1]), copy=False
+    )
+    assert returned is in_place
+    shape, color = rdShapeAlign.ScoreMol(
+        mols[0], in_place, colors, colors, 0, int(best_combo.conf_id[1])
+    )
+    assert abs(shape - best_combo.shape_tanimoto[1]) < 1e-3
+
+    queries = ShapeSet.from_rdkit(mols[:3], conf_ids=[0, 0, 0])
+    batch = overlay_batch(queries, database)
+    batch_best = batch.best_per_molecule(database, by="combo")
+    assert batch_best.shape_tanimoto.shape == (3, len(mols))
+    assert batch_best.transform.shape == (3, len(mols), 4, 4)
+    for qi in range(3):
+        ref = overlay(ShapeSet.from_rdkit([mols[qi]], conf_ids=[0]), database).best_per_molecule(
+            database, by="combo"
+        )
+        np.testing.assert_allclose(batch_best.shape_tanimoto[qi], ref.shape_tanimoto, atol=1e-6)
+        np.testing.assert_allclose(batch_best.color_tanimoto[qi], ref.color_tanimoto, atol=1e-6)
+
+    gapped = database[np.array([10, 0, 1, 0, 11])]
+    gapped_best = overlay(q, gapped).best_per_molecule(gapped, by="combo")
+    assert gapped_best.mol_index.tolist() == [0, 3]
+    assert int(gapped_best.conf_index[0]) == 1
+
+    with pytest.raises(ValueError):
+        scores.best_per_molecule(database, by="invalid")
+    with pytest.raises(ValueError):
+        scores.best_per_molecule(database[:5])
+    with pytest.raises(ValueError):
+        apply_transform(mols[0], np.eye(3))
+    with pytest.raises(ValueError):
+        apply_transform(mols[0], np.full((4, 4), np.nan))
