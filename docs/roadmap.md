@@ -107,7 +107,9 @@ Make `metal-rocs` easy to understand, verify, reproduce, and install.
   - Getting Started and Cookbook (SDF screening, per-molecule aggregation, multi-query batching, scoring docked poses, aligned SDF export, Jupyter `py3Dmol` visualization).
   - Coordinate and `4x4` transform convention reference (including `SO(3)` proper-rotation chirality preservation and how `frame` relates to `transform`).
   - Comparison and FAQ covering RDKit `rdShapeAlign`, OpenEye FastROCS, ROSHAMBO / ROSHAMBO2, and Shape-It.
-- **Expanded virtual screening validation.** Complete all 8 DUD-E diverse targets, add LIT-PCBA benchmarks, and run enrichment ablation studies measuring gains from `opt_param`, Mills-Dean color features, and exclusion volumes over default RDKit.
+- **Expanded virtual screening validation.** All 8 DUD-E diverse targets now run with zero subsampling, and `benchmarks/enrichment.py --opt-params` ablates `opt_param` against default RDKit. See the [8-target report](../benchmarks/results/2026-11-29-dude-enrichment.md). Remaining:
+  - [ ] LIT-PCBA benchmarks.
+  - [ ] Ablate Mills-Dean color features and exclusion volumes once Track B lands them.
 - **Packaging and ecosystem.** Generate `_core.pyi` type stubs via nanobind, publish wheels and sdists to PyPI, and add a `conda-forge` feedstock for conda/mamba/pixi users.
 
 ## Deferred
