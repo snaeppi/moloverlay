@@ -285,6 +285,7 @@ inline Overlap overlap_gradient(device const float4 *query, uint n_query,
   for (uint i = lanes.atom, g = lanes.chunk; g < lanes.groups; advance(lanes, i, g)) {
     float4 a = float4(apply(pose, atoms[begin + i].xyz), atoms[begin + i].w);
     float3 pull = 0.0f;
+    #pragma clang loop unroll_count(4)
     for (uint j = g; j < n_query; j += lanes.groups) {
       float4 b = query[j];
       float3 d = a.xyz - b.xyz;
