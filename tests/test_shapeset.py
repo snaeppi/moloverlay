@@ -1,5 +1,8 @@
 import gzip
+import struct
 import warnings
+from mmap import mmap
+
 import numpy as np
 import pytest
 from rdkit import Chem
@@ -291,6 +294,60 @@ def test_save_and_load_round_trip_and_validation(mols, tmp_path):
         np.savez(bad_alpha_path, **payload)
         with pytest.raises(ValueError):
             ShapeSet.load(bad_alpha_path)
+
+
+@pytest.mark.parametrize("color", [False, True])
+def test_aligned_archive_and_read_only_mapping(mols, tmp_path, color):
+    src = ShapeSet.from_rdkit(mols[:2], color=color)
+    path = tmp_path / "db.mrocs"
+    src.save(path)
+    data = path.read_bytes()
+    assert len(data) % 16384 == 0
+    assert struct.unpack_from("<8sII", data) == (b"MROCSBIN", 1, 10)
+    sections = list(struct.iter_unpack("<IIQQ", data[16 : 16 + 10 * 24]))
+    assert all(offset % 16384 == 0 for _, _, offset, _ in sections)
+    _, _, atoms_offset, atoms_size = sections[0]
+    assert data[atoms_offset : atoms_offset + atoms_size] == src.atoms.tobytes()
+
+    mapped = ShapeSet.load(path, mmap=True)
+    src[0].save(path)
+    assert len(ShapeSet.load(path)) == 1
+    for name in ("atoms", "features", "offsets", "frame", "mol_index", "conf_id"):
+        array = getattr(mapped, name)
+        assert isinstance(array.base, mmap)
+        assert not array.flags.writeable
+        np.testing.assert_array_equal(array, getattr(src, name))
+    np.testing.assert_array_equal(overlay(src[0], mapped).combo, overlay(src[0], src).combo)
+
+
+def test_aligned_archive_rejects_invalid_directory_and_loads_legacy(mols, tmp_path):
+    src = ShapeSet.from_rdkit(mols[:1])
+    path = tmp_path / "db.mrocs"
+    src.save(path)
+    data = path.read_bytes()
+    for offset, fmt, value in (
+        (8, "<I", 99),             # Version
+        (12, "<I", 2**32 - 1),    # Directory count
+        (24, "<Q", 16385),        # First payload offset
+        (32, "<Q", len(data)),    # First payload length
+        (40, "<I", 1),            # Duplicate section ID
+        (48, "<Q", 16384),        # Overlapping payload offset
+    ):
+        broken = bytearray(data)
+        struct.pack_into(fmt, broken, offset, value)
+        path.write_bytes(broken)
+        with pytest.raises(ValueError):
+            ShapeSet.load(path, mmap=True)
+    path.write_bytes(data[:-1])
+    with pytest.raises(ValueError):
+        ShapeSet.load(path)
+
+    legacy = tmp_path / "legacy.npz"
+    src.save(legacy)
+    legacy.replace(path)
+    np.testing.assert_array_equal(ShapeSet.load(path).atoms, src.atoms)
+    with pytest.raises(ValueError, match="mmap requires"):
+        ShapeSet.load(path, mmap=True)
 
 
 def test_from_arrays_snapshots_caller_buffers_and_validates_ranges(tmp_path):
