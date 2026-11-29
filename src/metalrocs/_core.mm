@@ -637,87 +637,89 @@ class Shapes {
   Shapes(Points atoms, Offsets offsets, Points features, Offsets feature_offsets, Frames frames,
          BoolFlags degenerate_axes, std::optional<Values> self_overlap = std::nullopt,
          std::optional<Values> self_color = std::nullopt) {
-    if (offsets.shape(0) < 2)
-      throw std::invalid_argument("need at least one conformer");
-    size_t count = offsets.shape(0) - 1;
-    if (feature_offsets.shape(0) != offsets.shape(0))
-      throw std::invalid_argument("need one feature offset per atom offset");
-    if (frames.shape(0) != count)
-      throw std::invalid_argument("need one frame per conformer");
-    if (degenerate_axes.shape(0) != count)
-      throw std::invalid_argument("need one degenerate flag per conformer");
-    if (self_overlap && self_overlap->shape(0) != count)
-      throw std::invalid_argument("need one self_overlap per conformer");
-    if (self_color && self_color->shape(0) != count)
-      throw std::invalid_argument("need one self_color per conformer");
+    @autoreleasepool {
+      if (offsets.shape(0) < 2)
+        throw std::invalid_argument("need at least one conformer");
+      size_t count = offsets.shape(0) - 1;
+      if (feature_offsets.shape(0) != offsets.shape(0))
+        throw std::invalid_argument("need one feature offset per atom offset");
+      if (frames.shape(0) != count)
+        throw std::invalid_argument("need one frame per conformer");
+      if (degenerate_axes.shape(0) != count)
+        throw std::invalid_argument("need one degenerate flag per conformer");
+      if (self_overlap && self_overlap->shape(0) != count)
+        throw std::invalid_argument("need one self_overlap per conformer");
+      if (self_color && self_color->shape(0) != count)
+        throw std::invalid_argument("need one self_color per conformer");
 
-    const uint32_t *o_ptr = offsets.data();
-    const uint32_t *fo_ptr = feature_offsets.data();
-    if (o_ptr[0] != 0 || fo_ptr[0] != 0)
-      throw std::invalid_argument("offsets must start at 0");
-    for (size_t k = 0; k < count; ++k) {
-      if (o_ptr[k] > o_ptr[k + 1] || fo_ptr[k] > fo_ptr[k + 1])
-        throw std::invalid_argument("offsets must be non-decreasing");
-    }
-    if (o_ptr[count] > atoms.shape(0) || fo_ptr[count] > features.shape(0))
-      throw std::invalid_argument("offsets exceed array length");
-
-    const float *f_ptr = features.shape(0) > 0 ? features.data() : nullptr;
-    const float *fr_ptr = frames.data();
-    const bool *deg_ptr = degenerate_axes.data();
-    const float *sov_in = self_overlap ? self_overlap->data() : nullptr;
-    const float *scol_in = self_color ? self_color->data() : nullptr;
-
-    id<MTLBuffer> meta_buf = buffer(count * sizeof(ConformerMeta));
-    auto *meta = static_cast<ConformerMeta *>(meta_buf.contents);
-    for (size_t k = 0; k < count; ++k) {
-      uint32_t mask = 0;
-      for (size_t i = fo_ptr[k]; i < fo_ptr[k + 1]; ++i) {
-        float type = f_ptr[4 * i + 3];
-        if (!(type >= 1.0f && type <= 31.0f) || static_cast<int>(type) != type)
-          throw std::invalid_argument("feature type must be an integer in [1, 31]");
-        mask |= 1u << static_cast<int>(type);
+      const uint32_t *o_ptr = offsets.data();
+      const uint32_t *fo_ptr = feature_offsets.data();
+      if (o_ptr[0] != 0 || fo_ptr[0] != 0)
+        throw std::invalid_argument("offsets must start at 0");
+      for (size_t k = 0; k < count; ++k) {
+        if (o_ptr[k] > o_ptr[k + 1] || fo_ptr[k] > fo_ptr[k + 1])
+          throw std::invalid_argument("offsets must be non-decreasing");
       }
-      if (sov_in && (!std::isfinite(sov_in[k]) || !(sov_in[k] > 0.0f)))
-        throw std::invalid_argument("non-finite or non-positive conformer self-overlap");
-      if (scol_in && (!std::isfinite(scol_in[k]) || scol_in[k] < 0.0f))
-        throw std::invalid_argument("non-finite or negative conformer self-color");
-      meta[k].self_overlap = sov_in ? sov_in[k] : 0.0f;
-      meta[k].self_color = scol_in ? scol_in[k] : 0.0f;
-      meta[k].feature_mask = mask;
-      meta[k].degenerate = deg_ptr[k] ? 1u : 0u;
-      std::memcpy(meta[k].frame.row, fr_ptr + k * 16, 12 * sizeof(float));
-    }
+      if (o_ptr[count] > atoms.shape(0) || fo_ptr[count] > features.shape(0))
+        throw std::invalid_argument("offsets exceed array length");
 
-    count_ = count;
-    atoms_ = upload(atoms.data(), atoms.nbytes());
-    offsets_ = upload(o_ptr, offsets.nbytes());
-    features_ = upload(features.data(), features.nbytes());
-    feature_offsets_ = upload(fo_ptr, feature_offsets.nbytes());
-    meta_ = meta_buf;
+      const float *f_ptr = features.shape(0) > 0 ? features.data() : nullptr;
+      const float *fr_ptr = frames.data();
+      const bool *deg_ptr = degenerate_axes.data();
+      const float *sov_in = self_overlap ? self_overlap->data() : nullptr;
+      const float *scol_in = self_color ? self_color->data() : nullptr;
 
-    if (!self_overlap || !self_color) {
-      id<MTLBuffer> sov_buf = self_overlap ? nil : buffer(count_ * sizeof(float));
-      id<MTLBuffer> scol_buf = self_color ? nil : buffer(count_ * sizeof(float));
-      run(^(id<MTLComputeCommandEncoder> encoder) {
-        if (sov_buf) encode_self(encoder, gpu().self_overlap, atoms_, offsets_, sov_buf);
-        if (scol_buf)
-          encode_self(encoder, gpu().self_color, features_, feature_offsets_, scol_buf);
-      });
-      if (sov_buf) {
-        const float *sov_gpu = static_cast<const float *>(sov_buf.contents);
-        for (size_t k = 0; k < count_; ++k) {
-          if (!std::isfinite(sov_gpu[k]) || !(sov_gpu[k] > 0.0f))
-            throw std::invalid_argument("non-finite or non-positive conformer self-overlap");
-          meta[k].self_overlap = sov_gpu[k];
+      id<MTLBuffer> meta_buf = buffer(count * sizeof(ConformerMeta));
+      auto *meta = static_cast<ConformerMeta *>(meta_buf.contents);
+      for (size_t k = 0; k < count; ++k) {
+        uint32_t mask = 0;
+        for (size_t i = fo_ptr[k]; i < fo_ptr[k + 1]; ++i) {
+          float type = f_ptr[4 * i + 3];
+          if (!(type >= 1.0f && type <= 31.0f) || static_cast<int>(type) != type)
+            throw std::invalid_argument("feature type must be an integer in [1, 31]");
+          mask |= 1u << static_cast<int>(type);
         }
+        if (sov_in && (!std::isfinite(sov_in[k]) || !(sov_in[k] > 0.0f)))
+          throw std::invalid_argument("non-finite or non-positive conformer self-overlap");
+        if (scol_in && (!std::isfinite(scol_in[k]) || scol_in[k] < 0.0f))
+          throw std::invalid_argument("non-finite or negative conformer self-color");
+        meta[k].self_overlap = sov_in ? sov_in[k] : 0.0f;
+        meta[k].self_color = scol_in ? scol_in[k] : 0.0f;
+        meta[k].feature_mask = mask;
+        meta[k].degenerate = deg_ptr[k] ? 1u : 0u;
+        std::memcpy(meta[k].frame.row, fr_ptr + k * 16, 12 * sizeof(float));
       }
-      if (scol_buf) {
-        const float *scol_gpu = static_cast<const float *>(scol_buf.contents);
-        for (size_t k = 0; k < count_; ++k) {
-          if (!std::isfinite(scol_gpu[k]) || scol_gpu[k] < 0.0f)
-            throw std::invalid_argument("non-finite or negative conformer self-color");
-          meta[k].self_color = scol_gpu[k];
+
+      count_ = count;
+      atoms_ = upload(atoms.data(), atoms.nbytes());
+      offsets_ = upload(o_ptr, offsets.nbytes());
+      features_ = upload(features.data(), features.nbytes());
+      feature_offsets_ = upload(fo_ptr, feature_offsets.nbytes());
+      meta_ = meta_buf;
+
+      if (!self_overlap || !self_color) {
+        id<MTLBuffer> sov_buf = self_overlap ? nil : buffer(count_ * sizeof(float));
+        id<MTLBuffer> scol_buf = self_color ? nil : buffer(count_ * sizeof(float));
+        run(^(id<MTLComputeCommandEncoder> encoder) {
+          if (sov_buf) encode_self(encoder, gpu().self_overlap, atoms_, offsets_, sov_buf);
+          if (scol_buf)
+            encode_self(encoder, gpu().self_color, features_, feature_offsets_, scol_buf);
+        });
+        if (sov_buf) {
+          const float *sov_gpu = static_cast<const float *>(sov_buf.contents);
+          for (size_t k = 0; k < count_; ++k) {
+            if (!std::isfinite(sov_gpu[k]) || !(sov_gpu[k] > 0.0f))
+              throw std::invalid_argument("non-finite or non-positive conformer self-overlap");
+            meta[k].self_overlap = sov_gpu[k];
+          }
+        }
+        if (scol_buf) {
+          const float *scol_gpu = static_cast<const float *>(scol_buf.contents);
+          for (size_t k = 0; k < count_; ++k) {
+            if (!std::isfinite(scol_gpu[k]) || scol_gpu[k] < 0.0f)
+              throw std::invalid_argument("non-finite or negative conformer self-color");
+            meta[k].self_color = scol_gpu[k];
+          }
         }
       }
     }
