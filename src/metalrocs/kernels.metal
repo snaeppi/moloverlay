@@ -54,14 +54,6 @@ inline float3 apply(const Pose pose, float3 v) {
                 dot(pose.row[2].xyz, v) + pose.row[2].w);
 }
 
-inline Pose after(Pose a, Pose b) {
-  Pose p;
-  for (int i = 0; i < 3; ++i)
-    p.row[i] = a.row[i].x * b.row[0] + a.row[i].y * b.row[1] + a.row[i].z * b.row[2] +
-               float4(0, 0, 0, a.row[i].w);
-  return p;
-}
-
 inline Pose relative_pose(Pose q_frame, Pose db_frame) {
   float3 c0 = float3(q_frame.row[0].x, q_frame.row[1].x, q_frame.row[2].x);
   float3 c1 = float3(q_frame.row[0].y, q_frame.row[1].y, q_frame.row[2].y);
@@ -272,26 +264,17 @@ inline Pose pose_of(Rigid r) {
   return p;
 }
 
-inline Rigid rigid_of(Pose m) {
-  float m0 = m.row[0].x, m1 = m.row[0].y, m2 = m.row[0].z;
-  float m3 = m.row[1].x, m4 = m.row[1].y, m5 = m.row[1].z;
-  float m6 = m.row[2].x, m7 = m.row[2].y, m8 = m.row[2].z;
-  float trace = 1 + m0 + m4 + m8;
-  float4 q;
-  if (trace > 0.00001f) {
-    float s = 2 * sqrt(trace);
-    q = float4(0.25f * s, (m7 - m5) / s, (m2 - m6) / s, (m3 - m1) / s);
-  } else if (m0 > m4 && m0 > m8) {
-    float s = 2 * sqrt(1 + m0 - m4 - m8);
-    q = float4((m7 - m5) / s, 0.25f * s, (m3 + m1) / s, (m2 + m6) / s);
-  } else if (m4 > m8) {
-    float s = 2 * sqrt(1 + m4 - m0 - m8);
-    q = float4((m2 - m6) / s, (m3 + m1) / s, 0.25f * s, (m7 + m5) / s);
-  } else {
-    float s = 2 * sqrt(1 + m8 - m0 - m4);
-    q = float4((m3 - m1) / s, (m2 + m6) / s, (m7 + m5) / s, 0.25f * s);
-  }
-  return {normalize(q), float3(m.row[0].w, m.row[1].w, m.row[2].w)};
+inline Rigid compose(Rigid step, Rigid at) {
+  float3 a = step.q.yzw, b = at.q.yzw;
+  float4 q = normalize(float4(step.q.x * at.q.x - dot(a, b),
+                             step.q.x * b + at.q.x * a + cross(a, b)));
+  // The line search uses quaternion components, so keep the matrix conversion's sign rule.
+  float3 magnitude = abs(q.yzw);
+  float largest = magnitude.x > max(magnitude.y, magnitude.z) ? q.y
+                 : magnitude.y > magnitude.z ? q.z : q.w;
+  float sign_component = abs(q.x) > 0.00158113883f ? q.x : largest;
+  if (sign_component < 0.0f) q = -q;
+  return {q, apply(pose_of(step), at.t)};
 }
 
 inline Overlap overlap_gradient(device const float4 *query, uint n_query,
@@ -402,9 +385,8 @@ inline Search climb(device const float4 *query, uint n_query, device const float
         break;
       }
       Rigid step = {float4(sqrt(1.0f - dot(step_q, step_q)), step_q), step_t};
-      Pose moved = after(pose_of(step), pose_of(at));
-      Rigid trial = rigid_of(moved);
-      Overlap o = overlap_gradient(query, n_query, atoms, begin, lanes, moved);
+      Rigid trial = compose(step, at);
+      Overlap o = overlap_gradient(query, n_query, atoms, begin, lanes, pose_of(trial));
       ++evaluations;
       overlap = o.value;
       g = o.grad;
