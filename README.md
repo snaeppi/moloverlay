@@ -4,7 +4,7 @@
 
 metal-rocs overlays molecular shapes on the Apple Silicon GPU, in the style of OpenEye FastROCS, and you call it from Python. It runs the search of RDKit `rdShapeAlign` with its default options, color features included, so its shape and color scores match RDKit's, and it runs that search for a whole conformer database at once.
 
-On an M4 Pro, metal-rocs runs 427,000 overlays per second with color features, 15.9 times as fast as RDKit on all 12 CPU cores. Of the 44,970 pairs it scores, all but one land within 0.02 of RDKit's shape Tanimoto and 99.98% within 0.02 of its color Tanimoto. The [benchmark report](benchmarks/results/2026-11-26-m4pro.md) has the runs, the error counts, and what limits the GPU. On five complete DUD-E diverse targets (40,534 molecules, 405,285 conformers), TanimotoCombo ROC-AUC matches RDKit within 0.00049 and EF1% is identical across all five targets. See the [enrichment report](benchmarks/results/2026-11-26-dude-enrichment.md).
+On an M4 Pro, metal-rocs runs 486,000 overlays per second with color features, 18.7 times as fast as RDKit on all 12 CPU cores. Of the 44,970 pairs it scores, all but one land within 0.02 of RDKit's shape Tanimoto and 99.98% within 0.02 of its color Tanimoto. The [benchmark report](benchmarks/results/2026-11-29-m4pro.md) has the runs, error counts, and GPU timings. On all eight DUD-E diverse targets (112,772 molecules, 1,127,568 conformers), TanimotoCombo ROC-AUC matches RDKit within 0.00055, and EF1% is identical across all eight. See the [enrichment report](benchmarks/results/2026-11-29-track-d-dude-enrichment.md).
 
 The search supports `opt_param` across `[0.0, 1.0]` (default `1.0`, pure shape), ranking start poses, pruning Cycle 0, and selecting Cycle 1 winners using `opt_param * shape_tanimoto + (1 - opt_param) * color_tanimoto`, matching RDKit `AlignShapes`. See the [roadmap](docs/roadmap.md).
 
@@ -38,6 +38,8 @@ write_aligned_sdf("hits.sdf", molecules, database, best, indices=top)
 `ShapeSet` packs heavy atoms and color features once and keeps conformers resident on the GPU. Save a prepared library with `database.save("library.mrocs")` and reload it without RDKit using `ShapeSet.load("library.mrocs", mmap=True)`. The file preserves molecule names from RDKit and SDF input alongside conformer IDs.
 
 `overlay` returns shape and color Tanimoto, raw overlaps, Tversky variants, ScaledColor, and a transform for each database conformer. Use `weighted_combo(w_shape, w_color)` to weight the Tanimoto scores, or pass the weights to `best_per_molecule` to rank conformers. `overlay_batch` takes multiple queries in one GPU dispatch. `score` and `score_batch` evaluate conformers at their input coordinates. Pass `scores_only=True` to omit transforms.
+
+Use `overlay_shards(queries, paths, scores_only=True)` to screen a library split across `.mrocs` archives. It yields each `(ShapeSet, Scores)` pair in input order and loads the next archive while Metal searches the current shard. Discard each result after processing it to keep only a few shards in memory.
 
 [The design note](docs/design.md) explains the scoring model, the search, and how the work maps onto the GPU.
 

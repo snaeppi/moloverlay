@@ -68,7 +68,7 @@ Turn `metal-rocs` into a practical end-to-end virtual screening engine that take
 
 - **Chunked top-K screening and multi-query fusion.** Add a high-level `screen(queries, database, top_k=..., by=..., per_molecule=True)` API that chunks GPU dispatches beneath `maxBufferLength`, reduces conformers to best-per-molecule on the fly, keeps peak host memory `O(K)`, and supports multi-query fusion (`max`, `mean`, reciprocal rank fusion).
 - **All-vs-all and k-NN 3D similarity.** Chunked `all_vs_all` / sparse k-NN search for 3D clustering, MaxMin diversity selection, and SAR-cliff matrices without materializing full `(N, N, 4, 4)` transform tensors.
-- **Zero-copy `mmap` and sharded out-of-core libraries.** Bind 16 KB-aligned `.mrocs` files directly as Metal buffers (`newBufferWithBytesNoCopy`) for instant startup on large resident libraries, and stream sharded libraries when databases exceed RAM.
+- **Zero-copy `mmap` and sharded out-of-core libraries.** Bind 16 KB-aligned `.mrocs` files directly as Metal buffers (`newBufferWithBytesNoCopy`) for instant startup on large resident libraries. Use Track D's `overlay_shards` to stream per-shard scores and metadata into the Track C screening and ranking API.
 - **CLI (`metalrocs`).** Thin command-line interface built on optional dependencies:
   - `metalrocs prepare` to convert SDF/SMILES-3D libraries into persisted databases.
   - `metalrocs screen` to query databases and write aligned top-K hits to SDF (with score SD properties) plus CSV/Parquet score tables.
@@ -79,15 +79,18 @@ Turn `metal-rocs` into a practical end-to-end virtual screening engine that take
 Run on an idle GPU with repeatable thermals. Keep kernel micro-tuning behind clean A/B measurements against `benchmarks/run.py` and the accuracy gates in [design.md](design.md#verification).
 
 - **Float32 kernel and GPU optimization.**
-  - [ ] Establish an idle-GPU baseline for `overlay_batch`, fused Metal post-processing, `scores_only=True`, and `opt_param < 1.0` against the single-query baseline (`benchmarks/results/2026-11-26-m4pro.md`).
-  - [ ] Simplify inner-loop pair arithmetic: compute `inv_s = 1 / (a.w + b.w)` and `rsqrt(s)` once, reuse `gamma = a.w * b.w * inv_s` in `overlap_gradient`, and benchmark early `d2 >= kCutoff2` skipping and inner-loop unrolling.
-  - [ ] Replace `pose_of`, `after`, and `rigid_of` inside `climb` with direct quaternion composition to cut the 3.5 ns fixed overhead per evaluation (44% of small-conformer time).
-  - [ ] Benchmark sorting conformers by `(degenerate_axes, n_atoms)` to improve SIMD-group load balance across threadgroups.
-  - [ ] Time the `half` 7-pose nudged start picker on a quiet GPU (already parity-verified in prototypes).
-  - [ ] Overlap disk/shard I/O with GPU execution using async double-buffered Metal command buffers for sharded Track C screening.
-- **Precision modes (`full`, mixed precision, and fast `half2`).**
-  - [ ] **Mixed precision (primary):** speed up search with minimal accuracy loss, for example by decoupling Cycle 0 early stopping from `binary16` noise while polishing Cycle 1 in `float32`, while keeping a strict full-precision `float32` mode available if any tradeoff remains.
-  - [ ] **Fast `half2` mode (secondary):** evaluate an opt-in low-precision mode using packed `half2` arithmetic, gated on quiet-GPU speedup and DUD-E enrichment parity rather than strict `1e-4` per-pair parity.
+  - [x] Record an idle-GPU baseline for single-query and batched overlay with transforms, `scores_only=True`, and joint shape/color search. [M4 Pro Track D benchmark](../benchmarks/results/2026-11-29-track-d-m4pro.md)
+  - [x] Reuse the reciprocal alpha sum and Gaussian exponent coefficient in the overlap and gradient. Early cutoff branching increased batched wall time by 3.1%.
+  - [x] Compose the search step directly in quaternion space. Throughput rose 3.3% after the pair arithmetic change.
+  - [x] Benchmark sorting conformers by `(degenerate_axes, n_atoms)`. The resident sorted library showed no measurable throughput gain.
+  - [x] Benchmark inner-loop unrolling. Four-way unrolling cut resident batch wall time by 0.9% with identical scores.
+  - [x] Time the `half` 7-pose nudged start picker. The prototype saved less than 0.5% and increased the number of NCI score differences. The picker uses `float32`.
+  - [x] Overlap shard loading and upload with GPU execution. `overlay_shards` uses two pending Metal command buffers and returns the same scores and transforms as resident overlay.
+- **Precision mode experiments.**
+  - [x] Evaluate mixed precision for Cycle 0 with `float32` polishing, and half-precision gradient products with a `float32` objective. Both prototypes slowed the search and missed the RDKit accuracy bars. Search uses `float32`.
+  - [x] Evaluate packed `half2` search on a quiet GPU and against DUD-E enrichment. The faster prototypes changed EF1% on two targets each, so the release keeps a single precision mode.
+
+[Follow-up measurements and precision decisions](../benchmarks/results/2026-11-29-track-d-roadmap.md)
 
 ## Track E: Documentation, benchmarks, visuals, and distribution
 

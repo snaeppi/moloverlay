@@ -519,14 +519,6 @@ class ShapeSet:
         )
         names = decode_names(archive["molecule_names"]) if "molecule_names" in archive else {}
 
-        if len(features):
-            ftypes = features[:, 3]
-            if not (
-                np.all(np.floor(ftypes) == ftypes)
-                and np.all((ftypes >= 1) & (ftypes <= _MAX_FEATURE_TYPE))
-            ):
-                raise ValueError("invalid feature type values in ShapeSet archive")
-
         gpu = _core.Shapes(
             atoms,
             offsets,

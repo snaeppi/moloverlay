@@ -358,6 +358,14 @@ def test_aligned_archive_rejects_invalid_payload(mols, tmp_path):
     with pytest.raises(ValueError, match="invalid boolean bytes"):
         ShapeSet.load(path)
 
+    _, _, features_offset, _ = struct.unpack_from("<IIQQ", data, 16 + 3 * 24)
+    for invalid_type in (0.0, 1.5, 32.0):
+        broken = bytearray(data)
+        struct.pack_into("<f", broken, features_offset + 12, invalid_type)
+        path.write_bytes(broken)
+        with pytest.raises(ValueError, match="feature type"):
+            ShapeSet.load(path, mmap=True)
+
 
 def test_loads_pre_alignment_archive_by_signature(mols, tmp_path):
     src = ShapeSet.from_rdkit(mols[:1])

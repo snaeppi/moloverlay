@@ -7,8 +7,46 @@ from rdkit.Chem import rdMolTransforms, rdShapeAlign
 from rdkit.Geometry import Point3D
 
 from conftest import embed, shape_only
-from metalrocs import ShapeSet, apply_transform, overlay, overlay_batch, score
+from metalrocs import ShapeSet, apply_transform, overlay, overlay_batch, overlay_shards, score
 from metalrocs._overlay import _search
+
+
+@pytest.mark.parametrize("scores_only", [False, True])
+@pytest.mark.parametrize("extension", [".mrocs", ".npz"])
+def test_overlay_shards_matches_resident_overlay(mols, tmp_path, scores_only, extension):
+    queries = ShapeSet.from_rdkit(mols[:2], conf_ids=[0, 0])
+    database = ShapeSet.from_rdkit(mols[2:6])
+    expected = overlay_batch(queries, database, opt_param=0.5, scores_only=scores_only)
+    bounds = (0, 1, 5, len(database))
+    slices = [slice(i, j) for i, j in zip(bounds, bounds[1:])]
+    paths = [tmp_path / f"{i}{extension}" for i in range(len(slices))]
+    for path, part in zip(paths, slices, strict=True):
+        database[part].save(path)
+
+    streamed = overlay_shards(
+        queries, iter(paths), opt_param=0.5, scores_only=scores_only, mmap=extension == ".mrocs"
+    )
+    for (shard, scores), part in zip(streamed, slices, strict=True):
+        np.testing.assert_array_equal(shard.mol_index, database.mol_index[part])
+        np.testing.assert_array_equal(shard.conf_id, database.conf_id[part])
+        for name in ("shape_tanimoto", "color_tanimoto", "overlap", "color_overlap", "scaled_color"):
+            np.testing.assert_array_equal(getattr(scores, name), getattr(expected, name)[:, part])
+        if scores_only:
+            assert scores.transform is None
+        else:
+            np.testing.assert_array_equal(scores.transform, expected.transform[:, part])
+
+
+def test_overlay_shards_yields_completed_shard_before_load_error(mols, tmp_path):
+    query = ShapeSet.from_rdkit(mols[:1], conf_ids=[0])
+    path = tmp_path / "query.mrocs"
+    query.save(path)
+    streamed = overlay_shards(query, [path, tmp_path / "missing.mrocs"])
+    _, scores = next(streamed)
+    assert scores.shape_tanimoto[0, 0] > 0.999
+    with pytest.raises(FileNotFoundError):
+        next(streamed)
+    assert list(overlay_shards(query, [])) == []
 
 
 def test_self_overlay_recovers_a_moved_copy(mols):

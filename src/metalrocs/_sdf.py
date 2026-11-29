@@ -103,7 +103,8 @@ def write_aligned_sdf(
                     raise ValueError(f"missing molecule for mol_index {mol_index}")
                 if mol.GetNumHeavyAtoms() != int(atom_count):
                     raise ValueError(f"heavy-atom count for mol_index {mol_index} does not match database")
-                aligned = apply_transform(mol, transform, conf_id)
+                aligned = Chem.Mol(mol, confId=conf_id)
+                apply_transform(aligned, transform, conf_id, copy=False)
                 name = database.molecule_names.get(mol_index)
                 if name is not None:
                     if "\n" in name or "\r" in name:
