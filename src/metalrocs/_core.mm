@@ -36,6 +36,8 @@ struct Gpu {
   id<MTLComputePipelineState> self_color;
   id<MTLComputePipelineState> score_pair;
   id<MTLComputePipelineState> overlay;
+  id<MTLComputePipelineState> esp_self;
+  id<MTLComputePipelineState> esp_score;
 };
 
 id<MTLComputePipelineState> pipeline(id<MTLDevice> device, id<MTLLibrary> library,
@@ -66,6 +68,8 @@ Gpu make_gpu() {
   gpu.self_color = pipeline(gpu.device, library, @"self_color");
   gpu.score_pair = pipeline(gpu.device, library, @"score_pair");
   gpu.overlay = pipeline(gpu.device, library, @"overlay");
+  gpu.esp_self = pipeline(gpu.device, library, @"esp_self");
+  gpu.esp_score = pipeline(gpu.device, library, @"esp_score");
   return gpu;
 }
 
@@ -77,6 +81,9 @@ Gpu &gpu() {
 using Points = nb::ndarray<const float, nb::numpy, nb::shape<-1, 4>, nb::c_contig, nb::device::cpu>;
 using Offsets = nb::ndarray<const uint32_t, nb::numpy, nb::shape<-1>, nb::c_contig, nb::device::cpu>;
 using Frames = nb::ndarray<const float, nb::numpy, nb::shape<-1, 4, 4>, nb::c_contig, nb::device::cpu>;
+using FeatureParams = nb::ndarray<const float, nb::numpy, nb::shape<-1, 2>, nb::c_contig, nb::device::cpu>;
+using Exclusions = nb::ndarray<const float, nb::numpy, nb::shape<-1, 8>, nb::c_contig, nb::device::cpu>;
+using PoseRows = nb::ndarray<const float, nb::numpy, nb::shape<-1, 3, 4>, nb::c_contig, nb::device::cpu>;
 using BoolFlags = nb::ndarray<const bool, nb::numpy, nb::shape<-1>, nb::c_contig, nb::device::cpu>;
 using Values = nb::ndarray<const float, nb::numpy, nb::shape<-1>, nb::c_contig, nb::device::cpu>;
 using Coords64 = nb::ndarray<const double, nb::numpy, nb::shape<-1, 3>, nb::c_contig, nb::device::cpu>;
@@ -537,6 +544,36 @@ void run(void (^encode)(id<MTLComputeCommandEncoder>)) {
   wait(submit(encode));
 }
 
+FloatArray electrostatic_score(Points query, Points fits, Offsets offsets) {
+  if (query.shape(0) == 0 || query.shape(0) > UINT32_MAX || offsets.shape(0) < 2)
+    throw std::invalid_argument("need one query and at least one fit conformer");
+  uint32_t n_query = static_cast<uint32_t>(query.shape(0));
+  size_t n_fit = offsets.shape(0) - 1;
+  if (offsets.data()[0] != 0 || offsets.data()[n_fit] != fits.shape(0))
+    throw std::invalid_argument("invalid fit offsets");
+  for (size_t k = 0; k < n_fit; ++k) {
+    if (offsets.data()[k] >= offsets.data()[k + 1])
+      throw std::invalid_argument("fit offsets must be strictly increasing");
+  }
+  id<MTLBuffer> q = upload(query.data(), query.nbytes());
+  id<MTLBuffer> f = upload(fits.data(), fits.nbytes());
+  id<MTLBuffer> o = upload(offsets.data(), offsets.nbytes());
+  id<MTLBuffer> query_self = buffer(4 * sizeof(float));
+  id<MTLBuffer> out = buffer(n_fit * sizeof(float));
+  run(^(id<MTLComputeCommandEncoder> encoder) {
+    [encoder setBuffer:q offset:0 atIndex:0];
+    [encoder setBytes:&n_query length:sizeof(n_query) atIndex:1];
+    [encoder setBuffer:query_self offset:0 atIndex:2];
+    dispatch_simdgroups(encoder, gpu().esp_self, 1);
+    [encoder memoryBarrierWithResources:&query_self count:1];
+    [encoder setBuffer:f offset:0 atIndex:3];
+    [encoder setBuffer:o offset:0 atIndex:4];
+    [encoder setBuffer:out offset:0 atIndex:5];
+    dispatch_simdgroups(encoder, gpu().esp_score, n_fit);
+  });
+  return to_numpy(out, {n_fit});
+}
+
 struct alignas(16) Pose3x4 {
   float row[3][4];
 };
@@ -545,8 +582,13 @@ struct alignas(16) ConformerMeta {
   float self_overlap;
   float self_color;
   uint32_t feature_mask;
-  uint32_t degenerate;
+  uint32_t interacting_types_and_degenerate;
   Pose3x4 frame;
+};
+
+struct AtomSettings {
+  uint32_t weight_flags, n_exclusions;
+  float clash_weight;
 };
 
 struct alignas(16) OverlayParams {
@@ -554,12 +596,22 @@ struct alignas(16) OverlayParams {
   float opt_param;
   uint32_t write_transform;
   uint32_t write_stats;
+  uint32_t pre_iters, post_iters;
+  uint32_t exact;
+  uint32_t start_mode, start_count, start_stride;
+  uint32_t color_flags, ring_type;
+  AtomSettings atom;
+};
+
+struct ScoreParams {
+  uint32_t n_db, exact, color_flags;
+  AtomSettings atom;
 };
 
 static_assert(sizeof(Pose3x4) == 48);
 static_assert(sizeof(ConformerMeta) == 64);
 static_assert(offsetof(ConformerMeta, frame) == 16);
-static_assert(sizeof(OverlayParams) == 16);
+static_assert(sizeof(OverlayParams) == 64);
 
 FloatArray compose_transforms_double(const ConformerMeta *q_meta, size_t n_q,
                                      const ConformerMeta *db_meta, size_t n_db,
@@ -608,35 +660,96 @@ FloatArray compose_transforms_double(const ConformerMeta *q_meta, size_t n_q,
   return out;
 }
 
-using OverlayResult =
-    std::tuple<FloatArray, FloatArray, FloatArray, FloatArray, nb::object, nb::object, nb::object>;
+FloatArray compose_refinements(const ConformerMeta *q_meta, size_t n_q, size_t n_db,
+                               const Pose3x4 *deltas, const Pose3x4 *starts,
+                               const uint32_t *selected, uint32_t stride) {
+  float *out_ptr = nullptr;
+  FloatArray out = alloc_array({n_q, n_db, 4, 4}, out_ptr);
+  const Pose3x4 identity{{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}}};
+  nb::gil_scoped_release release;
+  for (size_t q = 0; q < n_q; ++q) {
+    const auto &frame = q_meta[q].frame.row;
+    for (size_t k = 0; k < n_db; ++k) {
+      size_t idx = q * n_db + k;
+      const auto &start = (starts ? starts[idx * stride + selected[idx]] : identity).row;
+      const auto &delta = deltas[idx].row;
+      // Convert R - I so an identity refinement preserves the input matrix exactly.
+      double change[3][3]{};
+      for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) {
+          for (int a = 0; a < 3; ++a) {
+            for (int b = 0; b < 3; ++b) {
+              change[i][j] += static_cast<double>(frame[i][a]) *
+                  (static_cast<double>(delta[a][b]) - (a == b ? 1.0 : 0.0)) * frame[j][b];
+            }
+          }
+        }
+      }
+      float *dst = out_ptr + idx * 16;
+      for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) {
+          double r = start[i][j];
+          for (int a = 0; a < 3; ++a) r += change[i][a] * start[a][j];
+          dst[i * 4 + j] = static_cast<float>(r);
+        }
+        double t = start[i][3];
+        for (int a = 0; a < 3; ++a) {
+          t += static_cast<double>(frame[i][a]) * delta[a][3] +
+              change[i][a] * (static_cast<double>(start[a][3]) - frame[a][3]);
+        }
+        dst[i * 4 + 3] = static_cast<float>(t);
+      }
+      dst[12] = dst[13] = dst[14] = 0.0f;
+      dst[15] = 1.0f;
+    }
+  }
+  return out;
+}
+
+using OverlayResult = std::tuple<FloatArray, FloatArray, FloatArray, FloatArray,
+                                 nb::object, nb::object, nb::object, nb::object>;
 
 struct PendingOverlay {
   id<MTLCommandBuffer> command;
   size_t n_q, n_db;
   id<MTLBuffer> q_meta, db_meta;
-  id<MTLBuffer> shape, color, overlap, color_overlap, pose, evaluations, steps;
+  id<MTLBuffer> shape, color, overlap, color_overlap, pose, evaluations, steps, clash;
+  id<MTLBuffer> starts, selected;
+  uint32_t start_stride;
+  bool local_start;
 
   OverlayResult result() const {
     wait(command);
     auto dims = {n_q, n_db};
-    nb::object transform = pose ? nb::cast(compose_transforms_double(
-        static_cast<const ConformerMeta *>(q_meta.contents), n_q,
-        static_cast<const ConformerMeta *>(db_meta.contents), n_db,
-        static_cast<const Pose3x4 *>(pose.contents))) : nb::none();
+    nb::object transform = nb::none();
+    if (pose) {
+      auto *query = static_cast<const ConformerMeta *>(q_meta.contents);
+      auto *poses = static_cast<const Pose3x4 *>(pose.contents);
+      if (local_start) {
+        transform = nb::cast(compose_refinements(
+            query, n_q, n_db, poses, static_cast<const Pose3x4 *>(starts.contents),
+            static_cast<const uint32_t *>(selected.contents), start_stride));
+      } else {
+        transform = nb::cast(compose_transforms_double(
+            query, n_q, static_cast<const ConformerMeta *>(db_meta.contents), n_db, poses));
+      }
+    }
     nb::object eval_count = evaluations ? nb::cast(to_numpy<uint32_t>(evaluations, dims)) : nb::none();
     nb::object step_count = steps ? nb::cast(to_numpy<uint32_t>(steps, dims)) : nb::none();
     return {to_numpy(shape, dims), to_numpy(color, dims), to_numpy(overlap, dims),
             to_numpy(color_overlap, dims), std::move(transform),
-            std::move(eval_count), std::move(step_count)};
+            std::move(eval_count), std::move(step_count),
+            clash ? nb::cast(to_numpy(clash, dims)) : nb::none()};
   }
 };
 
 class Shapes {
  public:
   Shapes(Points atoms, Offsets offsets, Points features, Offsets feature_offsets, Frames frames,
-         BoolFlags degenerate_axes, std::optional<Values> self_overlap = std::nullopt,
-         std::optional<Values> self_color = std::nullopt) {
+         BoolFlags degenerate_axes, std::optional<Values> self_overlap,
+         std::optional<Values> self_color, bool exact, std::optional<Values> color_model,
+         std::optional<FeatureParams> feature_params, uint32_t ring_type, std::optional<Values> atom_weights)
+      : exact_(exact), ring_type_(ring_type) {
     @autoreleasepool {
       if (offsets.shape(0) < 2)
         throw std::invalid_argument("need at least one conformer");
@@ -651,6 +764,23 @@ class Shapes {
         throw std::invalid_argument("need one self_overlap per conformer");
       if (self_color && self_color->shape(0) != count)
         throw std::invalid_argument("need one self_color per conformer");
+
+      if (color_model && color_model->shape(0) != 33 * 32)
+        throw std::invalid_argument("invalid color model parameters");
+      if (atom_weights && atom_weights->shape(0) != atoms.shape(0))
+        throw std::invalid_argument("need one weight per atom");
+      if (feature_params && feature_params->shape(0) != features.shape(0))
+        throw std::invalid_argument("need parameters for every color feature");
+      uint32_t interacting_types[32]{};
+      for (uint32_t a = 1; a < 32; ++a) {
+        interacting_types[a] = 1u << a;
+        if (color_model) {
+          interacting_types[a] = 0;
+          for (uint32_t b = 1; b < 32; ++b)
+            if (color_model->data()[(1 + a) * 32 + b] != 0.0f)
+              interacting_types[a] |= 1u << b;
+        }
+      }
 
       const uint32_t *o_ptr = offsets.data();
       const uint32_t *fo_ptr = feature_offsets.data();
@@ -672,12 +802,13 @@ class Shapes {
       id<MTLBuffer> meta_buf = buffer(count * sizeof(ConformerMeta));
       auto *meta = static_cast<ConformerMeta *>(meta_buf.contents);
       for (size_t k = 0; k < count; ++k) {
-        uint32_t mask = 0;
+        uint32_t mask = 0, interactions = 0;
         for (size_t i = fo_ptr[k]; i < fo_ptr[k + 1]; ++i) {
           float type = f_ptr[4 * i + 3];
           if (!(type >= 1.0f && type <= 31.0f) || static_cast<int>(type) != type)
             throw std::invalid_argument("feature type must be an integer in [1, 31]");
           mask |= 1u << static_cast<int>(type);
+          interactions |= interacting_types[static_cast<int>(type)];
         }
         if (sov_in && (!std::isfinite(sov_in[k]) || !(sov_in[k] > 0.0f)))
           throw std::invalid_argument("non-finite or non-positive conformer self-overlap");
@@ -686,7 +817,7 @@ class Shapes {
         meta[k].self_overlap = sov_in ? sov_in[k] : 0.0f;
         meta[k].self_color = scol_in ? scol_in[k] : 0.0f;
         meta[k].feature_mask = mask;
-        meta[k].degenerate = deg_ptr[k] ? 1u : 0u;
+        meta[k].interacting_types_and_degenerate = interactions | (deg_ptr[k] ? 1u : 0u);
         std::memcpy(meta[k].frame.row, fr_ptr + k * 16, 12 * sizeof(float));
       }
 
@@ -696,14 +827,27 @@ class Shapes {
       features_ = upload(features.data(), features.nbytes());
       feature_offsets_ = upload(fo_ptr, feature_offsets.nbytes());
       meta_ = meta_buf;
+      if (color_model) color_model_ = upload(color_model->data(), color_model->nbytes());
+      if (feature_params) feature_params_ = upload(feature_params->data(), feature_params->nbytes());
+      if (atom_weights) atom_weights_ = upload(atom_weights->data(), atom_weights->nbytes());
 
       if (!self_overlap || !self_color) {
         id<MTLBuffer> sov_buf = self_overlap ? nil : buffer(count_ * sizeof(float));
         id<MTLBuffer> scol_buf = self_color ? nil : buffer(count_ * sizeof(float));
         run(^(id<MTLComputeCommandEncoder> encoder) {
-          if (sov_buf) encode_self(encoder, gpu().self_overlap, atoms_, offsets_, sov_buf);
-          if (scol_buf)
+          if (sov_buf) {
+            uint32_t weighted = atom_weights_ ? 1u : 0u;
+            [encoder setBytes:&weighted length:sizeof(weighted) atIndex:4];
+            [encoder setBuffer:atom_weights_ ?: atoms_ offset:0 atIndex:5];
+            encode_self(encoder, gpu().self_overlap, atoms_, offsets_, sov_buf);
+          }
+          if (scol_buf) {
+            uint32_t flags = color_flags(*this);
+            [encoder setBytes:&flags length:sizeof(flags) atIndex:4];
+            [encoder setBuffer:feature_params_ ?: features_ offset:0 atIndex:5];
+            [encoder setBuffer:color_model_ ?: features_ offset:0 atIndex:6];
             encode_self(encoder, gpu().self_color, features_, feature_offsets_, scol_buf);
+          }
         });
         if (sov_buf) {
           const float *sov_gpu = static_cast<const float *>(sov_buf.contents);
@@ -741,7 +885,9 @@ class Shapes {
     return arr;
   }
 
-  std::tuple<FloatArray, FloatArray, FloatArray, FloatArray> score(const Shapes &query) const {
+  std::tuple<FloatArray, FloatArray, FloatArray, FloatArray, nb::object>
+  score(const Shapes &query, std::optional<Exclusions> exclusions) const {
+    if (exact_ != query.exact_) throw std::invalid_argument("Gaussian modes must match");
     size_t max_items = static_cast<size_t>(gpu().device.maxBufferLength) / sizeof(float);
     if (count_ > 0 && query.count_ > max_items / count_)
       throw std::invalid_argument("batch score buffer exceeds Metal maxBufferLength");
@@ -750,7 +896,11 @@ class Shapes {
     id<MTLBuffer> out_color = buffer(total * sizeof(float));
     id<MTLBuffer> out_overlap = buffer(total * sizeof(float));
     id<MTLBuffer> out_color_overlap = buffer(total * sizeof(float));
-    uint32_t n_db = static_cast<uint32_t>(count_);
+    AtomSettings atom = atom_settings(query, exclusions, 0.0f);
+    id<MTLBuffer> excluded = exclusions && atom.n_exclusions
+        ? upload(exclusions->data(), exclusions->nbytes()) : atoms_;
+    id<MTLBuffer> out_clash = atom.n_exclusions ? buffer(total * sizeof(float)) : nil;
+    ScoreParams params{static_cast<uint32_t>(count_), exact_ ? 1u : 0u, color_flags(query), atom};
     run(^(id<MTLComputeCommandEncoder> encoder) {
       [encoder setBuffer:query.atoms_ offset:0 atIndex:0];
       [encoder setBuffer:query.offsets_ offset:0 atIndex:1];
@@ -765,23 +915,34 @@ class Shapes {
       [encoder setBuffer:out_shape offset:0 atIndex:10];
       [encoder setBuffer:out_color offset:0 atIndex:11];
       [encoder setBuffer:out_overlap offset:0 atIndex:12];
-      [encoder setBytes:&n_db length:sizeof(n_db) atIndex:13];
+      [encoder setBytes:&params length:sizeof(params) atIndex:13];
       [encoder setBuffer:out_color_overlap offset:0 atIndex:14];
+      encode_color(encoder, query, 15);
+      encode_atoms(encoder, query, excluded, out_clash ?: out_overlap, 18);
       dispatch_simdgroups(encoder, gpu().score_pair, count_, query.count_);
     });
     return {to_numpy(out_shape, {query.count_, count_}),
             to_numpy(out_color, {query.count_, count_}),
             to_numpy(out_overlap, {query.count_, count_}),
-            to_numpy(out_color_overlap, {query.count_, count_})};
+            to_numpy(out_color_overlap, {query.count_, count_}),
+            out_clash ? nb::cast(to_numpy(out_clash, {query.count_, count_})) : nb::none()};
   }
 
   OverlayResult overlay(const Shapes &query, float opt_param, bool scores_only,
-                        bool collect_stats) const {
-    return submit_overlay(query, opt_param, scores_only, collect_stats).result();
+                        bool collect_stats, uint32_t pre_iters, uint32_t post_iters,
+                        uint32_t start_mode, std::optional<PoseRows> poses, uint32_t start_count,
+                        std::optional<Exclusions> exclusions, float clash_weight) const {
+    return submit_overlay(query, opt_param, scores_only, collect_stats, pre_iters, post_iters,
+                          start_mode, poses, start_count, exclusions, clash_weight).result();
   }
 
   PendingOverlay submit_overlay(const Shapes &query, float opt_param, bool scores_only,
-                                bool collect_stats) const {
+                                bool collect_stats, uint32_t pre_iters, uint32_t post_iters,
+                                uint32_t start_mode, std::optional<PoseRows> poses,
+                                uint32_t start_count, std::optional<Exclusions> exclusions, float clash_weight) const {
+    if (exact_ != query.exact_) throw std::invalid_argument("Gaussian modes must match");
+    if (pre_iters > UINT32_MAX - post_iters)
+      throw std::invalid_argument("total optimizer iterations exceed uint32 range");
     size_t item_bytes = scores_only ? sizeof(float) : sizeof(Pose3x4);
     size_t max_items = static_cast<size_t>(gpu().device.maxBufferLength) / item_bytes;
     if (count_ > 0 && query.count_ > max_items / count_)
@@ -791,17 +952,38 @@ class Shapes {
       throw std::invalid_argument("batch output buffer exceeds host address space");
     size_t total = query.count_ * count_;
 
+    id<MTLBuffer> start_poses = meta_;
+    uint32_t start_stride = 0;
+    if (poses) {
+      if (start_count == 0 || start_mode != 0)
+        throw std::invalid_argument("invalid explicit starts");
+      if (poses->shape(0) != start_count) {
+        if (poses->shape(0) % start_count || poses->shape(0) / start_count != total)
+          throw std::invalid_argument("need shared starts or starts for every overlay pair");
+        start_stride = start_count;
+      }
+      start_poses = upload(poses->data(), poses->nbytes());
+    } else if (start_count != 0 || start_mode > 4) {
+      throw std::invalid_argument("invalid start mode or count");
+    }
+
     id<MTLBuffer> out_shape = buffer(total * sizeof(float));
     id<MTLBuffer> out_color = buffer(total * sizeof(float));
     id<MTLBuffer> out_overlap = buffer(total * sizeof(float));
     id<MTLBuffer> out_color_overlap = buffer(total * sizeof(float));
     id<MTLBuffer> out_pose = buffer(scores_only ? sizeof(Pose3x4) : total * sizeof(Pose3x4));
+    id<MTLBuffer> out_start = poses && !scores_only ? buffer(total * sizeof(uint32_t)) : nil;
     id<MTLBuffer> out_evaluations =
         buffer(collect_stats ? total * sizeof(uint32_t) : sizeof(uint32_t));
     id<MTLBuffer> out_steps =
         buffer(collect_stats ? total * sizeof(uint32_t) : sizeof(uint32_t));
+    AtomSettings atom = atom_settings(query, exclusions, clash_weight);
+    id<MTLBuffer> excluded = exclusions && atom.n_exclusions
+        ? upload(exclusions->data(), exclusions->nbytes()) : atoms_;
+    id<MTLBuffer> out_clash = atom.n_exclusions ? buffer(total * sizeof(float)) : nil;
     OverlayParams params{static_cast<uint32_t>(count_), opt_param, scores_only ? 0u : 1u,
-                         collect_stats ? 1u : 0u};
+                         collect_stats ? 1u : 0u, pre_iters, post_iters, exact_ ? 1u : 0u,
+                         start_mode, start_count, start_stride, color_flags(query), query.ring_type_, atom};
 
     id<MTLCommandBuffer> command = submit(^(id<MTLComputeCommandEncoder> encoder) {
       [encoder setBuffer:query.atoms_ offset:0 atIndex:0];
@@ -822,28 +1004,70 @@ class Shapes {
       [encoder setBuffer:out_steps offset:0 atIndex:15];
       [encoder setBytes:&params length:sizeof(params) atIndex:16];
       [encoder setBuffer:out_color_overlap offset:0 atIndex:17];
+      [encoder setBuffer:start_poses offset:0 atIndex:18];
+      encode_color(encoder, query, 19);
+      encode_atoms(encoder, query, excluded, out_clash ?: out_overlap, 22);
+      [encoder setBuffer:out_start ?: out_steps offset:0 atIndex:26];
       dispatch_simdgroups(encoder, gpu().overlay, count_, query.count_);
     });
 
     return {command, query.count_, count_, query.meta_, meta_, out_shape, out_color, out_overlap,
             out_color_overlap, scores_only ? nil : out_pose,
-            collect_stats ? out_evaluations : nil, collect_stats ? out_steps : nil};
+            collect_stats ? out_evaluations : nil, collect_stats ? out_steps : nil, out_clash,
+            poses ? start_poses : nil, out_start, start_stride, poses.has_value() || start_mode == 1};
   }
 
  private:
+  uint32_t color_flags(const Shapes &query) const {
+    return (color_model_ ? 1u : 0u) | (query.feature_params_ ? 2u : 0u) |
+           (feature_params_ ? 4u : 0u);
+  }
+
+  void encode_color(id<MTLComputeCommandEncoder> encoder, const Shapes &query, uint32_t first) const {
+    [encoder setBuffer:query.feature_params_ ?: query.features_ offset:0 atIndex:first];
+    [encoder setBuffer:feature_params_ ?: features_ offset:0 atIndex:first + 1];
+    [encoder setBuffer:color_model_ ?: features_ offset:0 atIndex:first + 2];
+  }
+
+  AtomSettings atom_settings(const Shapes &query, const std::optional<Exclusions> &exclusions,
+                            float clash_weight) const {
+    size_t count = exclusions ? exclusions->shape(0) : 0;
+    if (count > UINT32_MAX || (count && query.count_ != 1))
+      throw std::invalid_argument("exclusions require one query conformer");
+    if (!std::isfinite(clash_weight) || clash_weight < 0 || (clash_weight > 0 && !count))
+      throw std::invalid_argument("positive clash_weight requires exclusions");
+    uint32_t flags = (query.atom_weights_ ? 1u : 0u) | (atom_weights_ ? 2u : 0u);
+    return {flags, static_cast<uint32_t>(count), clash_weight};
+  }
+
+  void encode_atoms(id<MTLComputeCommandEncoder> encoder, const Shapes &query, id<MTLBuffer> exclusions,
+                    id<MTLBuffer> out_clash, uint32_t first) const {
+    [encoder setBuffer:query.atom_weights_ ?: query.atoms_ offset:0 atIndex:first];
+    [encoder setBuffer:atom_weights_ ?: atoms_ offset:0 atIndex:first + 1];
+    [encoder setBuffer:exclusions offset:0 atIndex:first + 2];
+    [encoder setBuffer:out_clash offset:0 atIndex:first + 3];
+  }
+
   void encode_self(id<MTLComputeCommandEncoder> encoder, id<MTLComputePipelineState> state,
                    id<MTLBuffer> points, id<MTLBuffer> offsets, id<MTLBuffer> out) const {
     [encoder setBuffer:points offset:0 atIndex:0];
     [encoder setBuffer:offsets offset:0 atIndex:1];
     [encoder setBuffer:out offset:0 atIndex:2];
+    uint32_t exact = exact_ ? 1u : 0u;
+    [encoder setBytes:&exact length:sizeof(exact) atIndex:3];
     dispatch_simdgroups(encoder, state, count_);
   }
 
   size_t count_;
+  bool exact_;
+  uint32_t ring_type_;
   id<MTLBuffer> atoms_;
+  id<MTLBuffer> atom_weights_;
   id<MTLBuffer> offsets_;
   id<MTLBuffer> features_;
   id<MTLBuffer> feature_offsets_;
+  id<MTLBuffer> feature_params_;
+  id<MTLBuffer> color_model_;
   id<MTLBuffer> meta_;
 };
 
@@ -851,6 +1075,7 @@ class Shapes {
 
 NB_MODULE(_core, m) {
   m.def("device_name", [] { return std::string(gpu().device.name.UTF8String); });
+  m.def("electrostatic_score", &electrostatic_score, nb::arg("query"), nb::arg("fits"), nb::arg("offsets"));
   m.def("prepare_conformers", &prepare_conformers, nb::arg("atom_xyz"), nb::arg("atom_alpha"),
         nb::arg("atom_offsets"), nb::arg("feature_xyz"), nb::arg("feature_types"),
         nb::arg("feature_offsets"));
@@ -861,15 +1086,24 @@ NB_MODULE(_core, m) {
       .def("result", &PendingOverlay::result);
   nb::class_<Shapes>(m, "Shapes")
       .def(nb::init<Points, Offsets, Points, Offsets, Frames, BoolFlags, std::optional<Values>,
-                    std::optional<Values>>(),
+                    std::optional<Values>, bool, std::optional<Values>, std::optional<FeatureParams>, uint32_t, std::optional<Values>>(),
            nb::arg("atoms"), nb::arg("offsets"), nb::arg("features"),
            nb::arg("feature_offsets"), nb::arg("frames"), nb::arg("degenerate_axes"),
-           nb::arg("self_overlap") = nb::none(), nb::arg("self_color") = nb::none())
+           nb::arg("self_overlap") = nb::none(), nb::arg("self_color") = nb::none(),
+           nb::arg("exact") = false, nb::arg("color_model") = nb::none(),
+           nb::arg("feature_params") = nb::none(), nb::arg("ring_type") = 3,
+           nb::arg("atom_weights") = nb::none())
       .def("self_overlap", &Shapes::self_overlap)
       .def("self_color", &Shapes::self_color)
-      .def("score", &Shapes::score, nb::arg("query"))
+      .def("score", &Shapes::score, nb::arg("query"), nb::arg("exclusions") = nb::none())
       .def("overlay", &Shapes::overlay, nb::arg("query"), nb::arg("opt_param") = 1.0f,
-           nb::arg("scores_only") = false, nb::arg("collect_stats") = false)
+           nb::arg("scores_only") = false, nb::arg("collect_stats") = false,
+           nb::arg("max_preiters") = 10, nb::arg("max_postiters") = 30,
+           nb::arg("start_mode") = 0, nb::arg("initial_poses") = nb::none(), nb::arg("start_count") = 0,
+           nb::arg("exclusions") = nb::none(), nb::arg("clash_weight") = 0.0f)
       .def("_submit_overlay", &Shapes::submit_overlay, nb::arg("query"), nb::arg("opt_param"),
-           nb::arg("scores_only"), nb::arg("collect_stats") = false);
+           nb::arg("scores_only"), nb::arg("collect_stats") = false,
+           nb::arg("max_preiters") = 10, nb::arg("max_postiters") = 30,
+           nb::arg("start_mode") = 0, nb::arg("initial_poses") = nb::none(), nb::arg("start_count") = 0,
+           nb::arg("exclusions") = nb::none(), nb::arg("clash_weight") = 0.0f);
 }

@@ -5,13 +5,14 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
+from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 
 from metalrocs import _core
+from metalrocs._color import COLOR_RADIUS, ColorForceField, MAX_FEATURE_TYPE, _alphas
 from metalrocs._rdkit_io import (
     BONDI_RADII,
-    KAPPA,
     extract_rdkit_packed,
     extract_sdf_packed,
     iter_rdkit_packed,
@@ -20,7 +21,10 @@ from metalrocs._rdkit_io import (
 
 from metalrocs._shapeset_io import REQUIRED_ARRAYS, decode_names, encode_names, load_archive, save_archive
 
-_MAX_FEATURE_TYPE = 31
+if TYPE_CHECKING:
+    from rdkit.Chem.rdShapeAlign import ShapeInputOptions
+
+_Gaussian = Literal["pubchem", "exact"]
 
 
 @dataclass(frozen=True, eq=False)
@@ -47,6 +51,11 @@ class ShapeSet:
     degenerate_axes: np.ndarray
     _gpu: _core.Shapes
     molecule_names: Mapping[int, str] = field(default_factory=dict)
+    gaussian: _Gaussian = "pubchem"
+    force_field: ColorForceField | None = None
+    atom_weights: np.ndarray | None = None
+    feature_weights: np.ndarray | None = None
+    feature_radii: np.ndarray | None = None
 
     def __post_init__(self) -> None:
         for field_name in (
@@ -62,6 +71,10 @@ class ShapeSet:
             "degenerate_axes",
         ):
             getattr(self, field_name).flags.writeable = False
+
+        for values in (self.atom_weights, self.feature_weights, self.feature_radii):
+            if values is not None:
+                values.flags.writeable = False
 
         if not isinstance(self.molecule_names, Mapping):
             raise TypeError("molecule_names must map mol_index values to strings")
@@ -152,6 +165,9 @@ class ShapeSet:
         names = {}
         if self.molecule_names:
             names = {i: self.molecule_names[i] for i in np.unique(mol_index) if i in self.molecule_names}
+        atom_weights = _select_values(self.atom_weights, self.offsets, sel)
+        feature_weights = _select_values(self.feature_weights, self.feature_offsets, sel)
+        feature_radii = _select_values(self.feature_radii, self.feature_offsets, sel)
         gpu = _core.Shapes(
             atoms,
             offsets,
@@ -161,6 +177,9 @@ class ShapeSet:
             degenerate,
             self_overlap,
             self_color,
+            exact=self.gaussian == "exact",
+            atom_weights=atom_weights,
+            **_color_gpu(self.force_field, feature_weights, feature_radii, len(features)),
         )
         return ShapeSet(
             atoms=atoms,
@@ -175,6 +194,11 @@ class ShapeSet:
             degenerate_axes=degenerate,
             _gpu=gpu,
             molecule_names=names,
+            gaussian=self.gaussian,
+            force_field=self.force_field,
+            atom_weights=atom_weights,
+            feature_weights=feature_weights,
+            feature_radii=feature_radii,
         )
 
     @classmethod
@@ -186,6 +210,14 @@ class ShapeSet:
         if len(set_list) == 1:
             return set_list[0]
 
+        gaussian = set_list[0].gaussian
+        if any(s.gaussian != gaussian for s in set_list):
+            raise ValueError("Gaussian modes must match")
+
+        force_field = set_list[0].force_field
+        if any(s.force_field != force_field for s in set_list):
+            raise ValueError("color force fields must match")
+
         max_u32 = np.iinfo(np.uint32).max
         if sum(len(s.atoms) for s in set_list) > max_u32:
             raise ValueError("concatenated atom count exceeds uint32 range")
@@ -194,6 +226,18 @@ class ShapeSet:
 
         atoms = np.concatenate([s.atoms for s in set_list])
         features = np.concatenate([s.features for s in set_list])
+        atom_weights = _concat_weights(set_list, "atom_weights", "atoms")
+        feature_weights = _concat_weights(set_list, "feature_weights", "features")
+        feature_radii = None
+        if any(s.feature_radii is not None for s in set_list):
+            default_radii = np.array(
+                [0.0, *(force_field.radii if force_field else [COLOR_RADIUS] * MAX_FEATURE_TYPE)],
+                dtype=np.float32,
+            )
+            feature_radii = np.concatenate([
+                s.feature_radii if s.feature_radii is not None else default_radii[s.features[:, 3].astype(int)]
+                for s in set_list
+            ])
         atom_counts = np.concatenate([np.diff(s.offsets.astype(np.uint64)) for s in set_list])
         offsets = np.concatenate([[0], np.cumsum(atom_counts, dtype=np.uint64)]).astype(np.uint32)
         feat_counts = np.concatenate(
@@ -243,6 +287,9 @@ class ShapeSet:
             degenerate,
             self_overlap,
             self_color,
+            exact=gaussian == "exact",
+            atom_weights=atom_weights,
+            **_color_gpu(force_field, feature_weights, feature_radii, len(features)),
         )
         return cls(
             atoms=atoms,
@@ -257,6 +304,11 @@ class ShapeSet:
             degenerate_axes=degenerate,
             _gpu=gpu,
             molecule_names=names,
+            gaussian=gaussian,
+            force_field=force_field,
+            atom_weights=atom_weights,
+            feature_weights=feature_weights,
+            feature_radii=feature_radii,
         )
 
     @classmethod
@@ -266,14 +318,23 @@ class ShapeSet:
         radii: np.ndarray,
         offsets: np.ndarray | None = None,
         *,
+        atom_weights: np.ndarray | None = None,
         feature_coords: np.ndarray | None = None,
         feature_types: np.ndarray | None = None,
         feature_offsets: np.ndarray | None = None,
+        feature_weights: np.ndarray | None = None,
+        feature_radii: np.ndarray | None = None,
+        force_field: ColorForceField | None = None,
         mol_index: np.ndarray | None = None,
         conf_id: np.ndarray | None = None,
         molecule_names: Mapping[int, str] | None = None,
+        gaussian: _Gaussian = "pubchem",
     ) -> ShapeSet:
         """Build a GPU-resident ShapeSet from raw coordinates, atom radii, and optional features."""
+        if force_field is not None and not isinstance(force_field, ColorForceField):
+            raise TypeError("force_field must be a ColorForceField")
+        if gaussian not in ("pubchem", "exact"):
+            raise ValueError("gaussian must be pubchem or exact")
         coords_arr = _as_float64_array(coords, "coords", ndim=2, ncols=3)
         n_atoms = len(coords_arr)
         if n_atoms == 0:
@@ -286,12 +347,7 @@ class ShapeSet:
         radii_arr = _as_float64_array(radii, "radii", ndim=1)
         if len(radii_arr) != n_atoms:
             raise ValueError("radii length must match coords")
-        if not np.all(radii_arr > 0.0):
-            raise ValueError("radii must be positive")
-        with np.errstate(over="ignore", under="ignore"):
-            alpha_arr = KAPPA / (radii_arr**2)
-        if not np.isfinite(alpha_arr).all() or np.any((alpha_arr < 1e-12) | (alpha_arr > 1e12)):
-            raise ValueError("radii out of supported float32 range")
+        alpha_arr = _alphas(radii_arr, "radii")
 
         if offsets is None:
             atom_offsets = np.array([0, n_atoms], dtype=np.uint32)
@@ -302,9 +358,9 @@ class ShapeSet:
         n_confs = len(atom_offsets) - 1
 
         if feature_coords is None:
-            if feature_types is not None or feature_offsets is not None:
+            if any(v is not None for v in (feature_types, feature_offsets, feature_weights, feature_radii)):
                 raise ValueError(
-                    "feature_types and feature_offsets must be None when feature_coords is None"
+                    "feature types, offsets, weights, and radii require feature_coords"
                 )
             feat_coords_arr = np.empty((0, 3), dtype=np.float64)
             feat_types_arr = np.empty((0,), dtype=np.int32)
@@ -323,8 +379,9 @@ class ShapeSet:
             raw_types = _as_int_array(feature_types, "feature_types")
             if len(raw_types) != n_features:
                 raise ValueError("feature_types length must match feature_coords")
-            if n_features and (raw_types.min() < 1 or raw_types.max() > _MAX_FEATURE_TYPE):
-                raise ValueError(f"feature_types values must be in [1, {_MAX_FEATURE_TYPE}]")
+            max_type = MAX_FEATURE_TYPE if force_field is None else len(force_field.names)
+            if n_features and (raw_types.min() < 1 or raw_types.max() > max_type):
+                raise ValueError(f"feature_types values must be in [1, {max_type}]")
             feat_types_arr = np.ascontiguousarray(raw_types, dtype=np.int32)
             if feature_offsets is None:
                 if offsets is not None:
@@ -352,10 +409,20 @@ class ShapeSet:
             else _as_int32_meta(conf_id, "conf_id", n_confs)
         )
 
+        atom_weights = _optional_float32(atom_weights, "atom_weights", n_atoms)
+        if atom_weights is not None and np.any(atom_weights < 0):
+            raise ValueError("atom_weights must be nonnegative")
+        feature_weights = _optional_float32(feature_weights, "feature_weights", len(feat_coords_arr))
+        feature_radii = _optional_float32(feature_radii, "feature_radii", len(feat_coords_arr))
         atoms, features, frames, degenerate = _core.prepare_conformers(
             coords_arr, alpha_arr, atom_offsets, feat_coords_arr, feat_types_arr, feat_offsets
         )
-        gpu = _core.Shapes(atoms, atom_offsets, features, feat_offsets, frames, degenerate)
+        gpu = _core.Shapes(
+            atoms, atom_offsets, features, feat_offsets, frames, degenerate,
+            exact=gaussian == "exact",
+            atom_weights=atom_weights,
+            **_color_gpu(force_field, feature_weights, feature_radii, len(features)),
+        )
         return cls(
             atoms=atoms,
             offsets=atom_offsets,
@@ -369,10 +436,15 @@ class ShapeSet:
             degenerate_axes=degenerate,
             _gpu=gpu,
             molecule_names={} if molecule_names is None else molecule_names,
+            gaussian=gaussian,
+            force_field=force_field,
+            atom_weights=atom_weights,
+            feature_weights=feature_weights,
+            feature_radii=feature_radii,
         )
 
     @classmethod
-    def _from_packed(cls, packed: tuple | None) -> ShapeSet:
+    def _from_packed(cls, packed: tuple | None, gaussian: _Gaussian, force_field: ColorForceField | None = None) -> ShapeSet:
         if packed is None:
             raise ValueError("no conformers to read")
         (
@@ -385,6 +457,7 @@ class ShapeSet:
             mol_index,
             conf_id,
             molecule_names,
+            feature_radii,
         ) = packed
         return cls.from_arrays(
             all_coords,
@@ -393,9 +466,12 @@ class ShapeSet:
             feature_coords=all_feat_coords,
             feature_types=all_feat_types,
             feature_offsets=feat_offsets,
+            feature_radii=feature_radii,
             mol_index=mol_index,
             conf_id=conf_id,
             molecule_names=molecule_names,
+            gaussian=gaussian,
+            force_field=force_field,
         )
 
     @classmethod
@@ -406,6 +482,9 @@ class ShapeSet:
         color: bool = True,
         *,
         workers: int = 1,
+        gaussian: _Gaussian = "pubchem",
+        force_field: ColorForceField | None = None,
+        shape_options: ShapeInputOptions | Sequence[ShapeInputOptions | None] | None = None,
         skip_invalid: bool = False,
     ) -> ShapeSet:
         """Read the heavy atoms and color features of RDKit molecules.
@@ -415,9 +494,13 @@ class ShapeSet:
         ``color=False``, no color features are read, as with RDKit
         ``ShapeInputOptions.useColors = False``. Nonempty RDKit ``_Name`` values
         are stored in ``molecule_names``.
+        Supply ``shape_options`` once for the input or once per molecule. Custom
+        feature positions use input coordinates. The prepared shape has its own
+        inertial frame regardless of the RDKit ``normalize`` setting.
         """
         return cls._from_packed(
-            extract_rdkit_packed(mols, conf_ids, color, workers, skip_invalid)
+            extract_rdkit_packed(mols, conf_ids, color, workers, skip_invalid, force_field, shape_options),
+            gaussian, force_field,
         )
 
     @classmethod
@@ -429,10 +512,13 @@ class ShapeSet:
         color: bool = True,
         skip_invalid: bool = False,
         workers: int = 1,
+        gaussian: _Gaussian = "pubchem",
+        force_field: ColorForceField | None = None,
+        shape_options: ShapeInputOptions | None = None,
     ) -> Iterator[ShapeSet]:
         """Stream RDKit molecules into ``ShapeSet`` batches targeting ``batch_size`` conformers per batch while keeping each molecule's conformers together."""
-        for packed in iter_rdkit_packed(mols, batch_size, color, skip_invalid, workers):
-            yield cls._from_packed(packed)
+        for packed in iter_rdkit_packed(mols, batch_size, color, skip_invalid, workers, force_field, shape_options):
+            yield cls._from_packed(packed, gaussian, force_field)
 
     @classmethod
     def iter_sdf(
@@ -445,12 +531,15 @@ class ShapeSet:
         remove_hs: bool = False,
         skip_invalid: bool = False,
         workers: int = 1,
+        gaussian: _Gaussian = "pubchem",
+        force_field: ColorForceField | None = None,
+        shape_options: ShapeInputOptions | None = None,
     ) -> Iterator[ShapeSet]:
         """Stream an ``.sdf`` or ``.sdf.gz`` file into ``ShapeSet`` batches."""
         for packed in iter_sdf_packed(
-            path, batch_size, color, sanitize, remove_hs, skip_invalid, workers
+            path, batch_size, color, sanitize, remove_hs, skip_invalid, workers, force_field, shape_options
         ):
-            yield cls._from_packed(packed)
+            yield cls._from_packed(packed, gaussian, force_field)
 
     @classmethod
     def from_sdf(
@@ -462,18 +551,33 @@ class ShapeSet:
         remove_hs: bool = False,
         skip_invalid: bool = False,
         workers: int = 1,
+        gaussian: _Gaussian = "pubchem",
+        force_field: ColorForceField | None = None,
+        shape_options: ShapeInputOptions | None = None,
     ) -> ShapeSet:
         """Read an ``.sdf`` or ``.sdf.gz`` file into a single GPU-resident ``ShapeSet``."""
         return cls._from_packed(
-            extract_sdf_packed(path, color, sanitize, remove_hs, skip_invalid, workers)
+            extract_sdf_packed(path, color, sanitize, remove_hs, skip_invalid, workers, force_field, shape_options),
+            gaussian, force_field,
         )
 
     def save(self, path: str | os.PathLike[str]) -> None:
         """Write an aligned binary file atomically. Use a .npz suffix for the legacy archive."""
+        save_archive(Path(path), self._archive_arrays())
+
+    def _archive_arrays(self) -> dict[str, np.ndarray]:
         arrays = {name: getattr(self, name) for name in REQUIRED_ARRAYS}
         if self.molecule_names:
             arrays["molecule_names"] = encode_names(self.molecule_names)
-        save_archive(Path(path), arrays)
+        if self.gaussian == "exact":
+            arrays["gaussian"] = np.array([1], dtype=np.uint8)
+        if self.force_field is not None:
+            arrays["force_field"] = self.force_field._encode()
+        for name in ("atom_weights", "feature_weights", "feature_radii"):
+            value = getattr(self, name)
+            if value is not None:
+                arrays[name] = value
+        return arrays
 
     @classmethod
     def load(cls, path: str | os.PathLike[str], *, mmap: bool = False) -> ShapeSet:
@@ -483,6 +587,12 @@ class ShapeSet:
         the file. Replace mapped files atomically instead of editing them in place.
         """
         archive = load_archive(Path(path), mmap=mmap)
+        if "exclusions" in archive:
+            raise ValueError("archive holds a ShapeQuery. Load it with ShapeQuery.load")
+        return cls._from_archive(archive)
+
+    @classmethod
+    def _from_archive(cls, archive: dict[str, np.ndarray]) -> ShapeSet:
         missing = REQUIRED_ARRAYS - archive.keys()
         if missing:
             raise ValueError(f"ShapeSet archive missing fields: {sorted(missing)}")
@@ -518,7 +628,21 @@ class ShapeSet:
             archive["degenerate_axes"], "degenerate_axes", np.bool_, length=n_confs
         )
         names = decode_names(archive["molecule_names"]) if "molecule_names" in archive else {}
+        gaussian: _Gaussian = "pubchem"
+        if "gaussian" in archive:
+            mode = _checked_archive_array(archive["gaussian"], "gaussian", np.uint8, length=1)
+            if mode[0] != 1:
+                raise ValueError("unknown archive Gaussian mode")
+            gaussian = "exact"
 
+        force_field = ColorForceField._decode(archive["force_field"]) if "force_field" in archive else None
+        if force_field is not None and np.any(features[:, 3] > len(force_field.names)):
+            raise ValueError("archive feature type exceeds its color force field")
+        atom_weights = _archive_optional(archive, "atom_weights", len(atoms))
+        if atom_weights is not None and np.any(atom_weights < 0):
+            raise ValueError("archive atom_weights must be nonnegative")
+        feature_weights = _archive_optional(archive, "feature_weights", len(features))
+        feature_radii = _archive_optional(archive, "feature_radii", len(features))
         gpu = _core.Shapes(
             atoms,
             offsets,
@@ -528,6 +652,9 @@ class ShapeSet:
             degenerate_axes,
             self_overlap,
             self_color,
+            exact=gaussian == "exact",
+            atom_weights=atom_weights,
+            **_color_gpu(force_field, feature_weights, feature_radii, len(features)),
         )
         return cls(
             atoms=atoms,
@@ -542,7 +669,62 @@ class ShapeSet:
             degenerate_axes=degenerate_axes,
             _gpu=gpu,
             molecule_names=names,
+            gaussian=gaussian,
+            force_field=force_field,
+            atom_weights=atom_weights,
+            feature_weights=feature_weights,
+            feature_radii=feature_radii,
         )
+
+
+def _concat_weights(sets: Sequence[ShapeSet], field: str, points: str) -> np.ndarray | None:
+    if all(getattr(s, field) is None for s in sets):
+        return None
+    parts = []
+    for shapes in sets:
+        values = getattr(shapes, field)
+        parts.append(np.ones(len(getattr(shapes, points)), np.float32) if values is None else values)
+    return np.concatenate(parts)
+
+
+def _select_values(values: np.ndarray | None, offsets: np.ndarray, sel: slice | np.ndarray):
+    if values is None:
+        return None
+    if isinstance(sel, slice):
+        return values[offsets[sel.start]:offsets[sel.stop]]
+    return np.concatenate([values[offsets[i]:offsets[i + 1]] for i in sel])
+
+
+def _optional_float32(value, name: str, length: int) -> np.ndarray | None:
+    if value is None:
+        return None
+    data = _as_float64_array(value, name, shape=(length,))
+    with np.errstate(over="ignore"):
+        out = data.astype(np.float32)
+    if not np.isfinite(out).all():
+        raise ValueError(f"{name} must fit in float32")
+    return out
+
+
+def _archive_optional(archive: dict, key: str, length: int) -> np.ndarray | None:
+    if key not in archive:
+        return None
+    return _checked_archive_array(archive[key], key, np.float32, length=length)
+
+
+def _color_gpu(force_field, weights, radii, n_features: int) -> dict:
+    options = {}
+    if force_field is not None:
+        options["color_model"] = force_field._gpu_parameters()
+        options["ring_type"] = force_field.type_id("ring") if "ring" in force_field.names else 0
+    if weights is not None or radii is not None:
+        if weights is not None and np.any(weights < 0):
+            raise ValueError("feature_weights must be nonnegative")
+        feature_params = np.empty((n_features, 2), dtype=np.float32)
+        feature_params[:, 0] = 1.0 if weights is None else weights
+        feature_params[:, 1] = 0.0 if radii is None else _alphas(radii, "feature_radii")
+        options["feature_params"] = feature_params
+    return options
 
 
 def _as_float64_array(

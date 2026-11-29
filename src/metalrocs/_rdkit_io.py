@@ -3,17 +3,16 @@ from __future__ import annotations
 import concurrent.futures
 import functools
 import gzip
-import math
 import multiprocessing
 import os
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 
-P = 2.7
-KAPPA = math.pi / (4 * math.pi / (3 * P)) ** (2 / 3)
+from metalrocs._color import COLOR_RADIUS, MAX_FEATURE_TYPE, ColorForceField, _alphas
 
 # Bondi radii from RDKit External/pubchem_shape/PubChemShape.cpp, keyed by atomic number.
 BONDI_RADII = {
@@ -58,22 +57,56 @@ _ExtractedMol = tuple[
     list[int],
     list[int],
     str | None,
+    np.ndarray | None,
 ]
 
 
-@functools.cache
-def _feature_patterns() -> list:
+@dataclass(frozen=True)
+class _ShapeOptions:
+    color: bool = True
+    atom_subset: frozenset[int] = frozenset()
+    not_color_atoms: frozenset[int] = frozenset()
+    atom_radii: tuple[tuple[int, float], ...] = ()
+    custom_features: tuple[tuple[int, tuple[float, float, float], float], ...] = ()
+    dummy_radius: float | None = None
+
+
+def _shape_options(value) -> _ShapeOptions:
+    if value is None:
+        return _ShapeOptions()
+    from rdkit.Chem import rdShapeAlign
+
+    if not isinstance(value, rdShapeAlign.ShapeInputOptions):
+        raise TypeError("shape_options must be RDKit ShapeInputOptions")
+    return _ShapeOptions(
+        color=value.useColors,
+        atom_subset=frozenset(value.atomSubset),
+        not_color_atoms=frozenset(value.notColorAtoms),
+        atom_radii=tuple(value.atomRadii),
+        custom_features=tuple((kind, (pt.x, pt.y, pt.z), radius) for kind, pt, radius in value.customFeatures),
+        dummy_radius=value.dummyRadius if value.includeDummies else None,
+    )
+
+
+@functools.lru_cache(maxsize=32)
+def _feature_patterns(force_field: ColorForceField | None) -> list:
     from rdkit import Chem
 
-    return [[Chem.MolFromSmarts(s) for s in family] for family in FEATURE_SMARTS.values()]
+    smarts = FEATURE_SMARTS.values() if force_field is None else force_field.smarts
+    families = [[Chem.MolFromSmarts(s) for s in family] for family in smarts]
+    if any(pattern is None for family in families for pattern in family):
+        raise ValueError("invalid color feature SMARTS")
+    return families
 
 
-def _feature_weights(mol, index: list[int], families: list) -> tuple[np.ndarray, list[int]]:
-    column = {atom: j for j, atom in enumerate(index)}
+def _feature_weights(mol, index: list[int], families: list, excluded: frozenset[int]) -> tuple[np.ndarray, list[int]]:
+    column = {atom: j for j, atom in enumerate(index) if atom not in excluded}
     weights, types = [], []
     for kind, patterns in enumerate(families, start=1):
         for pattern in patterns:
             for match in mol.GetSubstructMatches(pattern):
+                if any(atom not in column or mol.GetAtomWithIdx(atom).GetAtomicNum() <= 1 for atom in match):
+                    continue
                 row = np.zeros(len(index))
                 row[[column[atom] for atom in match]] = 1 / len(match)
                 weights.append(row)
@@ -94,27 +127,50 @@ def _extract_mol(
     color: bool,
     skip_invalid: bool,
     name: str | None,
+    force_field: ColorForceField | None,
+    options: _ShapeOptions,
 ) -> _ExtractedMol | None:
     if mol is None:
         if skip_invalid:
             return None
         raise ValueError(f"molecule {mol_idx} is invalid")
 
-    heavy = [a for a in mol.GetAtoms() if a.GetAtomicNum() > 1]
-    if not heavy:
+    overrides = dict(reversed(options.atom_radii))
+    index, atom_radii = [], []
+    for atom in mol.GetAtoms():
+        i, z = atom.GetIdx(), atom.GetAtomicNum()
+        if options.atom_subset and i not in options.atom_subset:
+            continue
+        radius = overrides.get(i, -1.0)
+        if radius <= 0:
+            if z == 0 and options.dummy_radius is not None:
+                radius = options.dummy_radius
+            elif z <= 1:
+                continue
+            else:
+                radius = BONDI_RADII.get(z)
+                if radius is None:
+                    if skip_invalid:
+                        return None
+                    raise ValueError(f"molecule {mol_idx}: no radius for element {atom.GetSymbol()}")
+        index.append(i)
+        atom_radii.append(radius)
+    if not index:
         if skip_invalid:
             return None
-        raise ValueError(f"molecule {mol_idx} has no heavy atoms")
-    for a in heavy:
-        if a.GetAtomicNum() not in BONDI_RADII:
-            if skip_invalid:
-                return None
-            raise ValueError(f"molecule {mol_idx}: no radius for element {a.GetSymbol()}")
-
-    index = [a.GetIdx() for a in heavy]
-    mol_radii = np.array([BONDI_RADII[a.GetAtomicNum()] for a in heavy], dtype=np.float64)
-    patterns = _feature_patterns() if color else []
-    weights, types = _feature_weights(mol, index, patterns)
+        raise ValueError(f"molecule {mol_idx} has no heavy atoms in the selected shape")
+    mol_radii = np.array(atom_radii, dtype=np.float64)
+    _alphas(mol_radii, "atom radii")
+    color = color and options.color
+    custom_xyz, custom_radii = None, None
+    if color and options.custom_features:
+        types, xyz, radii = zip(*options.custom_features, strict=True)
+        custom_xyz = np.asarray(xyz, dtype=np.float64)
+        custom_radii = np.asarray(radii, dtype=np.float64)
+        _alphas(custom_radii, "custom feature radii")
+    else:
+        patterns = _feature_patterns(force_field) if color else []
+        weights, types = _feature_weights(mol, index, patterns, options.not_color_atoms)
 
     if conf_ids_for_mol is None:
         ids = [c.GetId() for c in mol.GetConformers()]
@@ -155,30 +211,38 @@ def _extract_mol(
         coords.append(pos)
         radii.append(mol_radii)
         sizes.append(len(index))
-        if color:
-            if types:
-                feat_coords.append(weights @ pos)
-                feat_types.append(types)
-            feat_sizes.append(len(types))
+        if types:
+            feat_coords.append(weights @ pos if custom_xyz is None else custom_xyz)
+            feat_types.append(types)
+        feat_sizes.append(len(types))
         mol_indices.append(mol_idx)
         conf_ids.append(cid)
 
     if not coords:
         return None
-    return coords, radii, sizes, feat_coords, feat_types, feat_sizes, mol_indices, conf_ids, name
+    return coords, radii, sizes, feat_coords, feat_types, feat_sizes, mol_indices, conf_ids, name, custom_radii
 
 
-def _pack_extracted(records: Sequence[_ExtractedMol]) -> tuple | None:
+def _pack_extracted(records: Sequence[_ExtractedMol], force_field: ColorForceField | None) -> tuple | None:
     coords, radii, sizes, feat_coords, feat_types, feat_sizes = [], [], [], [], [], []
     mol_indices, conf_ids = [], []
     molecule_names = {}
+    feature_radii = []
+    has_custom_radii = any(record[-1] is not None for record in records)
+    if has_custom_radii:
+        default_radii = np.array([0.0, *(force_field.radii if force_field else [COLOR_RADIUS] * MAX_FEATURE_TYPE)])
     for rec in records:
-        c, r, s, fc, ft, fs, mi, ci, name = rec
+        c, r, s, fc, ft, fs, mi, ci, name, custom_radii = rec
         coords.extend(c)
         radii.extend(r)
         sizes.extend(s)
         feat_coords.extend(fc)
         feat_types.extend(ft)
+        if has_custom_radii:
+            for types in ft:
+                if min(types) < 1 or max(types) >= len(default_radii):
+                    raise ValueError("custom feature type is outside the force field")
+                feature_radii.append(default_radii[types] if custom_radii is None else custom_radii)
         feat_sizes.extend(fs)
         mol_indices.extend(mi)
         conf_ids.extend(ci)
@@ -211,34 +275,35 @@ def _pack_extracted(records: Sequence[_ExtractedMol]) -> tuple | None:
         np.array(mol_indices, dtype=np.int32),
         np.array(conf_ids, dtype=np.int32),
         molecule_names,
+        np.concatenate(feature_radii) if feature_radii else None,
     )
 
 
 def _extract_mol_binaries_chunk(
-    args: tuple[list[tuple[bytes, int, int | list[int] | None, str | None]], bool, bool],
+    args: tuple,
 ) -> list[_ExtractedMol]:
     from rdkit import Chem
 
-    items, color, skip_invalid = args
+    items, color, skip_invalid, force_field = args
     out: list[_ExtractedMol] = []
-    for blob, mol_idx, cids, name in items:
+    for blob, mol_idx, cids, name, options in items:
         mol = Chem.Mol(blob) if blob else None
-        rec = _extract_mol(mol, mol_idx, cids, color, skip_invalid, name)
+        rec = _extract_mol(mol, mol_idx, cids, color, skip_invalid, name, force_field, options)
         if rec is not None:
             out.append(rec)
     return out
 
 
 def _extract_sdf_blocks_chunk(
-    args: tuple[list[tuple[int, str]], bool, bool, bool, bool],
+    args: tuple,
 ) -> list[_ExtractedMol]:
     from rdkit import Chem
 
-    items, color, sanitize, remove_hs, skip_invalid = args
+    items, color, sanitize, remove_hs, skip_invalid, force_field, options = args
     out: list[_ExtractedMol] = []
     for mol_idx, block in items:
         mol = Chem.MolFromMolBlock(block, sanitize=sanitize, removeHs=remove_hs)
-        rec = _extract_mol(mol, mol_idx, None, color, skip_invalid, _molecule_name(mol))
+        rec = _extract_mol(mol, mol_idx, None, color, skip_invalid, _molecule_name(mol), force_field, options)
         if rec is not None:
             out.append(rec)
     return out
@@ -273,9 +338,9 @@ def _check_positive_int(value: int, name: str) -> int:
     return int(value)
 
 
-def _serialize_mol(mol, mol_idx: int, cids) -> tuple[bytes, int, int | list[int] | None, str | None]:
+def _serialize_mol(mol, mol_idx: int, cids, options: _ShapeOptions) -> tuple:
     if mol is None:
-        return b"", mol_idx, None, None
+        return b"", mol_idx, None, None, options
     from rdkit import Chem
 
     cids_val = (
@@ -283,7 +348,7 @@ def _serialize_mol(mol, mol_idx: int, cids) -> tuple[bytes, int, int | list[int]
         if cids is None
         else (int(cids) if isinstance(cids, (int, np.integer)) else [int(c) for c in cids])
     )
-    return mol.ToBinary(Chem.PropertyPickleOptions.CoordsAsDouble), mol_idx, cids_val, _molecule_name(mol)
+    return mol.ToBinary(Chem.PropertyPickleOptions.CoordsAsDouble), mol_idx, cids_val, _molecule_name(mol), options
 
 
 def _chunk_tasks(items: Iterable, chunk_size: int, *extra) -> Iterator[tuple]:
@@ -312,12 +377,12 @@ def _iter_parallel_chunks(
             yield from inflight.popleft().result()
 
 
-def _batch_records(records: Iterator[_ExtractedMol], batch_size: int) -> Iterator[tuple]:
+def _batch_records(records: Iterator[_ExtractedMol], batch_size: int, force_field: ColorForceField | None) -> Iterator[tuple]:
     pending: list[_ExtractedMol] = []
     pending_confs = 0
 
     def flush() -> tuple:
-        packed = _pack_extracted(pending)
+        packed = _pack_extracted(pending, force_field)
         pending.clear()
         return packed
 
@@ -342,20 +407,22 @@ def _iter_rdkit_records(
     skip_invalid: bool,
     workers: int,
     chunk_size: int,
+    force_field: ColorForceField | None,
+    options: _ShapeOptions | tuple[_ShapeOptions, ...],
 ) -> Iterator[_ExtractedMol]:
+    items = (
+        (mol, i, None if conf_ids is None else conf_ids[i], options[i] if isinstance(options, tuple) else options)
+        for i, mol in enumerate(mols)
+    )
     if workers == 1:
-        for i, mol in enumerate(mols):
-            cids = None if conf_ids is None else conf_ids[i]
-            rec = _extract_mol(mol, i, cids, color, skip_invalid, _molecule_name(mol))
+        for mol, i, cids, opts in items:
+            rec = _extract_mol(mol, i, cids, color, skip_invalid, _molecule_name(mol), force_field, opts)
             if rec is not None:
                 yield rec
         return
 
-    serialized = (
-        _serialize_mol(mol, i, None if conf_ids is None else conf_ids[i])
-        for i, mol in enumerate(mols)
-    )
-    tasks = _chunk_tasks(serialized, chunk_size, color, skip_invalid)
+    serialized = (_serialize_mol(mol, i, cids, opts) for mol, i, cids, opts in items)
+    tasks = _chunk_tasks(serialized, chunk_size, color, skip_invalid, force_field)
     yield from _iter_parallel_chunks(_extract_mol_binaries_chunk, tasks, workers)
 
 
@@ -367,19 +434,21 @@ def _iter_sdf_records(
     skip_invalid: bool,
     workers: int,
     chunk_size: int,
+    force_field: ColorForceField | None,
+    options: _ShapeOptions,
 ) -> Iterator[_ExtractedMol]:
     if workers == 1:
         from rdkit import Chem
 
         for idx, block in _iter_sdf_blocks(path):
             mol = Chem.MolFromMolBlock(block, sanitize=sanitize, removeHs=remove_hs)
-            rec = _extract_mol(mol, idx, None, color, skip_invalid, _molecule_name(mol))
+            rec = _extract_mol(mol, idx, None, color, skip_invalid, _molecule_name(mol), force_field, options)
             if rec is not None:
                 yield rec
         return
 
     tasks = _chunk_tasks(
-        _iter_sdf_blocks(path), chunk_size, color, sanitize, remove_hs, skip_invalid
+        _iter_sdf_blocks(path), chunk_size, color, sanitize, remove_hs, skip_invalid, force_field, options
     )
     yield from _iter_parallel_chunks(_extract_sdf_blocks_chunk, tasks, workers)
 
@@ -390,6 +459,8 @@ def extract_rdkit_packed(
     color: bool,
     workers: int,
     skip_invalid: bool,
+    force_field: ColorForceField | None,
+    shape_options,
 ) -> tuple | None:
     workers = _check_positive_int(workers, "workers")
     mol_list = list(mols)
@@ -397,11 +468,18 @@ def extract_rdkit_packed(
         raise ValueError(
             f"conf_ids length ({len(conf_ids)}) must match mols length ({len(mol_list)})"
         )
+    if isinstance(shape_options, Sequence):
+        if len(shape_options) != len(mol_list):
+            raise ValueError("shape_options must have one entry per molecule")
+        options = tuple(_shape_options(value) for value in shape_options)
+    else:
+        options = _shape_options(shape_options)
     if not mol_list:
         return None
     chunk_size = max(1, min(256, (len(mol_list) + workers * 2 - 1) // (workers * 2)))
     return _pack_extracted(
-        list(_iter_rdkit_records(mol_list, conf_ids, color, skip_invalid, workers, chunk_size))
+        list(_iter_rdkit_records(mol_list, conf_ids, color, skip_invalid, workers, chunk_size, force_field, options)),
+        force_field,
     )
 
 
@@ -411,12 +489,15 @@ def iter_rdkit_packed(
     color: bool,
     skip_invalid: bool,
     workers: int,
+    force_field: ColorForceField | None,
+    shape_options,
 ) -> Iterator[tuple]:
     batch_size = _check_positive_int(batch_size, "batch_size")
     workers = _check_positive_int(workers, "workers")
     chunk_size = max(16, min(256, batch_size))
     yield from _batch_records(
-        _iter_rdkit_records(mols, None, color, skip_invalid, workers, chunk_size), batch_size
+        _iter_rdkit_records(mols, None, color, skip_invalid, workers, chunk_size, force_field, _shape_options(shape_options)),
+        batch_size, force_field,
     )
 
 
@@ -428,13 +509,15 @@ def iter_sdf_packed(
     remove_hs: bool,
     skip_invalid: bool,
     workers: int,
+    force_field: ColorForceField | None,
+    shape_options,
 ) -> Iterator[tuple]:
     batch_size = _check_positive_int(batch_size, "batch_size")
     workers = _check_positive_int(workers, "workers")
     chunk_size = max(16, min(256, batch_size))
     yield from _batch_records(
-        _iter_sdf_records(path, color, sanitize, remove_hs, skip_invalid, workers, chunk_size),
-        batch_size,
+        _iter_sdf_records(path, color, sanitize, remove_hs, skip_invalid, workers, chunk_size, force_field, _shape_options(shape_options)),
+        batch_size, force_field,
     )
 
 
@@ -445,8 +528,11 @@ def extract_sdf_packed(
     remove_hs: bool,
     skip_invalid: bool,
     workers: int,
+    force_field: ColorForceField | None,
+    shape_options,
 ) -> tuple | None:
     workers = _check_positive_int(workers, "workers")
     return _pack_extracted(
-        list(_iter_sdf_records(path, color, sanitize, remove_hs, skip_invalid, workers, 256))
+        list(_iter_sdf_records(path, color, sanitize, remove_hs, skip_invalid, workers, 256, force_field, _shape_options(shape_options))),
+        force_field,
     )

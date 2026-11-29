@@ -31,6 +31,12 @@ _ARRAYS = {
     8: ("mol_index", np.dtype("<i4"), ()),
     9: ("conf_id", np.dtype("<i4"), ()),
     10: ("degenerate_axes", np.dtype("?"), ()),
+    11: ("force_field", np.dtype("u1"), ()),
+    12: ("atom_weights", np.dtype("<f4"), ()),
+    14: ("feature_weights", np.dtype("<f4"), ()),
+    15: ("feature_radii", np.dtype("<f4"), ()),
+    16: ("gaussian", np.dtype("u1"), ()),
+    17: ("exclusions", np.dtype("<f8"), (5,)),
     _SKIPPABLE | 1: ("molecule_names", np.dtype("u1"), ()),
 }
 REQUIRED_ARRAYS = frozenset(_ARRAYS[kind][0] for kind in range(1, 11))
@@ -49,9 +55,10 @@ def save_archive(path: Path, arrays: dict[str, np.ndarray]) -> None:
         ) as f:
             tmp_path = Path(f.name)
             if path.suffix == ".npz":
+                extended = any(11 <= kind < _SKIPPABLE and name in arrays for kind, (name, _, _) in _ARRAYS.items())
                 np.savez(
                     f, format_magic=_LEGACY_MAGIC,
-                    format_version=np.array([1], dtype=np.uint32), **arrays,
+                    format_version=np.array([2 if extended else 1], dtype=np.uint32), **arrays,
                 )
             else:
                 _write_binary(f, arrays)
@@ -104,7 +111,7 @@ def load_archive(path: Path, *, mmap: bool) -> dict[str, np.ndarray]:
                 if (
                     version.shape != (1,)
                     or not np.issubdtype(version.dtype, np.integer)
-                    or int(version[0]) != 1
+                    or int(version[0]) not in (1, 2)
                 ):
                     raise ValueError(f"unsupported ShapeSet archive version: {version!r}")
                 return {

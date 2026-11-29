@@ -204,6 +204,80 @@ def test_overlay_batch_transforms_and_rdkit_parity(mols):
     _assert_rdkit_batch_parity(mols, query_indices, database, batch, opt_param=1.0, score_stride=1)
 
 
+@pytest.mark.parametrize("pre,post", [(0, 0), (0, 4), (2, 0), (2, 4)])
+def test_optimizer_iteration_limits(mols, pre, post, tmp_path):
+    ref, fit = mols[:2]
+    query = ShapeSet.from_rdkit([ref], conf_ids=[0])
+    database = ShapeSet.from_rdkit([fit], conf_ids=[0])
+    path = tmp_path / "fit.mrocs"
+    database.save(path)
+    options = {"max_preiters": pre, "max_postiters": post}
+    expected = rdShapeAlign.AlignShapes(
+        rdShapeAlign.PrepareConformer(ref, 0), rdShapeAlign.PrepareConformer(fit, 0), 1.0, pre, post
+    )[:2]
+    single = overlay(query, database, **options)
+    np.testing.assert_allclose([single.shape_tanimoto[0], single.color_tanimoto[0]], expected, atol=1e-4)
+    _, shard = next(overlay_shards(query, [path], **options))
+    np.testing.assert_array_equal(single.transform, shard.transform[0])
+
+
+@pytest.mark.parametrize("pre,post", [(-1, 0), (0, -1), (True, 1), (0, 2.5), (2**32 - 1, 1)])
+def test_invalid_optimizer_iterations(mols, pre, post):
+    query = ShapeSet.from_rdkit(mols[:1], conf_ids=[0])
+    with pytest.raises(ValueError):
+        overlay_batch(query, query, max_preiters=pre, max_postiters=post)
+
+
+def test_input_pose_refinement_and_per_pair_starts():
+    coords = np.array([[0, 0, 0], [1, 0, 0], [0, 2, 0], [0, 0, 3]])
+    radii = [1.5, 1.7, 1.6, 1.4]
+    query = ShapeSet.from_arrays(coords, radii)
+    database = ShapeSet.from_arrays(coords + [1, -0.5, 0.5], radii)
+    current = overlay(query, database, starts="current", max_preiters=0, max_postiters=0)
+    np.testing.assert_allclose(current.transform[0], np.eye(4), atol=1e-6)
+    np.testing.assert_allclose(current.overlap, score(query, database).overlap, rtol=1e-6)
+    assert overlay(query, database, starts="current").shape_tanimoto[0] > 0.99
+
+    rotation = np.diag([-1, -1, 1])
+    rotated = ShapeSet.from_arrays(coords @ rotation + [30, 2, 1], radii)
+    transform = np.eye(4)
+    transform[:3, :3] = rotation
+    transform[:3, 3] = [30, 2, -1]
+    poses = np.broadcast_to(np.eye(4), (1, 1, 17, 4, 4)).copy()
+    poses[0, 0, -1] = transform
+    result = overlay_batch(query, rotated, initial_poses=poses, max_preiters=0, max_postiters=0)
+    np.testing.assert_allclose(result.shape_tanimoto, 1, atol=1e-6)
+    np.testing.assert_allclose(result.transform[0, 0], transform, atol=3e-6)
+    with pytest.raises(ValueError):
+        overlay(query, rotated, initial_poses=np.diag([-1, 1, 1, 1]))
+
+
+def test_unrefined_starts_preserve_input_transform_far_from_origin():
+    coords = np.array([[0, 0, 0], [1.2, 0, 0], [0, 2.3, 0], [0, 0, 3.6]]) + 1e7
+    radii = [1.6] * len(coords)
+    query = ShapeSet.from_arrays(coords, radii)
+    database = ShapeSet.from_arrays(coords + [1.5, -0.5, 0.25], radii)
+    limits = {"max_preiters": 0, "max_postiters": 0}
+    current = overlay(query, database, starts="current", **limits)
+    np.testing.assert_array_equal(current.transform[0], np.eye(4))
+
+    initial = np.eye(4)
+    initial[:3, 3] = [-1.5, 0.5, -0.25]
+    supplied = overlay(query, database, initial_poses=initial, **limits)
+    np.testing.assert_array_equal(supplied.transform[0], initial)
+
+
+@pytest.mark.parametrize("starts", ["atoms", "features", "rings"])
+def test_fragment_starts_reach_an_off_center_query_pocket(starts):
+    xyz = [[-9, 0, 0], [9, 0, 0]]
+    query = ShapeSet.from_arrays(xyz, [1.5, 1.5], feature_coords=xyz, feature_types=[3, 3])
+    fragment = ShapeSet.from_arrays([[2, 2, 2]], [1.5])
+    assert overlay(query, fragment).shape_tanimoto[0] == 0
+    result = overlay(query, fragment, starts=starts)
+    np.testing.assert_allclose(result.shape_tanimoto, 0.5, atol=1e-6)
+    assert abs(abs((result.transform[0] @ [2, 2, 2, 1])[0]) - 9) < 1e-5
+
+
 def test_best_per_molecule_and_apply_transform(mols):
     database = ShapeSet.from_rdkit(mols)
     q = ShapeSet.from_rdkit([mols[0]], conf_ids=[0])
