@@ -28,6 +28,7 @@ Supply one RDKit molecule object with multiple conformers for each compound. `be
 from metalrocs import ShapeSet, overlay
 
 # molecules is a sequence of RDKit Mol objects with one or more 3D conformers each.
+query = ShapeSet.from_sdf("query.sdf")
 database = ShapeSet.from_rdkit(molecules)
 scores = overlay(query, database)
 best = scores.best_per_molecule(database, by="combo", w_shape=1.0, w_color=0.5)

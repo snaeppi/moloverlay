@@ -58,7 +58,7 @@ The recorded M4 Pro NCI run reached 486,000 overlays per second with color featu
   <img src="benchmarks/figures/throughput-light.svg" alt="Median overlay throughput and min–max ranges for RDKit and metal-rocs">
 </picture>
 
-Across eight DUD-E diverse targets, TanimotoCombo ROC-AUC agreed within 0.00055 and EF1% was identical. [Enrichment report](benchmarks/results/2026-11-29-track-d-dude-enrichment.md)
+The Track D run at `f707217-dirty` covered eight DUD-E diverse targets. TanimotoCombo ROC-AUC agreed within 0.00055 and EF1% was identical. [Enrichment report](benchmarks/results/2026-11-29-track-d-dude-enrichment.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="benchmarks/figures/dude-parity-dark.svg">

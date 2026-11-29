@@ -61,6 +61,8 @@ uv run --locked --only-group plot python benchmarks/plot.py --format png --outpu
 
 Both generators run without Metal. With the locked plotting dependencies, the same reports produce the same SVGs even outside a Git checkout. The scripts sort dated report names by date, family, and numeric rerun suffix. The throughput and scaling figures use the last throughput report in that order. The progression figure shows one point per chip and measured revision, with the last report used for repeat measurements of a point. Enrichment figures prefer the broadest target coverage, then the last report in report order. The residual figure uses reports with a histogram for every target. Older enrichment reports can still supply paired metrics.
 
+The current paired DUD-E plot comes from the Track D run at `f707217-dirty`. The residual plot comes from the eight-target run at `d76b42f`, which recorded the histogram bins and counts. [Paired-metrics report](results/2026-11-29-track-d-dude-enrichment.md) · [Residual report](results/2026-11-29-dude-enrichment.md)
+
 ## Methodology
 
 - **Timing.** The standard GPU, single-process RDKit, and pooled RDKit measurements run in five interleaved rounds. Tiled GPU and per-size measurements run afterward. Reports give the median and full range.
