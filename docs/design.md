@@ -6,7 +6,7 @@ This page explains the scoring model, the search, the data shape, and how the wo
 
 ## Scoring model
 
-The scoring model matches RDKit `rdShapeAlign`, so an accuracy comparison measures the search and nothing else. `rdShapeAlign` wraps NCBI [pubchem-align3d](https://github.com/ncbi/pubchem-align3d), which is public domain. You can read its source and port its algorithm.
+The default scoring model matches RDKit `rdShapeAlign`, which wraps the public-domain NCBI shape alignment engine. [pubchem-align3d](https://github.com/ncbi/pubchem-align3d)
 
 - Each heavy atom is a Gaussian with weight `p = 2.7` and `alpha = kappa / r**2`, with `kappa = pi / (4 * pi / (3 * p)) ** (2 / 3)`.
 - The radius `r` comes from the Bondi table in RDKit `External/pubchem_shape/PubChemShape.cpp`. Hydrogens are left out.
@@ -26,11 +26,19 @@ Color features, also called pharmacophore features, follow RDKit `PubChemShape.c
 
 RDKit's `AlignShapes` keeps the shape gradient inside its line-search climb and uses `opt_param` across `[0.0, 1.0]` to rank poses by `opt_param * shape_tanimoto + (1 - opt_param) * color_tanimoto`. metal-rocs applies that same ranking across the 7-pose nudged start picker, Cycle 0 pruning, and Cycle 1 winner selection, skipping color evaluations during search when `opt_param == 1.0` or when a pair shares no feature type.
 
+`gaussian="exact"` evaluates `exp(x)` for shape and color over the full distance range. Both sets use the same mode so their cached self-overlaps match the cross overlap. An optional color force field assigns each feature type a radius and supplies a symmetric interaction matrix. The color pair term multiplies the Gaussian integral by the type interaction and both feature weights. Per-feature radii override the type radius. Atom weights scale the shape pair terms in the same way.
+
+`ShapeQuery.from_consensus` represents the weighted mean of pre-aligned ligand densities. It keeps every component Gaussian and scales its weight by the ligand's fraction of the total. Receptor exclusions are separate Gaussians with positive weight magnitudes. When `clash_weight` is positive, the gradient climb uses `shape_overlap - clash_weight * clash_overlap`. Joint shape and color pose ranking also subtracts `clash_weight * clash_overlap / (query_self_overlap + fit_self_overlap)`. Returned similarities use the unpenalized shape and color overlaps at the chosen pose.
+
+`electrostatic_score` integrates the product of two potentials that approximate each point charge's Coulomb potential with three Gaussians. The Metal kernel sums the six unique Gaussian products for each atom pair and returns the signed Tanimoto from the two self-overlaps and the cross overlap. For near-neutral fields it subtracts the distance-independent part of the pair integral before summation to reduce cancellation. [ESP-Sim Gaussian integrals](https://github.com/hesther/espsim/blob/master/espsim/electrostatics.py)
+
 ## Search
 
 The search follows pubchem-align3d. Each conformer moves into its inertial frame. The optimizer tries the same quaternion start poses and climbs the overlap gradient over a quaternion and a translation with the same step rules.
 
 The climb runs in two cycles, as in pubchem-align3d. The first cycle runs up to 10 iterations from every start pose. The second runs up to 30 more from where the first stopped, keeping only starts whose combined `opt_param` score after the first cycle exceeds 0.7 times the best score reached across all starts. A start carries its pose, overlap, last gradient, and step sizes from one cycle into the next. The best pose comes from the second cycle. So metal-rocs runs the starts and iterations that RDKit runs, and a speed gap comes from the hardware and the parallel work, not from a cheaper search.
+
+`max_preiters` and `max_postiters` set those limits. `starts="current"` converts the input pose to the query's inertial frame for the climb. `initial_poses` does the same conversion for caller-supplied fit-to-query transforms. Explicit starts use groups of up to 16 for pruning. Fragment modes run the standard rotation schedule at the inertial origin and at each selected query anchor, with pruning within each anchor. The search chooses the best result across the groups or anchors.
 
 metal-rocs makes one change. When a step fails, pubchem-align3d restores only `7 * sizeof(float)` bytes of the previous pose, which is stored as doubles. Its pose can then disagree with its score. metal-rocs restores the whole pose. RDKit 2026.09.2 behaves as if it restores the whole pose too. A float64 replay of the search that restores the whole pose matches RDKit's color on all 576 test pairs, and one that restores 28 bytes disagrees on 0.7% of them.
 
@@ -42,14 +50,14 @@ Color is more sensitive than shape to where the climb stops. The climb's last st
 
 ## Data shape
 
-A `ShapeSet` holds many conformers packed into flat arrays. A query is a `ShapeSet` with one conformer for `overlay` and `score`, or multiple conformers for `overlay_batch` and `score_batch`.
+A `ShapeSet` holds many conformers packed into flat arrays. A `ShapeQuery` wraps one prepared query conformer with optional pocket exclusions. `overlay_batch` and `score_batch` also accept multiple query conformers in a `ShapeSet`.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `atoms` | `float32[N, 4]` | `x, y, z, alpha` of each heavy atom, in its conformer's inertial frame |
 | `offsets` | `uint32[n + 1]` | Conformer `k` owns `atoms[offsets[k]:offsets[k + 1]]` |
 | `self_overlap` | `float32[n]` | `V_AA` of each conformer |
-| `features` | `float32[F, 4]` | `x, y, z, type` of each color feature, in its conformer's inertial frame. `type` is 1 to 5. |
+| `features` | `float32[F, 4]` | `x, y, z, type` of each color feature, in its conformer's inertial frame. Types are in `[1, 31]`. |
 | `feature_offsets` | `uint32[n + 1]` | Conformer `k` owns `features[feature_offsets[k]:feature_offsets[k + 1]]` |
 | `self_color` | `float32[n]` | Color self overlap `C_AA` of each conformer |
 | `frame` | `float32[n, 4, 4]` | Maps inertial-frame coordinates back to the input coordinates |
@@ -57,6 +65,11 @@ A `ShapeSet` holds many conformers packed into flat arrays. A query is a `ShapeS
 | `conf_id` | `int32[n]` | RDKit conformer id |
 | `degenerate_axes` | `bool[n]` | True when the shape is near spherical or near cylindrical, by pubchem-align3d's `CalculateQrat` test |
 | `molecule_names` | `Mapping[int, str]` | Optional names or identifiers keyed by `mol_index` |
+| `force_field` | `ColorForceField \| None` | Optional color type definitions, radii, and interaction matrix |
+| `atom_weights` | `float32[N] \| None` | Optional weights for the shape Gaussians |
+| `feature_weights` | `float32[F] \| None` | Optional weights for the color Gaussians |
+| `feature_radii` | `float32[F] \| None` | Optional per-feature color radii |
+| `gaussian` | `"pubchem" \| "exact"` | Gaussian evaluation mode used for self-overlap and scoring |
 
 `ShapeSet.from_rdkit` and `ShapeSet.from_sdf` read nonempty RDKit `_Name` values into `molecule_names`. Their streaming variants keep the original molecule indices across batches. `ShapeSet.from_arrays` accepts a mapping of names or identifiers alongside the coordinates and features. Subsets retain names for their selected molecules. `ShapeSet.concat` shifts the name keys with the molecule indices when reindexing and rejects conflicting names when keeping the original indices.
 
@@ -73,9 +86,10 @@ Each score array views a shared Metal output buffer after the dispatch completes
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `shape_tanimoto` | `float32[n]` | Shape Tanimoto at the best pose |
-| `color_tanimoto` | `float32[n]` | Color Tanimoto at that pose, and 0 when the pair shares no feature type |
+| `color_tanimoto` | `float32[n]` | Color Tanimoto at that pose, and 0 when no feature types interact |
 | `overlap` | `float32[n]` | `V_AB` at that pose |
 | `color_overlap` | `float32[n]` | Raw color overlap `C_AB` at that pose |
+| `clash_overlap` | `float32[n] \| None` | Raw overlap with the query's receptor exclusions, when present |
 | `transform` | `float32[n, 4, 4] \| None` | Maps the database conformer's input coordinates onto the query's input coordinates, or `None` when `scores_only=True` |
 
 `ref_tversky` divides shape overlap by `0.95 * reference_self + 0.05 * fit_self`. `fit_tversky` swaps the weights. The reference is the query, and the fit is the database conformer. `ref_color_tversky` and `fit_color_tversky` use color overlaps in the same formulas. `ref_tversky_combo` and `fit_tversky_combo` add their respective shape and color scores. [ROCS similarity measures](https://docs.eyesopen.com/applications/rocs/theory/measure_similarity.html#tversky)
@@ -96,7 +110,18 @@ Required section IDs 1 through 10 follow the array order in the ShapeSet table. 
 
 Readers skip unknown section IDs with the high bit set. ID `0x80000001` holds molecule names as UTF-8 JSON `[mol_index, name]` pairs.
 
-IDs 11 through 15 are reserved for a color force-field descriptor, atom weights, atom radii, feature weights, and feature radii, in that order. These sections can be absent. A reader must understand each section that is present because it can affect scores.
+Optional scoring sections use IDs 11, 12, and 14 through 17. A reader must understand every scoring section that is present. Section 13 is reserved for atom radii. The packed atom alphas already encode those radii.
+
+| ID | Payload |
+| --- | --- |
+| 11 | Force field as UTF-8 JSON with four fields in order: type names, SMARTS lists, radii, and the interaction matrix |
+| 12 | `float32[N]` atom weights |
+| 14 | `float32[F]` feature weights |
+| 15 | `float32[F]` per-feature radii |
+| 16 | One byte with value `1` for the exact Gaussian mode |
+| 17 | `float64[E, 5]` input-frame exclusion rows with `x, y, z, radius, weight`. A `ShapeQuery` writes this section even when `E` is zero. |
+
+Extended `.npz` archives use format version 2. The reader accepts both versions. A `.sq` file from `ShapeQuery.save` uses the aligned binary format and loads with `ShapeQuery.load`.
 
 ## GPU mapping
 
@@ -119,7 +144,9 @@ The threadgroup size matters more with the stash than without it. The search wit
 - Lane `s` kept the state of start `s` in its registers, and `simd_shuffle` handed it to every lane. The tiled run went 1.031 times as fast in the default threadgroups and 1.034 to 1.037 times at 8 SIMD groups.
 - One loop over both cycles, with one call site for the climb instead of two, ran 1.022 times as fast where two call sites ran 1.031 times.
 
-During the search, `color_sum`, `combined_score`, and `color_combined_score` score `opt_param`-weighted color contributions whenever `opt_param < 1.0` and the conformer pair shares at least one feature type (tested via `ConformerMeta::feature_mask`, a bitmask of feature types in `[1, 31]`). Each SIMD group loads 64-byte resident `ConformerMeta` records for its `(query, database)` pair at kernel entry and, once Cycle 1 finishes, `overlay` writes `clamped_tanimoto` shape scores, final color overlap and `color_tanimoto`, and the 48-byte canonical `Pose` governed by 16-byte `OverlayParams`, omitting `out_pose` writes when `scores_only=True`. `compose_transforms_double` then composes `M_q * M_p * M_d^{-1}` in GIL-free C++ `double` directly into the returned `(Q, N, 4, 4)` `float32` array, preserving precision even at `1e7` Å offsets without intermediate `float64` host buffers. `score` and `score_batch` run the fused `score_pair` kernel, which builds the relative pose with `relative_pose` and evaluates shape and color overlap and clamped Tanimoto scores directly in Metal in one dispatch without host-side `float64` post-processing. With 6.5 features per conformer on the benchmark database, color does not change throughput beyond the run-to-run spread, so the color kernels do not split the query.
+Each SIMD group loads the two 64-byte `ConformerMeta` records. A mask of present query types and a mask of interacting fit types tell the kernel when it can skip color overlap. It ranks starts by shape and color when `opt_param < 1.0` and the masks intersect. The fit mask uses bit zero for the degenerate-axis flag because color types start at one.
+
+`overlay` writes final overlaps and similarities and, when requested, a 48-byte rigid pose. For inertial and fragment starts, `compose_transforms_double` composes `M_q * M_p * M_d^{-1}` in GIL-free C++ into the returned `float32` array. For local and explicit starts, the kernel returns the refinement relative to the selected start. The host composes that change with the input start, so zero refinement preserves its matrix exactly. `score_pair` evaluates fixed poses and similarities directly in Metal.
 
 `overlay_shards` loads each archive with `ShapeSet.load` and submits the same overlay kernel as `overlay_batch`. The host loads the next shard while the current Metal command runs. It commits the next command before waiting for the current result. Each pending command owns its output buffers and the frame metadata needed to compose transforms. The iterator yields the loaded shard with its scores and retains at most one shard ahead of the result.
 

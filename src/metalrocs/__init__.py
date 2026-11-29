@@ -1,4 +1,6 @@
+from metalrocs._color import ColorForceField
 from metalrocs._core import device_name
+from metalrocs._electrostatics import electrostatic_score
 from metalrocs._overlay import (
     MoleculeScores,
     Scores,
@@ -9,18 +11,22 @@ from metalrocs._overlay import (
     score,
     score_batch,
 )
+from metalrocs._query import ShapeQuery
 from metalrocs._screen import ScreenHit, all_vs_all, knn, screen
 from metalrocs._sdf import write_aligned_sdf
 from metalrocs._shapeset import ShapeSet
 
 __all__ = [
+    "ColorForceField",
     "MoleculeScores",
     "ScreenHit",
     "Scores",
+    "ShapeQuery",
     "ShapeSet",
     "all_vs_all",
     "apply_transform",
     "device_name",
+    "electrostatic_score",
     "knn",
     "overlay",
     "overlay_batch",

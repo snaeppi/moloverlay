@@ -329,7 +329,7 @@ def test_aligned_archive_and_read_only_mapping(mols, tmp_path, color):
         pytest.param(32, "<Q", 2**64 - 1, "invalid ShapeSet section directory", id="payload-bounds"),
         pytest.param(40, "<I", 1, "invalid ShapeSet section directory", id="duplicate-id"),
         pytest.param(48, "<Q", 16384, "invalid ShapeSet section directory", id="overlapping-payload"),
-        pytest.param(16, "<I", 11, "unknown required ShapeSet section 11", id="unknown-required-id"),
+        pytest.param(16, "<I", 999, "unknown required ShapeSet section 999", id="unknown-required-id"),
     ],
 )
 def test_aligned_archive_rejects_invalid_directory(mols, tmp_path, offset, fmt, value, error):

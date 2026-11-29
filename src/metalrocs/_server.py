@@ -54,7 +54,7 @@ class _Handler(BaseHTTPRequestHandler):
             except RecursionError as exc:
                 raise ValueError("JSON request is nested too deeply") from exc
             sdf, options = _screen_request(request)
-            queries = _parse_queries(sdf)
+            queries = _parse_queries(sdf, self.server.database)
             hits = screen(queries, self.server.database, **options)
             rows = []
             for rank, hit in enumerate(hits, start=1):
@@ -107,7 +107,7 @@ def _screen_request(request: object) -> tuple[str, dict]:
     return sdf, options
 
 
-def _parse_queries(sdf: str) -> ShapeSet:
+def _parse_queries(sdf: str, database: ShapeSet) -> ShapeSet:
     from rdkit import Chem
 
     with BytesIO(sdf.encode("utf-8")) as source:
@@ -120,7 +120,7 @@ def _parse_queries(sdf: str) -> ShapeSet:
             molecules.append(molecule)
     if not molecules:
         raise ValueError("sdf must contain at least one query molecule")
-    return ShapeSet.from_rdkit(molecules)
+    return ShapeSet.from_rdkit(molecules, force_field=database.force_field, gaussian=database.gaussian)
 
 
 def serve(path: Path, host: str, port: int, *, mmap: bool) -> None:

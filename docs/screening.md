@@ -16,7 +16,7 @@ metalrocs screen query.sdf library.mrocs --top-k 25 --csv hits.csv \
 	--sdf hits.sdf --source library.sdf.gz
 ```
 
-Use `--parquet hits.parquet` for a Parquet table. If you omit all output flags, the command writes CSV to standard output. The aligned SDF contains the fused score, the representative shape and color scores, and the query and shard indices. The `--source` input provides the original molecule structures and record order for the export.
+Use `--parquet hits.parquet` for a Parquet table. If you omit all output flags, the command writes CSV to standard output. The aligned SDF contains the fused score, the representative shape and color scores, and the query and shard indices. The `--source` input provides the original molecule structures and record order for the export. For libraries prepared in Python with an atom subset, use `transforms=True` and `apply_transform` on the original molecules.
 
 To prepare a library in batches, give `--shard-size` a target number of conformers and use a new directory for the output.
 

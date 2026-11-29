@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from metalrocs import ShapeSet, all_vs_all, knn, overlay_batch, screen
+from metalrocs import ColorForceField, ShapeSet, all_vs_all, knn, overlay_batch, screen
 from metalrocs import _core
 
 
@@ -26,7 +26,7 @@ class ScoreFixture:
         db_rows = self.rows[db_start : db_start + n_db]
         values = MATRIX[np.ix_(q_rows, db_rows)]
         zero = np.zeros_like(values)
-        return SimpleNamespace(result=lambda: (values, zero, values, zero, None, None, None))
+        return SimpleNamespace(result=lambda: (values, zero, values, zero, None, None, None, None))
 
 
 def shapes(rows, molecules=None):
@@ -102,7 +102,7 @@ def test_replaced_shard_cannot_supply_a_pose(cpu_scores, monkeypatch, tmp_path):
 
 
 def test_mapped_archive_arrays_survive_atomic_replacement(monkeypatch, tmp_path):
-    monkeypatch.setattr(_core, "Shapes", lambda *args: None)
+    monkeypatch.setattr(_core, "Shapes", lambda *args, **kwargs: None)
     library = shapes([0, 1])
     path = tmp_path / "library.mrocs"
     library.save(path)
@@ -127,8 +127,10 @@ def test_all_vs_all_and_neighbors_are_directed(cpu_scores):
                                [[0.8, 0.5], [0.6, 0.1], [0.5, 0.1]])
 
 
-def test_metal_ranges_and_mapped_hits_match_resident_overlay(mols, tmp_path):
-    database = ShapeSet.from_rdkit(mols[:3])
+@pytest.mark.parametrize("gaussian", ["pubchem", "exact"])
+def test_metal_ranges_and_mapped_hits_match_resident_overlay(mols, tmp_path, gaussian):
+    force_field = ColorForceField.mills_dean() if gaussian == "exact" else None
+    database = ShapeSet.from_rdkit(mols[:3], gaussian=gaussian, force_field=force_field)
     queries = database[[2, 4]]
     oracle = overlay_batch(queries, database, opt_param=0.5)
     path = tmp_path / "library.mrocs"
@@ -151,3 +153,13 @@ def test_metal_ranges_and_mapped_hits_match_resident_overlay(mols, tmp_path):
     for queries, fits, scores in all_vs_all(mapped, by="ref_tversky_combo", block_size=3):
         dense[queries, fits] = scores
     np.testing.assert_allclose(dense, expected, atol=1e-6)
+
+
+def test_screen_rejects_mismatched_force_fields(mols, tmp_path):
+    queries = ShapeSet.from_rdkit(mols[:1], force_field=ColorForceField.mills_dean())
+    database = ShapeSet.from_rdkit(mols[:1])
+    path = tmp_path / "library.mrocs"
+    database.save(path)
+    for source in (database, [path]):
+        with pytest.raises(ValueError, match="force fields must match"):
+            screen(queries, source)

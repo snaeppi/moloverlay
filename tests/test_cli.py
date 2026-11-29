@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 from rdkit import Chem
 
-from metalrocs import ShapeSet
+from metalrocs import ColorForceField, ShapeSet
 from metalrocs._cli import main
 from metalrocs._server import _ScreenServer
 
@@ -54,7 +54,7 @@ def test_prepare_shards_and_export_ranked_hits(tmp_path, mols):
 def test_prepare_3d_cxsmiles_and_write_parquet(tmp_path):
     parquet = pytest.importorskip("pyarrow.parquet")
     source = tmp_path / "input.cxsmiles"
-    archive = tmp_path / "database"
+    archive = tmp_path / "database.mrocs"
     table = tmp_path / "hits.parquet"
     source.write_text("CCC |(0,0,0;1.5,0,0;2,1,0.5)| propane\n", encoding="utf-8")
     assert main(["prepare", str(source), str(archive)]) == 0
@@ -64,10 +64,12 @@ def test_prepare_3d_cxsmiles_and_write_parquet(tmp_path):
     assert hit["score"] == pytest.approx(1.0)
 
 
-def test_resident_http_server(tmp_path: Path, mols):
+@pytest.mark.parametrize("gaussian", ["pubchem", "exact"])
+def test_resident_http_server(tmp_path: Path, mols, gaussian):
     source = tmp_path / "queries.sdf"
     _write_sdf(source, [("query", mols[0])])
-    database = ShapeSet.from_rdkit(mols[:2], conf_ids=[0, 0])
+    force_field = ColorForceField.mills_dean() if gaussian == "exact" else None
+    database = ShapeSet.from_rdkit(mols[:2], conf_ids=[0, 0], gaussian=gaussian, force_field=force_field)
     with _ScreenServer(("127.0.0.1", 0), database) as server:
         thread = Thread(target=server.serve_forever)
         thread.start()

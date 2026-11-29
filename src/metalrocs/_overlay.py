@@ -2,12 +2,14 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
+from operator import index
 from os import PathLike
 from typing import Literal, TypeVar, get_args
 
 import numpy as np
 
 from metalrocs import _core
+from metalrocs._query import ShapeQuery
 from metalrocs._shapeset import ShapeSet, _as_float64_array
 
 _RankingMetric = Literal[
@@ -16,6 +18,7 @@ _RankingMetric = Literal[
     "fit_tversky", "fit_color_tversky", "fit_tversky_combo",
     "scaled_color",
 ]
+_Starts = Literal["inertial", "current", "atoms", "features", "rings"]
 _PendingContext = TypeVar("_PendingContext")
 
 
@@ -32,6 +35,7 @@ class _Similarity:
     color_tanimoto: np.ndarray
     overlap: np.ndarray
     color_overlap: np.ndarray | None
+    clash_overlap: np.ndarray | None
     _self_overlaps: _SelfOverlaps | None
 
     @property
@@ -114,6 +118,7 @@ class _Similarity:
             overlap=self.overlap[key],
             transform=None if self.transform is None else self.transform[key],
             color_overlap=None if self.color_overlap is None else self.color_overlap[key],
+            clash_overlap=None if self.clash_overlap is None else self.clash_overlap[key],
             _self_overlaps=volumes,
         )
 
@@ -134,6 +139,7 @@ class MoleculeScores(_Similarity):
     overlap: np.ndarray
     transform: np.ndarray | None
     color_overlap: np.ndarray | None = field(default=None, kw_only=True)
+    clash_overlap: np.ndarray | None = field(default=None, kw_only=True)
     _self_overlaps: _SelfOverlaps | None = field(default=None, kw_only=True, repr=False)
 
 
@@ -145,9 +151,9 @@ class Scores(_Similarity):
     calls, arrays have leading shape ``(Q, N)``. ``transform`` maps each
     database conformer from its input coordinates onto the query's input
     coordinates at the scored pose, or is ``None`` when ``scores_only=True``.
-    ``color_tanimoto`` and raw ``color_overlap`` are both zero when the two
-    conformers share no feature type. Tversky and ScaledColor use the raw
-    overlaps at the scored pose and can exceed 1.
+    ``color_tanimoto`` and raw ``color_overlap`` are zero when no feature types
+    interact. ``clash_overlap`` holds the raw overlap with query exclusions
+    when present. Tversky and ScaledColor can exceed 1.
     """
 
     shape_tanimoto: np.ndarray
@@ -156,6 +162,7 @@ class Scores(_Similarity):
     transform: np.ndarray | None
 
     color_overlap: np.ndarray | None = field(default=None, kw_only=True)
+    clash_overlap: np.ndarray | None = field(default=None, kw_only=True)
     _self_overlaps: _SelfOverlaps | None = field(default=None, kw_only=True, repr=False)
 
     def best_per_molecule(
@@ -196,21 +203,24 @@ class Scores(_Similarity):
             overlap=self.overlap[sel],
             transform=None if self.transform is None else self.transform[sel],
             color_overlap=None if self.color_overlap is None else self.color_overlap[sel],
+            clash_overlap=None if self.clash_overlap is None else self.clash_overlap[sel],
             _self_overlaps=volumes,
         )
 
 
-def score(query: ShapeSet, database: ShapeSet, *, scores_only: bool = False) -> Scores:
+def score(query: ShapeSet | ShapeQuery, database: ShapeSet, *, scores_only: bool = False) -> Scores:
     """Score each database conformer where it sits, the way RDKit ``ScoreMol`` does."""
     _check_query(query)
     return _first(score_batch(query, database, scores_only=scores_only))
 
 
 def score_batch(
-    queries: ShapeSet, database: ShapeSet, *, scores_only: bool = False
+    queries: ShapeSet | ShapeQuery, database: ShapeSet, *, scores_only: bool = False
 ) -> Scores:
     """Score every ``(query, database)`` conformer pair where each sits, returning shape ``(Q, N)``."""
-    shape, color, overlap, color_overlap = database._gpu.score(queries._gpu)
+    queries, exclusions = _query_data(queries)
+    _check_force_fields(queries, database)
+    shape, color, overlap, color_overlap, clash_overlap = database._gpu.score(queries._gpu, exclusions)
     transform = (
         None
         if scores_only
@@ -224,48 +234,87 @@ def score_batch(
         overlap=overlap,
         transform=transform,
         color_overlap=color_overlap,
+        clash_overlap=clash_overlap,
         _self_overlaps=_batch_self_overlaps(queries, database),
     )
 
 
 def overlay(
-    query: ShapeSet,
+    query: ShapeSet | ShapeQuery,
     database: ShapeSet,
     *,
     opt_param: float = 1.0,
+    max_preiters: int = 10,
+    max_postiters: int = 30,
+    starts: _Starts = "inertial",
+    initial_poses: np.ndarray | None = None,
+    clash_weight: float = 0.0,
     scores_only: bool = False,
 ) -> Scores:
     """Find the pose of each database conformer that best overlays the query's shape and color.
 
     The search matches RDKit ``rdShapeAlign.AlignShapes``, start pruning included,
     ranking poses by ``opt_param * shape_tanimoto + (1 - opt_param) * color_tanimoto``.
+    ``max_preiters`` limits the search on every start. ``max_postiters`` limits
+    the refinement on the starts that survive pruning.
+    ``starts="current"`` refines the input pose. Explicit ``initial_poses``
+    map fit input coordinates to query input coordinates. Supply a single
+    matrix, a shared ``(S, 4, 4)`` stack, or ``(N, S, 4, 4)`` per fit.
     Pass ``scores_only=True`` to omit allocating and computing ``(N, 4, 4)`` transforms.
     """
     _check_query(query)
-    return _first(overlay_batch(query, database, opt_param=opt_param, scores_only=scores_only))
+    if initial_poses is not None and np.ndim(initial_poses) == 4:
+        initial_poses = np.asarray(initial_poses)[None]
+    return _first(overlay_batch(
+        query, database, opt_param=opt_param, max_preiters=max_preiters,
+        max_postiters=max_postiters, starts=starts, initial_poses=initial_poses,
+        clash_weight=clash_weight, scores_only=scores_only,
+    ))
 
 
 def overlay_batch(
-    queries: ShapeSet,
+    queries: ShapeSet | ShapeQuery,
     database: ShapeSet,
     *,
     opt_param: float = 1.0,
+    max_preiters: int = 10,
+    max_postiters: int = 30,
+    starts: _Starts = "inertial",
+    initial_poses: np.ndarray | None = None,
+    clash_weight: float = 0.0,
     scores_only: bool = False,
 ) -> Scores:
     """Overlay ``queries`` onto ``database`` in one GPU dispatch, ranking poses by ``opt_param``.
 
+    ``starts="atoms"``, ``"features"``, or ``"rings"`` adds translations at
+    query atom, feature, or ring-feature centers. ``initial_poses`` accepts
+    shared matrices or ``(Q, N, S, 4, 4)`` matrices for individual pairs.
+    ``clash_weight`` subtracts weighted pocket overlap from the search objective
+    when the query is a ``ShapeQuery`` with exclusions.
     Pass ``scores_only=True`` to omit allocating and computing ``(Q, N, 4, 4)`` transforms.
     """
     opt = _check_opt_param(opt_param)
-    result = database._gpu.overlay(queries._gpu, opt, scores_only, False)
+    pre, post = _check_iterations(max_preiters, max_postiters)
+    mode = _start_mode(starts)
+    queries, exclusions = _query_data(queries)
+    penalty = _check_clash_weight(clash_weight, exclusions)
+    poses, count = _prepare_initial_poses(initial_poses, len(queries), len(database), starts)
+    _check_force_fields(queries, database)
+    result = database._gpu.overlay(
+        queries._gpu, opt, scores_only, False, pre, post, mode, poses, count, exclusions, penalty,
+    )
     return _overlay_scores(queries, database, result)
 
 
 def overlay_shards(
-    queries: ShapeSet,
+    queries: ShapeSet | ShapeQuery,
     shards: Iterable[str | PathLike[str]],
     *,
     opt_param: float = 1.0,
+    max_preiters: int = 10,
+    max_postiters: int = 30,
+    starts: _Starts = "inertial",
+    clash_weight: float = 0.0,
     scores_only: bool = False,
     mmap: bool = True,
 ) -> Iterator[tuple[ShapeSet, Scores]]:
@@ -276,11 +325,19 @@ def overlay_shards(
     Pass ``mmap=False`` to load legacy archives.
     """
     opt = _check_opt_param(opt_param)
+    pre, post = _check_iterations(max_preiters, max_postiters)
+    mode = _start_mode(starts)
+    queries, exclusions = _query_data(queries)
+    penalty = _check_clash_weight(clash_weight, exclusions)
 
     def submit_shards():
         for path in shards:
             database = ShapeSet.load(path, mmap=mmap)
-            yield database, database._gpu._submit_overlay(queries._gpu, opt, scores_only)
+            _check_force_fields(queries, database)
+            yield database, database._gpu._submit_overlay(
+                queries._gpu, opt, scores_only, False, pre, post, mode,
+                exclusions=exclusions, clash_weight=penalty,
+            )
 
     for database, result in _finish_overlays(submit_shards()):
         yield database, _overlay_scores(queries, database, result)
@@ -307,13 +364,14 @@ def _overlay_scores(
     q_rows: slice = slice(None),
     db_rows: slice = slice(None),
 ) -> Scores:
-    shape, color, overlap, color_overlap, transform, _, _ = result
+    shape, color, overlap, color_overlap, transform, _, _, clash_overlap = result
     return Scores(
         shape_tanimoto=shape,
         color_tanimoto=color,
         overlap=overlap,
         transform=transform,
         color_overlap=color_overlap,
+        clash_overlap=clash_overlap,
         _self_overlaps=_batch_self_overlaps(queries, database, q_rows, db_rows),
     )
 
@@ -325,7 +383,8 @@ def _search(query: ShapeSet, database: ShapeSet, *, opt_param: float = 1.0) -> t
 
 def _search_batch(queries: ShapeSet, database: ShapeSet, *, opt_param: float = 1.0) -> tuple:
     opt = _check_opt_param(opt_param)
-    _, color, overlap, _, transform, evaluations, steps = database._gpu.overlay(
+    _check_force_fields(queries, database)
+    _, color, overlap, _, transform, evaluations, steps, _ = database._gpu.overlay(
         queries._gpu, opt, False, True
     )
     return overlap, color, transform, evaluations, steps
@@ -343,11 +402,87 @@ def _check_opt_param(opt_param: float) -> float:
     return value
 
 
-def _check_query(query: ShapeSet) -> None:
-    if len(query) != 1:
+def _check_query(query: ShapeSet | ShapeQuery) -> None:
+    if isinstance(query, ShapeSet) and len(query) != 1:
         raise ValueError(
             f"query must hold one conformer, got {len(query)}; use overlay_batch or score_batch for multiple queries"
         )
+
+
+def _query_data(query: ShapeSet | ShapeQuery) -> tuple[ShapeSet, np.ndarray | None]:
+    if isinstance(query, ShapeQuery):
+        return query.shape, query._gpu_exclusions
+    return query, None
+
+
+def _check_clash_weight(value: float, exclusions: np.ndarray | None) -> float:
+    weight = float(value)
+    if not 0 <= weight <= np.finfo(np.float32).max:
+        raise ValueError("clash_weight must be nonnegative and fit in float32")
+    if weight and exclusions is None:
+        raise ValueError("positive clash_weight requires a ShapeQuery with exclusions")
+    return weight
+
+
+def _check_force_fields(queries: ShapeSet, database: ShapeSet) -> None:
+    if len(queries.features) and len(database.features) and queries.force_field != database.force_field:
+        raise ValueError("color force fields must match when both sets have color features")
+
+
+def _check_iterations(max_preiters: int, max_postiters: int) -> tuple[int, int]:
+    counts = []
+    for name, value in (("max_preiters", max_preiters), ("max_postiters", max_postiters)):
+        if isinstance(value, (bool, np.bool_)):
+            raise ValueError(f"{name} must be a nonnegative integer")
+        try:
+            count = index(value)
+        except TypeError as exc:
+            raise ValueError(f"{name} must be a nonnegative integer") from exc
+        if count < 0:
+            raise ValueError(f"{name} must be a nonnegative integer")
+        counts.append(count)
+    pre, post = counts
+    if pre + post > np.iinfo(np.uint32).max:
+        raise ValueError("total optimizer iterations exceed uint32 range")
+    return pre, post
+
+
+def _start_mode(starts: _Starts) -> int:
+    try:
+        return get_args(_Starts).index(starts)
+    except ValueError as exc:
+        raise ValueError(f"unknown starts mode {starts!r}") from exc
+
+
+def _prepare_initial_poses(value: np.ndarray | None, q: int, n: int, starts: _Starts):
+    if value is None:
+        return None, 0
+    if starts != "inertial":
+        raise ValueError("initial_poses requires starts='inertial'")
+    poses = _as_float64_array(value, "initial_poses")
+    if poses.ndim == 2:
+        poses = poses[None]
+    if (
+        poses.shape[-2:] != (4, 4)
+        or poses.ndim not in (3, 5)
+        or (poses.ndim == 5 and poses.shape[:2] != (q, n))
+        or poses.shape[-3] == 0
+    ):
+        raise ValueError("initial_poses must have shape (4, 4), (S, 4, 4), or (Q, N, S, 4, 4)")
+    count = poses.shape[-3]
+    flat = poses.reshape(-1, 4, 4)
+    rotation = flat[:, :3, :3]
+    if (
+        not np.allclose(flat[:, 3, :], [0, 0, 0, 1], atol=1e-6, rtol=0)
+        or not np.allclose(rotation @ rotation.swapaxes(1, 2), np.eye(3), atol=1e-5, rtol=0)
+        or not np.allclose(np.linalg.det(rotation), 1, atol=1e-5, rtol=0)
+    ):
+        raise ValueError("initial_poses must be proper rigid transforms")
+    with np.errstate(over="ignore"):
+        rows = np.ascontiguousarray(flat[:, :3], dtype=np.float32)
+    if not np.isfinite(rows).all():
+        raise ValueError("initial_poses must fit in float32")
+    return rows, count
 
 
 def _first(scores: Scores) -> Scores:

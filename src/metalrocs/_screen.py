@@ -15,6 +15,7 @@ import numpy as np
 from metalrocs import _core
 from metalrocs._overlay import (
     Scores,
+    _check_force_fields,
     _check_opt_param,
     _check_ranking_metric,
     _finish_overlays,
@@ -172,6 +173,7 @@ def _score_blocks(
 
     def submit_blocks():
         for shard_index, path, shapes, archive_id in sources():
+            _check_force_fields(queries, shapes)
             for db_rows in _ranges(len(shapes), width):
                 for q_rows in _ranges(len(queries), height):
                     block = _Block(shapes, shard_index, path, q_rows, db_rows, archive_id)

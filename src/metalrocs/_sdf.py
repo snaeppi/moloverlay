@@ -84,6 +84,8 @@ def write_aligned_sdf(
     }
     if selected.color_overlap is not None:
         properties["color_overlap"] = selected.color_overlap
+    if selected.clash_overlap is not None:
+        properties["clash_overlap"] = selected.clash_overlap
     if selected._self_overlaps is not None:
         properties.update(
             ref_tversky=selected.ref_tversky,

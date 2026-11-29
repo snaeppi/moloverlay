@@ -41,6 +41,21 @@ def test_color_is_zero_without_a_shared_feature_type():
     assert np.all(result.shape_tanimoto > 0.3)
 
 
+def test_exact_gaussian_scores_outside_pubchem_cutoff(tmp_path):
+    query = ShapeSet.from_arrays([[0, 0, 0]], [3.0], gaussian="exact")
+    database = ShapeSet.from_arrays([[5, 0, 0]], [3.0], gaussian="exact")
+    path = tmp_path / "exact.mrocs"
+    database.save(path)
+    loaded = ShapeSet.load(path, mmap=True)
+    alpha = np.pi / (4 * np.pi / (3 * 2.7)) ** (2 / 3) / 9
+    expected = 2.7**2 * (np.pi / (2 * alpha)) ** 1.5 * np.exp(-alpha * 25 / 2)
+    np.testing.assert_allclose(score(query, loaded).overlap, expected, rtol=2e-6)
+    np.testing.assert_allclose(overlay(query, loaded).shape_tanimoto, 1.0, atol=1e-6)
+    pubchem = ShapeSet.from_arrays([[0, 0, 0]], [3.0])
+    with pytest.raises(ValueError):
+        score(pubchem, loaded)
+
+
 @pytest.mark.parametrize("opt_param", [None, 1.0, 0.25])
 def test_extended_metrics_match_gaussian_oracle(opt_param):
     ref_radii = np.array([1.2, 1.7])

@@ -14,7 +14,7 @@ Compare the same 3D conformers at the same `opt_param` with the same default col
 
 ## Does metal-rocs run OpenEye workflows unchanged?
 
-metal-rocs has its own Python API and `.mrocs` archive format. Its default color features follow RDKit's five feature families. See the [roadmap](roadmap.md) for FastROCS-style features such as configurable color force fields and server support.
+metal-rocs has its own Python API and `.mrocs` archive format. Its default color features follow RDKit's five feature families. The cookbook covers custom color force fields, consensus queries, receptor exclusions, and electrostatic rescoring. [Cookbook](cookbook.md) · [Roadmap](roadmap.md)
 
 ## What if I have SMILES or 2D structures?
 
