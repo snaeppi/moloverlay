@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import os
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from operator import index
 from pathlib import Path
 
@@ -10,6 +11,17 @@ import numpy as np
 
 from metalrocs._overlay import MoleculeScores, Scores, apply_transform
 from metalrocs._shapeset import ShapeSet, _as_int_array
+
+
+@dataclass(frozen=True)
+class _AlignedConformer:
+    molecule: object
+    mol_index: int
+    conf_id: int
+    atom_count: int
+    name: str | None
+    transform: np.ndarray
+    properties: Mapping[str, float]
 
 
 def write_aligned_sdf(
@@ -83,36 +95,48 @@ def write_aligned_sdf(
             scaled_color=selected.scaled_color,
         )
 
+    atom_counts = database.offsets[1:][db_rows] - database.offsets[:-1][db_rows]
+
+    def conformers():
+        for k, (mol_index, conf_id, atom_count, transform) in enumerate(
+            zip(database.mol_index[db_rows], database.conf_id[db_rows], atom_counts, transforms)
+        ):
+            mol_index, conf_id = int(mol_index), int(conf_id)
+            try:
+                mol = None if mol_index < 0 and not isinstance(molecules, Mapping) else molecules[mol_index]
+            except (IndexError, KeyError) as exc:
+                raise ValueError(f"missing molecule for mol_index {mol_index}") from exc
+            yield _AlignedConformer(
+                mol, mol_index, conf_id, int(atom_count), database.molecule_names.get(mol_index),
+                transform, {prop: float(values[k]) for prop, values in properties.items()},
+            )
+
+    _write_aligned_conformers(Path(path), conformers())
+
+
+def _write_aligned_conformers(target: Path, conformers: Iterable[_AlignedConformer]) -> None:
     from rdkit import Chem
 
-    target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    atom_counts = database.offsets[1:][db_rows] - database.offsets[:-1][db_rows]
     with tempfile.TemporaryDirectory(dir=target.parent, prefix=".metalrocs-") as tmp:
         staging = Path(tmp) / "aligned.sdf"
         with Chem.SDWriter(str(staging)) as writer:
-            for k, (mol_index, conf_id, atom_count, transform) in enumerate(
-                zip(database.mol_index[db_rows], database.conf_id[db_rows], atom_counts, transforms)
-            ):
-                mol_index, conf_id = int(mol_index), int(conf_id)
-                try:
-                    mol = None if mol_index < 0 and not isinstance(molecules, Mapping) else molecules[mol_index]
-                except (IndexError, KeyError) as exc:
-                    raise ValueError(f"missing molecule for mol_index {mol_index}") from exc
+            for record in conformers:
+                mol, mol_index, conf_id = record.molecule, record.mol_index, record.conf_id
                 if mol is None:
                     raise ValueError(f"missing molecule for mol_index {mol_index}")
-                if mol.GetNumHeavyAtoms() != int(atom_count):
+                if mol.GetNumHeavyAtoms() != record.atom_count:
                     raise ValueError(f"heavy-atom count for mol_index {mol_index} does not match database")
                 aligned = Chem.Mol(mol, confId=conf_id)
-                apply_transform(aligned, transform, conf_id, copy=False)
-                name = database.molecule_names.get(mol_index)
+                apply_transform(aligned, record.transform, conf_id, copy=False)
+                name = record.name
                 if name is not None:
                     if "\n" in name or "\r" in name:
                         raise ValueError(f"molecule name for mol_index {mol_index} must fit on one SDF line")
                     aligned.SetProp("_Name", name)
                 aligned.SetIntProp("mol_index", mol_index)
                 aligned.SetIntProp("conf_id", conf_id)
-                for prop, values in properties.items():
-                    aligned.SetDoubleProp(prop, float(values[k]))
+                for prop, value in record.properties.items():
+                    aligned.SetDoubleProp(prop, value)
                 writer.write(aligned, confId=conf_id)
         os.replace(staging, target)
