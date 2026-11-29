@@ -4,7 +4,7 @@ from rdkit.Chem import rdShapeAlign
 
 import oracle
 from conftest import embed
-from metalrocs import ShapeSet, overlay, score, score_batch
+from metalrocs import ShapeSet, overlay, overlay_batch, score, score_batch
 
 
 def test_score_matches_oracle_and_score_mol(mols):
@@ -39,6 +39,74 @@ def test_color_is_zero_without_a_shared_feature_type():
     result = score(ShapeSet.from_rdkit([octane]), ShapeSet.from_rdkit([hexane, benzene]))
     assert result.color_tanimoto.tolist() == [0.0, 0.0]
     assert np.all(result.shape_tanimoto > 0.3)
+
+
+@pytest.mark.parametrize("opt_param", [None, 1.0, 0.25])
+def test_extended_metrics_match_gaussian_oracle(opt_param):
+    ref_radii = np.array([1.2, 1.7])
+    fit_radii = np.array([1.7, 1.2, 1.3, 1.4])
+    queries = ShapeSet.from_arrays(
+        np.zeros((2, 3)), ref_radii, [0, 1, 2],
+        feature_coords=[[0, 0, 0]], feature_types=[1], feature_offsets=[0, 1, 1],
+    )
+    database = ShapeSet.from_arrays(
+        np.zeros((4, 3)), fit_radii, [0, 1, 2, 3, 4],
+        feature_coords=[[0, 0, 0], [0, 0, 0], [0, 0, 0], [0.7, 0, 0]],
+        feature_types=[1, 1, 2, 1], feature_offsets=[0, 2, 3, 4, 4],
+        mol_index=[5, 5, 9, 9],
+    )
+    if opt_param is None:
+        batch = score_batch(queries, database, scores_only=True)
+        single = score(queries[0], database)
+    else:
+        batch = overlay_batch(queries, database, opt_param=opt_param, scores_only=True)
+        single = overlay(queries[0], database, opt_param=opt_param)
+
+    kappa = np.pi / (4 * np.pi / (3 * oracle.P)) ** (2 / 3)
+    alpha_ref = kappa / ref_radii[:, None] ** 2
+    alpha_fit = kappa / fit_radii ** 2
+    shape_overlap = oracle.P**2 * (np.pi / (alpha_ref + alpha_fit)) ** 1.5
+    ref_shape = oracle.P**2 * (np.pi / (2 * alpha_ref)) ** 1.5
+    fit_shape = oracle.P**2 * (np.pi / (2 * alpha_fit)) ** 1.5
+    alpha_color = kappa / 1.08265**2
+    unit = oracle.P**2 * (np.pi / (2 * alpha_color)) ** 1.5
+    shifted = unit * (1 - alpha_color * 0.7**2 / (2 * 1024)) ** 1024
+    color_overlap = np.array([[2 * unit, 0, shifted, 0], [0, 0, 0, 0]])
+    ref_color = np.array([[unit], [0]])
+    fit_color = unit * np.array([4, 1, 1, 0])
+
+    def color_tversky(ref_weight, fit_weight):
+        denom = ref_weight * ref_color + fit_weight * fit_color
+        return np.divide(color_overlap, denom, where=denom > 0, out=np.zeros_like(color_overlap))
+
+    ref_tversky = shape_overlap / (0.95 * ref_shape + 0.05 * fit_shape)
+    fit_tversky = shape_overlap / (0.05 * ref_shape + 0.95 * fit_shape)
+    expected = {
+        "overlap": shape_overlap,
+        "color_overlap": color_overlap,
+        "ref_tversky": ref_tversky,
+        "fit_tversky": fit_tversky,
+        "ref_color_tversky": color_tversky(0.95, 0.05),
+        "fit_color_tversky": color_tversky(0.05, 0.95),
+        "ref_tversky_combo": ref_tversky + color_tversky(0.95, 0.05),
+        "fit_tversky_combo": fit_tversky + color_tversky(0.05, 0.95),
+        "scaled_color": color_tversky(1.0, 0.0),
+    }
+    best = batch.best_per_molecule(database, by="scaled_color")
+    np.testing.assert_array_equal(best.conf_index, [[0, 2], [0, 2]])
+    assert best.transform is None
+    for name, value in expected.items():
+        np.testing.assert_allclose(getattr(batch, name), value, rtol=1e-5)
+        np.testing.assert_allclose(getattr(single, name), value[0], rtol=1e-5)
+        np.testing.assert_allclose(getattr(best, name), value[:, [0, 2]], rtol=1e-5)
+
+    np.testing.assert_allclose(single.weighted_combo(0.65, 0.35),
+                               0.65 * single.shape_tanimoto + 0.35 * single.color_tanimoto)
+    assert single.best_per_molecule(database, w_shape=0).conf_index[0] == 0
+    assert single.best_per_molecule(database, w_color=0).conf_index[0] == 1
+    for weight in (np.nan, np.inf, 1e100, 3e38):
+        with pytest.raises(ValueError, match="finite absolute sum within float32 range"):
+            single.weighted_combo(w_shape=3e38, w_color=weight)
 
 
 def test_query_with_several_conformers_is_rejected(mols):

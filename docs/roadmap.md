@@ -39,12 +39,9 @@ Items 1 to 7 are complete on `main` (`PR #1` to `PR #9`, `PR #13` to `PR #15`).
 
 Extend the `ShapeSet` storage format and scoring surface so large persisted databases are self-contained, zero-copy capable on Apple Silicon, and ready for richer color models.
 
-- **Versioned, 16 KB-aligned `.mrocs` binary format.** Evolve beyond the initial `.npz` archive to a versioned binary format whose array payloads align to 16 KB (Apple Silicon ARM64 page size), enabling Track C zero-copy `mmap` directly into Metal (`newBufferWithBytesNoCopy`). Reserve optional sections for molecule metadata, color force-field descriptors, and per-atom or per-feature weights and radii.
-- **Molecule metadata in `ShapeSet`.** Persist optional molecule identifiers/names (such as SDF `_Name`, ZINC, or ChEMBL IDs) alongside `mol_index` and `conf_id` so reloaded databases do not rely on an external sidecar mapping.
-- **Extended similarity metrics and export helpers.**
-  - Expose `color_overlap` on `Scores` and `MoleculeScores`.
-  - Add `RefTversky` and `FitTversky` (shape, color, and combo variants), `ScaledColor` (query-scaled color overlap for queries with few features), and customizable combo weights (`w_shape * shape + w_color * color`).
-  - Add an aligned SDF export helper that applies transforms and attaches score SD properties (`shape_tanimoto`, `color_tanimoto`, `tanimoto_combo`, etc.).
+- [x] **Versioned, 16 KB-aligned `.mrocs` files.** Save aligned arrays, load read-only mapped host views, and read legacy `.npz` archives. The directory reserves section IDs for color force-field descriptors and per-atom and per-feature weights and radii. [ShapeSet file format](design.md#shapeset-file-format)
+- [x] **Molecule metadata in `ShapeSet`.** Save optional names and identifiers in `molecule_names`, keyed by `mol_index`, and retain them when selecting or reindexing conformers.
+- [x] **Extended metrics and SDF export.** Expose `color_overlap`, the shape, color, and combo variants of RefTversky and FitTversky, ScaledColor, and weighted Tanimoto combos on both score result types. Export aligned conformers and score properties with `write_aligned_sdf`.
 
 ## Track B: Search algorithms and scientific features
 
@@ -71,7 +68,7 @@ Turn `metal-rocs` into a practical end-to-end virtual screening engine that take
 
 - **Chunked top-K screening and multi-query fusion.** Add a high-level `screen(queries, database, top_k=..., by=..., per_molecule=True)` API that chunks GPU dispatches beneath `maxBufferLength`, reduces conformers to best-per-molecule on the fly, keeps peak host memory `O(K)`, and supports multi-query fusion (`max`, `mean`, reciprocal rank fusion).
 - **All-vs-all and k-NN 3D similarity.** Chunked `all_vs_all` / sparse k-NN search for 3D clustering, MaxMin diversity selection, and SAR-cliff matrices without materializing full `(N, N, 4, 4)` transform tensors.
-- **Zero-copy `mmap` and sharded out-of-core libraries.** Bind 16 KB-aligned `.mrocs` files directly as Metal buffers (`newBufferWithBytesNoCopy`) for instant startup on large resident libraries, and stream sharded libraries when databases exceed RAM.
+- **Zero-copy `mmap` and sharded out-of-core libraries.** Bind 16 KB-aligned `.mrocs` files directly as Metal buffers (`newBufferWithBytesNoCopy`) for instant startup on large resident libraries. Use Track D's `overlay_shards` to stream per-shard scores and metadata into the Track C screening and ranking API.
 - **CLI (`metalrocs`).** Thin command-line interface built on optional dependencies:
   - `metalrocs prepare` to convert SDF/SMILES-3D libraries into persisted databases.
   - `metalrocs screen` to query databases and write aligned top-K hits to SDF (with score SD properties) plus CSV/Parquet score tables.
@@ -82,15 +79,18 @@ Turn `metal-rocs` into a practical end-to-end virtual screening engine that take
 Run on an idle GPU with repeatable thermals. Keep kernel micro-tuning behind clean A/B measurements against `benchmarks/run.py` and the accuracy gates in [design.md](design.md#verification).
 
 - **Float32 kernel and GPU optimization.**
-  - [ ] Establish an idle-GPU baseline for `overlay_batch`, fused Metal post-processing, `scores_only=True`, and `opt_param < 1.0` against the single-query baseline (`benchmarks/results/2026-11-26-m4pro.md`).
-  - [ ] Simplify inner-loop pair arithmetic: compute `inv_s = 1 / (a.w + b.w)` and `rsqrt(s)` once, reuse `gamma = a.w * b.w * inv_s` in `overlap_gradient`, and benchmark early `d2 >= kCutoff2` skipping and inner-loop unrolling.
-  - [ ] Replace `pose_of`, `after`, and `rigid_of` inside `climb` with direct quaternion composition to cut the 3.5 ns fixed overhead per evaluation (44% of small-conformer time).
-  - [ ] Benchmark sorting conformers by `(degenerate_axes, n_atoms)` to improve SIMD-group load balance across threadgroups.
-  - [ ] Time the `half` 7-pose nudged start picker on a quiet GPU (already parity-verified in prototypes).
-  - [ ] Overlap disk/shard I/O with GPU execution using async double-buffered Metal command buffers for sharded Track C screening.
-- **Precision modes (`full`, mixed precision, and fast `half2`).**
-  - [ ] **Mixed precision (primary):** speed up search with minimal accuracy loss, for example by decoupling Cycle 0 early stopping from `binary16` noise while polishing Cycle 1 in `float32`, while keeping a strict full-precision `float32` mode available if any tradeoff remains.
-  - [ ] **Fast `half2` mode (secondary):** evaluate an opt-in low-precision mode using packed `half2` arithmetic, gated on quiet-GPU speedup and DUD-E enrichment parity rather than strict `1e-4` per-pair parity.
+  - [x] Record an idle-GPU baseline for single-query and batched overlay with transforms, `scores_only=True`, and joint shape/color search. [M4 Pro Track D benchmark](../benchmarks/results/2026-11-29-track-d-m4pro.md)
+  - [x] Reuse the reciprocal alpha sum and Gaussian exponent coefficient in the overlap and gradient. Early cutoff branching increased batched wall time by 3.1%.
+  - [x] Compose the search step directly in quaternion space. Throughput rose 3.3% after the pair arithmetic change.
+  - [x] Benchmark sorting conformers by `(degenerate_axes, n_atoms)`. The resident sorted library showed no measurable throughput gain.
+  - [x] Benchmark inner-loop unrolling. Four-way unrolling cut resident batch wall time by 0.9% with identical scores.
+  - [x] Time the `half` 7-pose nudged start picker. The prototype saved less than 0.5% and increased the number of NCI score differences. The picker uses `float32`.
+  - [x] Overlap shard loading and upload with GPU execution. `overlay_shards` uses two pending Metal command buffers and returns the same scores and transforms as resident overlay.
+- **Precision mode experiments.**
+  - [x] Evaluate mixed precision for Cycle 0 with `float32` polishing, and half-precision gradient products with a `float32` objective. Both prototypes slowed the search and missed the RDKit accuracy bars. Search uses `float32`.
+  - [x] Evaluate packed `half2` search on a quiet GPU and against DUD-E enrichment. The faster prototypes changed EF1% on two targets each, so the release keeps a single precision mode.
+
+[Follow-up measurements and precision decisions](../benchmarks/results/2026-11-29-track-d-roadmap.md)
 
 ## Track E: Documentation, benchmarks, visuals, and distribution
 
@@ -107,7 +107,9 @@ Make `metal-rocs` easy to understand, verify, reproduce, and install.
   - Getting Started and Cookbook (SDF screening, per-molecule aggregation, multi-query batching, scoring docked poses, aligned SDF export, Jupyter `py3Dmol` visualization).
   - Coordinate and `4x4` transform convention reference (including `SO(3)` proper-rotation chirality preservation and how `frame` relates to `transform`).
   - Comparison and FAQ covering RDKit `rdShapeAlign`, OpenEye FastROCS, ROSHAMBO / ROSHAMBO2, and Shape-It.
-- **Expanded virtual screening validation.** Complete all 8 DUD-E diverse targets, add LIT-PCBA benchmarks, and run enrichment ablation studies measuring gains from `opt_param`, Mills-Dean color features, and exclusion volumes over default RDKit.
+- **Expanded virtual screening validation.** All 8 DUD-E diverse targets now run with zero subsampling, and `benchmarks/enrichment.py --opt-params` ablates `opt_param` against default RDKit. See the [8-target report](../benchmarks/results/2026-11-29-dude-enrichment.md). Remaining:
+  - [ ] LIT-PCBA benchmarks.
+  - [ ] Ablate Mills-Dean color features and exclusion volumes once Track B lands them.
 - **Packaging and ecosystem.** Generate `_core.pyi` type stubs via nanobind, publish wheels and sdists to PyPI, and add a `conda-forge` feedstock for conda/mamba/pixi users.
 
 ## Deferred

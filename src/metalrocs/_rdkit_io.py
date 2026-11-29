@@ -57,6 +57,7 @@ _ExtractedMol = tuple[
     list[int],
     list[int],
     list[int],
+    str | None,
 ]
 
 
@@ -80,12 +81,19 @@ def _feature_weights(mol, index: list[int], families: list) -> tuple[np.ndarray,
     return np.reshape(weights, (len(types), len(index))), types
 
 
+def _molecule_name(mol) -> str | None:
+    if mol is not None and mol.HasProp("_Name"):
+        return mol.GetProp("_Name") or None
+    return None
+
+
 def _extract_mol(
     mol,
     mol_idx: int,
     conf_ids_for_mol: int | Iterable[int] | None,
     color: bool,
     skip_invalid: bool,
+    name: str | None,
 ) -> _ExtractedMol | None:
     if mol is None:
         if skip_invalid:
@@ -157,14 +165,15 @@ def _extract_mol(
 
     if not coords:
         return None
-    return coords, radii, sizes, feat_coords, feat_types, feat_sizes, mol_indices, conf_ids
+    return coords, radii, sizes, feat_coords, feat_types, feat_sizes, mol_indices, conf_ids, name
 
 
 def _pack_extracted(records: Sequence[_ExtractedMol]) -> tuple | None:
     coords, radii, sizes, feat_coords, feat_types, feat_sizes = [], [], [], [], [], []
     mol_indices, conf_ids = [], []
+    molecule_names = {}
     for rec in records:
-        c, r, s, fc, ft, fs, mi, ci = rec
+        c, r, s, fc, ft, fs, mi, ci, name = rec
         coords.extend(c)
         radii.extend(r)
         sizes.extend(s)
@@ -173,6 +182,8 @@ def _pack_extracted(records: Sequence[_ExtractedMol]) -> tuple | None:
         feat_sizes.extend(fs)
         mol_indices.extend(mi)
         conf_ids.extend(ci)
+        if name is not None:
+            molecule_names[mi[0]] = name
     if not coords:
         return None
     all_coords = np.concatenate(coords)
@@ -199,19 +210,20 @@ def _pack_extracted(records: Sequence[_ExtractedMol]) -> tuple | None:
         feat_offsets,
         np.array(mol_indices, dtype=np.int32),
         np.array(conf_ids, dtype=np.int32),
+        molecule_names,
     )
 
 
 def _extract_mol_binaries_chunk(
-    args: tuple[list[tuple[bytes, int, int | list[int] | None]], bool, bool],
+    args: tuple[list[tuple[bytes, int, int | list[int] | None, str | None]], bool, bool],
 ) -> list[_ExtractedMol]:
     from rdkit import Chem
 
     items, color, skip_invalid = args
     out: list[_ExtractedMol] = []
-    for blob, mol_idx, cids in items:
+    for blob, mol_idx, cids, name in items:
         mol = Chem.Mol(blob) if blob else None
-        rec = _extract_mol(mol, mol_idx, cids, color, skip_invalid)
+        rec = _extract_mol(mol, mol_idx, cids, color, skip_invalid, name)
         if rec is not None:
             out.append(rec)
     return out
@@ -226,7 +238,7 @@ def _extract_sdf_blocks_chunk(
     out: list[_ExtractedMol] = []
     for mol_idx, block in items:
         mol = Chem.MolFromMolBlock(block, sanitize=sanitize, removeHs=remove_hs)
-        rec = _extract_mol(mol, mol_idx, None, color, skip_invalid)
+        rec = _extract_mol(mol, mol_idx, None, color, skip_invalid, _molecule_name(mol))
         if rec is not None:
             out.append(rec)
     return out
@@ -261,9 +273,9 @@ def _check_positive_int(value: int, name: str) -> int:
     return int(value)
 
 
-def _serialize_mol(mol, mol_idx: int, cids) -> tuple[bytes, int, int | list[int] | None]:
+def _serialize_mol(mol, mol_idx: int, cids) -> tuple[bytes, int, int | list[int] | None, str | None]:
     if mol is None:
-        return b"", mol_idx, None
+        return b"", mol_idx, None, None
     from rdkit import Chem
 
     cids_val = (
@@ -271,7 +283,7 @@ def _serialize_mol(mol, mol_idx: int, cids) -> tuple[bytes, int, int | list[int]
         if cids is None
         else (int(cids) if isinstance(cids, (int, np.integer)) else [int(c) for c in cids])
     )
-    return mol.ToBinary(Chem.PropertyPickleOptions.CoordsAsDouble), mol_idx, cids_val
+    return mol.ToBinary(Chem.PropertyPickleOptions.CoordsAsDouble), mol_idx, cids_val, _molecule_name(mol)
 
 
 def _chunk_tasks(items: Iterable, chunk_size: int, *extra) -> Iterator[tuple]:
@@ -334,7 +346,7 @@ def _iter_rdkit_records(
     if workers == 1:
         for i, mol in enumerate(mols):
             cids = None if conf_ids is None else conf_ids[i]
-            rec = _extract_mol(mol, i, cids, color, skip_invalid)
+            rec = _extract_mol(mol, i, cids, color, skip_invalid, _molecule_name(mol))
             if rec is not None:
                 yield rec
         return
@@ -361,7 +373,7 @@ def _iter_sdf_records(
 
         for idx, block in _iter_sdf_blocks(path):
             mol = Chem.MolFromMolBlock(block, sanitize=sanitize, removeHs=remove_hs)
-            rec = _extract_mol(mol, idx, None, color, skip_invalid)
+            rec = _extract_mol(mol, idx, None, color, skip_invalid, _molecule_name(mol))
             if rec is not None:
                 yield rec
         return

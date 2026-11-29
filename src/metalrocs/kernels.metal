@@ -12,13 +12,16 @@ inline float pubchem_exp(float x) {
   return exp(x * (1.0f + x * (-1.0f / 2048.0f + x * (1.0f / 3145728.0f - x / 4294967296.0f))));
 }
 
+inline float pair_value(float d2, float s, float inv_s, float gamma) {
+  float v = (kP2 * M_PI_F * sqrt(M_PI_F)) * inv_s * rsqrt(s) * pubchem_exp(-gamma * d2);
+  return d2 < kCutoff2 ? v : 0.0f;
+}
+
 inline float pair_overlap(float4 a, float4 b) {
   float3 d = a.xyz - b.xyz;
-  float d2 = dot(d, d);
   float s = a.w + b.w;
-  float c = M_PI_F / s;
-  float v = kP2 * c * sqrt(c) * pubchem_exp(-a.w * b.w / s * d2);
-  return d2 < kCutoff2 ? v : 0.0f;
+  float inv_s = 1.0f / s;
+  return pair_value(dot(d, d), s, inv_s, a.w * b.w * inv_s);
 }
 
 // Color features carry their type in w and overlap only features of the same type.
@@ -49,14 +52,6 @@ inline float3 apply(const Pose pose, float3 v) {
   return float3(dot(pose.row[0].xyz, v) + pose.row[0].w,
                 dot(pose.row[1].xyz, v) + pose.row[1].w,
                 dot(pose.row[2].xyz, v) + pose.row[2].w);
-}
-
-inline Pose after(Pose a, Pose b) {
-  Pose p;
-  for (int i = 0; i < 3; ++i)
-    p.row[i] = a.row[i].x * b.row[0] + a.row[i].y * b.row[1] + a.row[i].z * b.row[2] +
-               float4(0, 0, 0, a.row[i].w);
-  return p;
 }
 
 inline Pose relative_pose(Pose q_frame, Pose db_frame) {
@@ -193,6 +188,7 @@ kernel void score_pair(device const float4 *query_atoms [[buffer(0)]],
                        device float *out_color [[buffer(11)]],
                        device float *out_overlap [[buffer(12)]],
                        constant uint &n_db [[buffer(13)]],
+                       device float *out_color_overlap [[buffer(14)]],
                        uint2 gid [[thread_position_in_grid]],
                        uint lane [[thread_index_in_simdgroup]]) {
   uint k = gid.x / 32, q = gid.y;
@@ -216,6 +212,7 @@ kernel void score_pair(device const float4 *query_atoms [[buffer(0)]],
     out_shape[idx] = clamped_tanimoto(ov, qm.self_overlap + dm.self_overlap);
     out_color[idx] = clamped_tanimoto(cv, qm.self_color + dm.self_color);
     out_overlap[idx] = ov;
+    out_color_overlap[idx] = cv;
   }
 }
 
@@ -267,26 +264,17 @@ inline Pose pose_of(Rigid r) {
   return p;
 }
 
-inline Rigid rigid_of(Pose m) {
-  float m0 = m.row[0].x, m1 = m.row[0].y, m2 = m.row[0].z;
-  float m3 = m.row[1].x, m4 = m.row[1].y, m5 = m.row[1].z;
-  float m6 = m.row[2].x, m7 = m.row[2].y, m8 = m.row[2].z;
-  float trace = 1 + m0 + m4 + m8;
-  float4 q;
-  if (trace > 0.00001f) {
-    float s = 2 * sqrt(trace);
-    q = float4(0.25f * s, (m7 - m5) / s, (m2 - m6) / s, (m3 - m1) / s);
-  } else if (m0 > m4 && m0 > m8) {
-    float s = 2 * sqrt(1 + m0 - m4 - m8);
-    q = float4((m7 - m5) / s, 0.25f * s, (m3 + m1) / s, (m2 + m6) / s);
-  } else if (m4 > m8) {
-    float s = 2 * sqrt(1 + m4 - m0 - m8);
-    q = float4((m2 - m6) / s, (m3 + m1) / s, 0.25f * s, (m7 + m5) / s);
-  } else {
-    float s = 2 * sqrt(1 + m8 - m0 - m4);
-    q = float4((m3 - m1) / s, (m2 + m6) / s, (m7 + m5) / s, 0.25f * s);
-  }
-  return {normalize(q), float3(m.row[0].w, m.row[1].w, m.row[2].w)};
+inline Rigid compose(Rigid step, Rigid at) {
+  float3 a = step.q.yzw, b = at.q.yzw;
+  float4 q = normalize(float4(step.q.x * at.q.x - dot(a, b),
+                             step.q.x * b + at.q.x * a + cross(a, b)));
+  // The line search uses quaternion components, so keep the matrix conversion's sign rule.
+  float3 magnitude = abs(q.yzw);
+  float largest = magnitude.x > max(magnitude.y, magnitude.z) ? q.y
+                 : magnitude.y > magnitude.z ? q.z : q.w;
+  float sign_component = abs(q.x) > 0.00158113883f ? q.x : largest;
+  if (sign_component < 0.0f) q = -q;
+  return {q, apply(pose_of(step), at.t)};
 }
 
 inline Overlap overlap_gradient(device const float4 *query, uint n_query,
@@ -297,11 +285,16 @@ inline Overlap overlap_gradient(device const float4 *query, uint n_query,
   for (uint i = lanes.atom, g = lanes.chunk; g < lanes.groups; advance(lanes, i, g)) {
     float4 a = float4(apply(pose, atoms[begin + i].xyz), atoms[begin + i].w);
     float3 pull = 0.0f;
+    #pragma clang loop unroll_count(4)
     for (uint j = g; j < n_query; j += lanes.groups) {
       float4 b = query[j];
-      float v = pair_overlap(a, b);
+      float3 d = a.xyz - b.xyz;
+      float s = a.w + b.w;
+      float inv_s = 1.0f / s;
+      float gamma = a.w * b.w * inv_s;
+      float v = pair_value(dot(d, d), s, inv_s, gamma);
       value += v;
-      pull += (b.xyz - a.xyz) * (-2.0f * a.w * b.w / (a.w + b.w) * v);
+      pull += d * (2.0f * gamma * v);
     }
     dq += 2.0f * cross(a.xyz, pull);
     dt += pull;
@@ -393,9 +386,8 @@ inline Search climb(device const float4 *query, uint n_query, device const float
         break;
       }
       Rigid step = {float4(sqrt(1.0f - dot(step_q, step_q)), step_q), step_t};
-      Pose moved = after(pose_of(step), pose_of(at));
-      Rigid trial = rigid_of(moved);
-      Overlap o = overlap_gradient(query, n_query, atoms, begin, lanes, moved);
+      Rigid trial = compose(step, at);
+      Overlap o = overlap_gradient(query, n_query, atoms, begin, lanes, pose_of(trial));
       ++evaluations;
       overlap = o.value;
       g = o.grad;
@@ -465,6 +457,7 @@ kernel void overlay(device const float4 *query_atoms [[buffer(0)]],
                     device uint *out_evaluations [[buffer(14)]],
                     device uint *out_steps [[buffer(15)]],
                     constant OverlayParams &params [[buffer(16)]],
+                    device float *out_color_overlap [[buffer(17)]],
                     uint2 gid [[thread_position_in_grid]],
                     uint lane [[thread_index_in_simdgroup]],
                     uint group [[simdgroup_index_in_threadgroup]]) {
@@ -559,6 +552,7 @@ kernel void overlay(device const float4 *query_atoms [[buffer(0)]],
     out_shape[idx] = clamped_tanimoto(best.overlap, sum_self);
     out_color[idx] = clamped_tanimoto(best_color, sum_color);
     out_overlap[idx] = best.overlap;
+    out_color_overlap[idx] = best_color;
     if (params.write_transform != 0u) {
       out_pose[idx] = best_p;
     }

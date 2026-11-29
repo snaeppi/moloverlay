@@ -1,5 +1,8 @@
 import gzip
+import struct
 import warnings
+from mmap import mmap
+
 import numpy as np
 import pytest
 from rdkit import Chem
@@ -293,6 +296,146 @@ def test_save_and_load_round_trip_and_validation(mols, tmp_path):
             ShapeSet.load(bad_alpha_path)
 
 
+@pytest.mark.parametrize("color", [False, True])
+def test_aligned_archive_and_read_only_mapping(mols, tmp_path, color):
+    src = ShapeSet.from_rdkit(mols[:2], color=color)
+    path = tmp_path / "db.mrocs"
+    src.save(path)
+    data = path.read_bytes()
+    assert len(data) % 16384 == 0
+    assert struct.unpack_from("<8sII", data) == (b"MROCSBIN", 1, 10)
+    sections = list(struct.iter_unpack("<IIQQ", data[16 : 16 + 10 * 24]))
+    assert all(offset % 16384 == 0 for _, _, offset, _ in sections)
+    _, _, atoms_offset, atoms_size = sections[0]
+    assert data[atoms_offset : atoms_offset + atoms_size] == src.atoms.tobytes()
+
+    mapped = ShapeSet.load(path, mmap=True)
+    src[0].save(path)
+    assert len(ShapeSet.load(path)) == 1
+    for name in ("atoms", "features", "offsets", "frame", "mol_index", "conf_id"):
+        array = getattr(mapped, name)
+        assert isinstance(array.base, mmap)
+        assert not array.flags.writeable
+        np.testing.assert_array_equal(array, getattr(src, name))
+    np.testing.assert_array_equal(overlay(src[0], mapped).combo, overlay(src[0], src).combo)
+
+
+@pytest.mark.parametrize(
+    ("offset", "fmt", "value", "error"),
+    [
+        pytest.param(8, "<I", 99, "unsupported ShapeSet format version", id="version"),
+        pytest.param(12, "<I", 2**32 - 1, "exceeds header page", id="section-count"),
+        pytest.param(24, "<Q", 16385, "invalid ShapeSet section directory", id="unaligned-offset"),
+        pytest.param(32, "<Q", 2**64 - 1, "invalid ShapeSet section directory", id="payload-bounds"),
+        pytest.param(40, "<I", 1, "invalid ShapeSet section directory", id="duplicate-id"),
+        pytest.param(48, "<Q", 16384, "invalid ShapeSet section directory", id="overlapping-payload"),
+        pytest.param(16, "<I", 11, "unknown required ShapeSet section 11", id="unknown-required-id"),
+    ],
+)
+def test_aligned_archive_rejects_invalid_directory(mols, tmp_path, offset, fmt, value, error):
+    path = tmp_path / "db.mrocs"
+    ShapeSet.from_rdkit(mols[:1]).save(path)
+    data = bytearray(path.read_bytes())
+    struct.pack_into(fmt, data, offset, value)
+    path.write_bytes(data)
+    with pytest.raises(ValueError, match=error):
+        ShapeSet.load(path, mmap=True)
+
+
+def test_aligned_archive_rejects_invalid_payload(mols, tmp_path):
+    src = ShapeSet.from_rdkit(mols[:1])
+    path = tmp_path / "db.mrocs"
+    src.save(path)
+    data = path.read_bytes()
+    path.write_bytes(data[:-1])
+    with pytest.raises(ValueError, match="file size must be a multiple"):
+        ShapeSet.load(path)
+
+    broken = bytearray(data)
+    _, _, flags_offset, _ = struct.unpack_from("<IIQQ", data, 16 + 9 * 24)
+    broken[flags_offset] = 2
+    path.write_bytes(broken)
+    with pytest.raises(ValueError, match="invalid boolean bytes"):
+        ShapeSet.load(path)
+
+    _, _, features_offset, _ = struct.unpack_from("<IIQQ", data, 16 + 3 * 24)
+    for invalid_type in (0.0, 1.5, 32.0):
+        broken = bytearray(data)
+        struct.pack_into("<f", broken, features_offset + 12, invalid_type)
+        path.write_bytes(broken)
+        with pytest.raises(ValueError, match="feature type"):
+            ShapeSet.load(path, mmap=True)
+
+
+def test_loads_pre_alignment_archive_by_signature(mols, tmp_path):
+    src = ShapeSet.from_rdkit(mols[:1])
+    arrays = {
+        "atoms": src.atoms,
+        "offsets": src.offsets,
+        "self_overlap": src.self_overlap,
+        "features": src.features,
+        "feature_offsets": src.feature_offsets,
+        "self_color": src.self_color,
+        "frame": src.frame,
+        "mol_index": src.mol_index,
+        "conf_id": src.conf_id,
+        "degenerate_axes": src.degenerate_axes,
+    }
+    path = tmp_path / "legacy.mrocs"
+    with path.open("wb") as f:
+        np.savez(
+            f, format_magic=np.frombuffer(b"MROCS001", dtype=np.uint8),
+            format_version=np.array([1], dtype=np.uint32), **arrays,
+        )
+    loaded = ShapeSet.load(path)
+    for name, values in arrays.items():
+        np.testing.assert_array_equal(getattr(loaded, name), values)
+    with pytest.raises(ValueError, match="mmap requires"):
+        ShapeSet.load(path, mmap=True)
+
+
+def test_molecule_names_follow_molecule_indices(mols, tmp_path):
+    first, last = (Chem.Mol(mol) for mol in mols[:2])
+    first.SetProp("_Name", "ZINC0001")
+    last.SetProp("_Name", "ChEMBL β")
+    src = ShapeSet.from_rdkit([first, None, last], workers=2, skip_invalid=True)
+    assert src.molecule_names == {0: "ZINC0001", 2: "ChEMBL β"}
+    with pytest.raises(TypeError):
+        src.molecule_names[0] = "changed"
+
+    subset = src[[len(src) - 1, 0, len(src) - 1]]
+    assert subset.molecule_names == src.molecule_names
+    assert src[-1].molecule_names == {2: "ChEMBL β"}
+    combined = ShapeSet.concat([src[-1], src[0], src[-1]])
+    assert combined.mol_index.tolist() == [2, 3, 4]
+    assert combined.molecule_names == {2: "ChEMBL β", 3: "ZINC0001", 4: "ChEMBL β"}
+    assert ShapeSet.concat([src, subset], reindex_molecules=False).molecule_names == src.molecule_names
+    conflicting = ShapeSet.from_rdkit([last])
+    with pytest.raises(ValueError, match="conflicting names"):
+        ShapeSet.concat([src, conflicting], reindex_molecules=False)
+
+    for suffix in (".mrocs", ".npz"):
+        path = tmp_path / f"named{suffix}"
+        combined.save(path)
+        restored = ShapeSet.load(path, mmap=suffix == ".mrocs")
+        assert restored.molecule_names == combined.molecule_names
+        np.testing.assert_array_equal(restored.mol_index, combined.mol_index)
+
+    path = tmp_path / "named.mrocs"
+    data = bytearray(path.read_bytes())
+    struct.pack_into("<I", data, 16 + 10 * 24, 0x80000002)
+    path.write_bytes(data)
+    assert ShapeSet.load(path).molecule_names == {}
+
+    path = tmp_path / "named.sdf"
+    with Chem.SDWriter(str(path)) as writer:
+        writer.write(first)
+        writer.write(last)
+    assert ShapeSet.from_sdf(path).molecule_names == {0: "ZINC0001", 1: "ChEMBL β"}
+    batches = list(ShapeSet.iter_sdf(path, batch_size=1, workers=2))
+    assert [batch.molecule_names for batch in batches] == [{0: "ZINC0001"}, {1: "ChEMBL β"}]
+
+
 def test_from_arrays_snapshots_caller_buffers_and_validates_ranges(tmp_path):
     coords = np.array(
         [[0.0, 0.0, 0.0], [1.5, 0.0, 0.0], [0.0, 1.4, 0.0]],
@@ -305,6 +448,7 @@ def test_from_arrays_snapshots_caller_buffers_and_validates_ranges(tmp_path):
     feature_offsets = np.array([0, 1, 2], dtype=np.uint32)
     mol_index = np.array([0, 1], dtype=np.int32)
     conf_id = np.array([10, 20], dtype=np.int32)
+    names = {np.int32(1): "CHEMBL10"}
 
     s = ShapeSet.from_arrays(
         coords,
@@ -315,16 +459,19 @@ def test_from_arrays_snapshots_caller_buffers_and_validates_ranges(tmp_path):
         feature_offsets=feature_offsets,
         mol_index=mol_index,
         conf_id=conf_id,
+        molecule_names=names,
     )
 
     offsets[1] = 2
     feature_offsets[1] = 2
     mol_index[0] = 99
     conf_id[1] = 99
+    names.clear()
     assert s.offsets.tolist() == [0, 1, 3]
     assert s.feature_offsets.tolist() == [0, 1, 2]
     assert s.mol_index.tolist() == [0, 1]
     assert s.conf_id.tolist() == [10, 20]
+    assert s.molecule_names == {1: "CHEMBL10"}
 
     with pytest.raises(ValueError):
         s.offsets[1] = 2

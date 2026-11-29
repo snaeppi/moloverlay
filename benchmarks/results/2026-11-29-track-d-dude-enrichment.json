@@ -1,0 +1,2134 @@
+{
+  "date": "2026-11-29",
+  "confs_per_mol": 10,
+  "seed": 61453,
+  "bedroc_alpha": 20.0,
+  "ef_fractions": [
+    0.01,
+    0.05
+  ],
+  "versions": {
+    "metal-rocs": "f707217-dirty",
+    "rdkit": "2026.09.2",
+    "numpy": "2.5.5",
+    "python": "3.13.12"
+  },
+  "machine": {
+    "gpu": "Apple M4 Pro",
+    "macos": "27.3"
+  },
+  "targets": [
+    {
+      "target": "akt1",
+      "query_heavy_atoms": 19,
+      "molecules": 16740,
+      "actives": 293,
+      "decoys": 16447,
+      "conformers": 167366,
+      "prep_stats": {
+        "actives": {
+          "input": 293,
+          "kept": 293,
+          "skipped_parse": 0,
+          "skipped_empty": 0,
+          "skipped_element": 0,
+          "skipped_embed": 0
+        },
+        "decoys": {
+          "input": 16450,
+          "kept": 16447,
+          "skipped_parse": 0,
+          "skipped_empty": 0,
+          "skipped_element": 0,
+          "skipped_embed": 3
+        }
+      },
+      "enrichment": {
+        "shape": {
+          "metal_rocs": {
+            "roc_auc": 0.26598354710995403,
+            "bedroc_20": 0.02605060127825239,
+            "ef_1pct": 1.0202340321794248,
+            "ef_5pct": 0.40955631399317405
+          },
+          "rdkit": {
+            "roc_auc": 0.26596258827870145,
+            "bedroc_20": 0.026044230873958914,
+            "ef_1pct": 1.0202340321794248,
+            "ef_5pct": 0.40955631399317405
+          },
+          "delta": {
+            "roc_auc": 2.0958831252582133e-05,
+            "bedroc_20": 6.370404293475768e-06,
+            "ef_1pct": 0.0,
+            "ef_5pct": 0.0
+          },
+          "molecule_spearman": 0.9999918722486328
+        },
+        "color": {
+          "metal_rocs": {
+            "roc_auc": 0.4859139015362379,
+            "bedroc_20": 0.09561496370174243,
+            "ef_1pct": 5.441248171623598,
+            "ef_5pct": 1.5699658703071673
+          },
+          "rdkit": {
+            "roc_auc": 0.485610309752848,
+            "bedroc_20": 0.09558160337132653,
+            "ef_1pct": 5.441248171623598,
+            "ef_5pct": 1.5699658703071673
+          },
+          "delta": {
+            "roc_auc": 0.00030359178338990045,
+            "bedroc_20": 3.336033041589914e-05,
+            "ef_1pct": 0.0,
+            "ef_5pct": 0.0
+          },
+          "molecule_spearman": 0.9998436294751301
+        },
+        "combo": {
+          "metal_rocs": {
+            "roc_auc": 0.319897961618775,
+            "bedroc_20": 0.06011970861426948,
+            "ef_1pct": 3.0607020965382743,
+            "ef_5pct": 1.1604095563139931
+          },
+          "rdkit": {
+            "roc_auc": 0.31987119241846257,
+            "bedroc_20": 0.060051912265215376,
+            "ef_1pct": 3.0607020965382743,
+            "ef_5pct": 1.1604095563139931
+          },
+          "delta": {
+            "roc_auc": 2.6769200312415364e-05,
+            "bedroc_20": 6.779634905410697e-05,
+            "ef_1pct": 0.0,
+            "ef_5pct": 0.0
+          },
+          "molecule_spearman": 0.9999818498538975
+        }
+      },
+      "conformer_agreement": {
+        "shape": {
+          "pairs": 167366,
+          "mean_abs_error": 1.5262934275332612e-05,
+          "within_1e-4": 0.9949332600408685,
+          "within_0.01": 0.9996295543897805,
+          "within_0.02": 0.9998386769116786,
+          "min_delta": -0.05341337010826763,
+          "max_delta": 0.06494492317715678,
+          "bad_scores": 0,
+          "top_outliers": [
+            {
+              "mol_index": 5648,
+              "conf_id": 3,
+              "is_active": false,
+              "smiles": "CC(C)(C)CC(C)(C)c1ccc(OCC(=O)N/N=C/c2ccc(Br)o2)c([N+](=O)[O-])c1",
+              "metal_rocs": 0.49112987518310547,
+              "rdkit": 0.4261849520059487,
+              "delta": 0.06494492317715678
+            },
+            {
+              "mol_index": 10715,
+              "conf_id": 3,
+              "is_active": false,
+              "smiles": "COc1ccc(CCNc2nc[nH+]c(N3CCCc4ccccc43)c2N)cc1OC",
+              "metal_rocs": 0.4757631719112396,
+              "rdkit": 0.41273035675547126,
+              "delta": 0.06303281515576836
+            },
+            {
+              "mol_index": 1904,
+              "conf_id": 7,
+              "is_active": false,
+              "smiles": "CCOc1ccc(NCc2nnc(SCC(=O)NC3CC(C)(C)[NH2+]C(C)(C)C3)n2-c2ccccc2)cc1",
+              "metal_rocs": 0.41194137930870056,
+              "rdkit": 0.3513509499858186,
+              "delta": 0.060590429322881945
+            },
+            {
+              "mol_index": 15200,
+              "conf_id": 1,
+              "is_active": false,
+              "smiles": "C=CCNC(=O)NC(=O)C[NH+]1CCC[C@@H]1C(=O)Nc1cc(Cl)cc(Cl)c1",
+              "metal_rocs": 0.5760997533798218,
+              "rdkit": 0.5161428692911674,
+              "delta": 0.059956884088654405
+            },
+            {
+              "mol_index": 9960,
+              "conf_id": 9,
+              "is_active": false,
+              "smiles": "Oc1c(Cl)cc(Cl)cc1/C=[NH+]/CCCCCC/[NH+]=C/c1cc(Cl)cc(Cl)c1O",
+              "metal_rocs": 0.33619609475135803,
+              "rdkit": 0.38960946485962566,
+              "delta": -0.05341337010826763
+            }
+          ]
+        },
+        "color": {
+          "pairs": 167366,
+          "mean_abs_error": 4.096227981705248e-05,
+          "within_1e-4": 0.9790279985182175,
+          "within_0.01": 0.9991635099124075,
+          "within_0.02": 0.9995578552394154,
+          "min_delta": -0.07885745054553328,
+          "max_delta": 0.11409835124508477,
+          "bad_scores": 0,
+          "top_outliers": [
+            {
+              "mol_index": 10715,
+              "conf_id": 3,
+              "is_active": false,
+              "smiles": "COc1ccc(CCNc2nc[nH+]c(N3CCCc4ccccc43)c2N)cc1OC",
+              "metal_rocs": 0.15766869485378265,
+              "rdkit": 0.043570343608697874,
+              "delta": 0.11409835124508477
+            },
+            {
+              "mol_index": 14177,
+              "conf_id": 3,
+              "is_active": false,
+              "smiles": "CCN1NC=C(NC(=O)c2ccc([C@@H]3CCC[NH+]3Cc3nc[nH]c3C)s2)N1",
+              "metal_rocs": 0.14056484401226044,
+              "rdkit": 0.03445183057569633,
+              "delta": 0.10611301343656411
+            },
+            {
+              "mol_index": 6833,
+              "conf_id": 4,
+              "is_active": false,
+              "smiles": "Cn1cc(/C=C/C(=O)N2CCC[C@@]3(C=Cc4ccccc4O3)CC2)cn1",
+              "metal_rocs": 0.10675284266471863,
+              "rdkit": 0.020283567306113665,
+              "delta": 0.08646927535860496
+            },
+            {
+              "mol_index": 6750,
+              "conf_id": 6,
+              "is_active": false,
+              "smiles": "O=C(Nc1ccc(F)c(F)c1F)N1CCN(C(=O)c2ccco2)CC1",
+              "metal_rocs": 0.06649623066186905,
+              "rdkit": 0.14535368120740233,
+              "delta": -0.07885745054553328
+            },
+            {
+              "mol_index": 6924,
+              "conf_id": 6,
+              "is_active": false,
+              "smiles": "CCOc1ccc2[nH+]c3cc(/N=C/c4ccccc4OC)ccc3c(N)c2c1",
+              "metal_rocs": 0.14066703617572784,
+              "rdkit": 0.06216386770878424,
+              "delta": 0.07850316846694361
+            }
+          ]
+        },
+        "combo": {
+          "pairs": 167366,
+          "mean_abs_error": 4.995151572261643e-05,
+          "within_1e-4": 0.9789144748634728,
+          "within_0.01": 0.9989842620364948,
+          "within_0.02": 0.9994323817262766,
+          "min_delta": -0.09869245636129298,
+          "max_delta": 0.17713116640085314,
+          "bad_scores": 0,
+          "top_outliers": [
+            {
+              "mol_index": 10715,
+              "conf_id": 3,
+              "is_active": false,
+              "smiles": "COc1ccc(CCNc2nc[nH+]c(N3CCCc4ccccc43)c2N)cc1OC",
+              "metal_rocs": 0.6334318667650223,
+              "rdkit": 0.45630070036416914,
+              "delta": 0.17713116640085314
+            },
+            {
+              "mol_index": 14177,
+              "conf_id": 3,
+              "is_active": false,
+              "smiles": "CCN1NC=C(NC(=O)c2ccc([C@@H]3CCC[NH+]3Cc3nc[nH]c3C)s2)N1",
+              "metal_rocs": 0.6764538735151291,
+              "rdkit": 0.5324490802107309,
+              "delta": 0.1440047933043982
+            },
+            {
+              "mol_index": 9960,
+              "conf_id": 9,
+              "is_active": false,
+              "smiles": "Oc1c(Cl)cc(Cl)cc1/C=[NH+]/CCCCCC/[NH+]=C/c1cc(Cl)cc(Cl)c1O",
+              "metal_rocs": 0.35844664461910725,
+              "rdkit": 0.4571391009804002,
+              "delta": -0.09869245636129298
+            },
+            {
+              "mol_index": 16211,
+              "conf_id": 4,
+              "is_active": false,
+              "smiles": "C[C@H]1CCCC[NH+]1CCCN(Cc1ccc2c(c1)OCO2)C(=O)Nc1cccc(C(F)(F)F)c1",
+              "metal_rocs": 0.6165518462657928,
+              "rdkit": 0.5253849315290515,
+              "delta": 0.09116691473674132
+            },
+            {
+              "mol_index": 4874,
+              "conf_id": 3,
+              "is_active": false,
+              "smiles": "Cc1ccc(CC(=O)N2C[C@H](C(=O)NCCNC(=O)OC(C)(C)C)C3(CC[NH2+]CC3)C2)cc1",
+              "metal_rocs": 0.5980215445160866,
+              "rdkit": 0.5096851503549458,
+              "delta": 0.08833639416114081
+            }
+          ]
+        }
+      }
+    },
+    {
+      "target": "ampc",
+      "query_heavy_atoms": 23,
+      "molecules": 2898,
+      "actives": 48,
+      "decoys": 2850,
+      "conformers": 28980,
+      "prep_stats": {
+        "actives": {
+          "input": 48,
+          "kept": 48,
+          "skipped_parse": 0,
+          "skipped_empty": 0,
+          "skipped_element": 0,
+          "skipped_embed": 0
+        },
+        "decoys": {
+          "input": 2850,
+          "kept": 2850,
+          "skipped_parse": 0,
+          "skipped_empty": 0,
+          "skipped_element": 0,
+          "skipped_embed": 0
+        }
+      },
+      "enrichment": {
+        "shape": {
+          "metal_rocs": {
+            "roc_auc": 0.578823099415215,
+            "bedroc_20": 0.13819287379010878,
+            "ef_1pct": 4.163793103448276,
+            "ef_5pct": 2.9146551724137932
+          },
+          "rdkit": {
+            "roc_auc": 0.5788596491228175,
+            "bedroc_20": 0.1381930041174527,
+            "ef_1pct": 4.163793103448276,
+            "ef_5pct": 2.9146551724137932
+          },
+          "delta": {
+            "roc_auc": -3.654970760247345e-05,
+            "bedroc_20": -1.303273439168251e-07,
+            "ef_1pct": 0.0,
+            "ef_5pct": 0.0
+          },
+          "molecule_spearman": 0.9999879896815085
+        },
+        "color": {
+          "metal_rocs": {
+            "roc_auc": 0.7485014619883099,
+            "bedroc_20": 0.38762669408039124,
+            "ef_1pct": 22.90086206896552,
+            "ef_5pct": 7.494827586206896
+          },
+          "rdkit": {
+            "roc_auc": 0.7484649122807076,
+            "bedroc_20": 0.3877045346698323,
+            "ef_1pct": 22.90086206896552,
+            "ef_5pct": 7.494827586206896
+          },
+          "delta": {
+            "roc_auc": 3.6549707602362425e-05,
+            "bedroc_20": -7.784058944104721e-05,
+            "ef_1pct": 0.0,
+            "ef_5pct": 0.0
+          },
+          "molecule_spearman": 0.9999872339674902
+        },
+        "combo": {
+          "metal_rocs": {
+            "roc_auc": 0.6881140350877227,
+            "bedroc_20": 0.33961519406972834,
+            "ef_1pct": 22.90086206896552,
+            "ef_5pct": 6.245689655172414
+          },
+          "rdkit": {
+            "roc_auc": 0.6881432748538044,
+            "bedroc_20": 0.3396159506646336,
+            "ef_1pct": 22.90086206896552,
+            "ef_5pct": 6.245689655172414
+          },
+          "delta": {
+            "roc_auc": -2.9239766081712304e-05,
+            "bedroc_20": -7.565949052823484e-07,
+            "ef_1pct": 0.0,
+            "ef_5pct": 0.0
+          },
+          "molecule_spearman": 0.9999973449551484
+        }
+      },
+      "conformer_agreement": {
+        "shape": {
+          "pairs": 28980,
+          "mean_abs_error": 6.596225217191655e-06,
+          "within_1e-4": 0.9957556935817805,
+          "within_0.01": 0.9998274672187716,
+          "within_0.02": 1.0,
+          "min_delta": -0.01415111428322069,
+          "max_delta": 0.01344469715206309,
+          "bad_scores": 0,
+          "top_outliers": [
+            {
+              "mol_index": 2181,
+              "conf_id": 6,
+              "is_active": false,
+              "smiles": "O=C([O-])Cc1cc([O-])nc(-c2ccc([N+](=O)[O-])cc2)n1",
+              "metal_rocs": 0.622498095035553,
+              "rdkit": 0.6366492093187737,
+              "delta": -0.01415111428322069
+            },
+            {
+              "mol_index": 1578,
+              "conf_id": 2,
+              "is_active": false,
+              "smiles": "Cc1cc(Sc2ncccn2)ccc1[N-]S(=O)(=O)C1CCCCC1",
+              "metal_rocs": 0.5598714351654053,
+              "rdkit": 0.5464267380133422,
+              "delta": 0.01344469715206309
+            },
+            {
+              "mol_index": 654,
+              "conf_id": 4,
+              "is_active": false,
+              "smiles": "[O-]c1c(Cl)cc(Br)cc1-c1nc([O-])c2ccccc2n1",
+              "metal_rocs": 0.6456412672996521,
+              "rdkit": 0.6338675479296033,
+              "delta": 0.011773719370048785
+            },
+            {
+              "mol_index": 2888,
+              "conf_id": 4,
+              "is_active": false,
+              "smiles": "CCN(CC1CC1)S([NH-])(=O)=O",
+              "metal_rocs": 0.44578078389167786,
+              "rdkit": 0.4571715122637244,
+              "delta": -0.011390728372046521
+            },
+            {
+              "mol_index": 2174,
+              "conf_id": 9,
+              "is_active": false,
+              "smiles": "CC(C)(C)c1nnnn1-c1cc(C(=O)[O-])cc(C(=O)[O-])c1",
+              "metal_rocs": 0.6025074124336243,
+              "rdkit": 0.5917541862611431,
+              "delta": 0.0107532261724812
+            }
+          ]
+        },
+        "color": {
+          "pairs": 28980,
+          "mean_abs_error": 2.718761097480548e-05,
+          "within_1e-4": 0.981608005521049,
+          "within_0.01": 0.9994824016563147,
+          "within_0.02": 0.9997584541062802,
+          "min_delta": -0.0834250889039911,
+          "max_delta": 0.056510481053731736,
+          "bad_scores": 0,
+          "top_outliers": [
+            {
+              "mol_index": 1578,
+              "conf_id": 2,
+              "is_active": false,
+              "smiles": "Cc1cc(Sc2ncccn2)ccc1[N-]S(=O)(=O)C1CCCCC1",
+              "metal_rocs": 0.015080551616847515,
+              "rdkit": 0.09850564052083861,
+              "delta": -0.0834250889039911
+            },
+            {
+              "mol_index": 437,
+              "conf_id": 9,
+              "is_active": false,
+              "smiles": "O=S(=O)([N-]c1ccc2c(c1)CNCC2)C(F)F",
+              "metal_rocs": 0.08283524960279465,
+              "rdkit": 0.02632476854906291,
+              "delta": 0.056510481053731736
+            },
+            {
+              "mol_index": 2181,
+              "conf_id": 6,
+              "is_active": false,
+              "smiles": "O=C([O-])Cc1cc([O-])nc(-c2ccc([N+](=O)[O-])cc2)n1",
+              "metal_rocs": 0.09674226492643356,
+              "rdkit": 0.0485872967063089,
+              "delta": 0.04815496822012466
+            },
+            {
+              "mol_index": 2888,
+              "conf_id": 4,
+              "is_active": false,
+              "smiles": "CCN(CC1CC1)S([NH-])(=O)=O",
+              "metal_rocs": 0.09706855565309525,
+              "rdkit": 0.05151074780774223,
+              "delta": 0.045557807845353016
+            },
+            {
+              "mol_index": 2324,
+              "conf_id": 5,
+              "is_active": false,
+              "smiles": "C/C(=N/C1CC1)c1c([O-])[nH]c(=O)[nH]c1=O",
+              "metal_rocs": 0.06018361821770668,
+              "rdkit": 0.08996378238586823,
+              "delta": -0.029780164168161552
+            }
+          ]
+        },
+        "combo": {
+          "pairs": 28980,
+          "mean_abs_error": 2.6885419083134807e-05,
+          "within_1e-4": 0.981159420289855,
+          "within_0.01": 0.9995169082125603,
+          "within_0.02": 0.9996549344375432,
+          "min_delta": -0.06998039175192805,
+          "max_delta": 0.05691733096616214,
+          "bad_scores": 0,
+          "top_outliers": [
+            {
+              "mol_index": 1578,
+              "conf_id": 2,
+              "is_active": false,
+              "smiles": "Cc1cc(Sc2ncccn2)ccc1[N-]S(=O)(=O)C1CCCCC1",
+              "metal_rocs": 0.5749519867822528,
+              "rdkit": 0.6449323785341808,
+              "delta": -0.06998039175192805
+            },
+            {
+              "mol_index": 437,
+              "conf_id": 9,
+              "is_active": false,
+              "smiles": "O=S(=O)([N-]c1ccc2c(c1)CNCC2)C(F)F",
+              "metal_rocs": 0.6795369312167168,
+              "rdkit": 0.6226196002505546,
+              "delta": 0.05691733096616214
+            },
+            {
+              "mol_index": 2888,
+              "conf_id": 4,
+              "is_active": false,
+              "smiles": "CCN(CC1CC1)S([NH-])(=O)=O",
+              "metal_rocs": 0.5428493395447731,
+              "rdkit": 0.5086822600714667,
+              "delta": 0.03416707947330644
+            },
+            {
+              "mol_index": 2181,
+              "conf_id": 6,
+              "is_active": false,
+              "smiles": "O=C([O-])Cc1cc([O-])nc(-c2ccc([N+](=O)[O-])cc2)n1",
+              "metal_rocs": 0.7192403599619865,
+              "rdkit": 0.6852365060250826,
+              "delta": 0.03400385393690397
+            },
+            {
+              "mol_index": 1499,
+              "conf_id": 0,
+              "is_active": false,
+              "smiles": "COc1ccc(OC)c(NC(=O)COc2ccccc2P(=O)([O-])[O-])c1",
+              "metal_rocs": 0.6686959564685822,
+              "rdkit": 0.6409246927925338,
+              "delta": 0.02777126367604832
+            }
+          ]
+        }
+      }
+    },
+    {
+      "target": "cp3a4",
+      "query_heavy_atoms": 50,
+      "molecules": 11969,
+      "actives": 170,
+      "decoys": 11799,
+      "conformers": 119667,
+      "prep_stats": {
+        "actives": {
+          "input": 170,
+          "kept": 170,
+          "skipped_parse": 0,
+          "skipped_empty": 0,
+          "skipped_element": 0,
+          "skipped_embed": 0
+        },
+        "decoys": {
+          "input": 11800,
+          "kept": 11799,
+          "skipped_parse": 0,
+          "skipped_empty": 0,
+          "skipped_element": 0,
+          "skipped_embed": 1
+        }
+      },
+      "enrichment": {
+        "shape": {
+          "metal_rocs": {
+            "roc_auc": 0.588621169291523,
+            "bedroc_20": 0.09327174174787371,
+            "ef_1pct": 2.346862745098039,
+            "ef_5pct": 1.7630855347147207
+          },
+          "rdkit": {
+            "roc_auc": 0.5886520791891712,
+            "bedroc_20": 0.09326743629531753,
+            "ef_1pct": 2.346862745098039,
+            "ef_5pct": 1.7630855347147207
+          },
+          "delta": {
+            "roc_auc": -3.09098976482014e-05,
+            "bedroc_20": 4.305452556183087e-06,
+            "ef_1pct": 0.0,
+            "ef_5pct": 0.0
+          },
+          "molecule_spearman": 0.999976014181557
+        },
+        "color": {
+          "metal_rocs": {
+            "roc_auc": 0.49276010429596423,
+            "bedroc_20": 0.04575345021363107,
+            "ef_1pct": 1.1734313725490195,
+            "ef_5pct": 0.8227732495335363
+          },
+          "rdkit": {
+            "roc_auc": 0.4930826640343264,
+            "bedroc_20": 0.048325004996517255,
+            "ef_1pct": 1.7601470588235295,
+            "ef_5pct": 0.8227732495335363
+          },
+          "delta": {
+            "roc_auc": -0.00032255973836214924,
+            "bedroc_20": -0.002571554782886183,
+            "ef_1pct": -0.58671568627451,
+            "ef_5pct": 0.0
+          },
+          "molecule_spearman": 0.9991300280216924
+        },
+        "combo": {
+          "metal_rocs": {
+            "roc_auc": 0.5603161783401386,
+            "bedroc_20": 0.05186673513097184,
+            "ef_1pct": 1.1734313725490195,
+            "ef_5pct": 0.4701561425905922
+          },
+          "rdkit": {
+            "roc_auc": 0.5605963616059201,
+            "bedroc_20": 0.05457352146987545,
+            "ef_1pct": 1.1734313725490195,
+            "ef_5pct": 0.5876951782382401
+          },
+          "delta": {
+            "roc_auc": -0.0002801832657814973,
+            "bedroc_20": -0.0027067863389036093,
+            "ef_1pct": 0.0,
+            "ef_5pct": -0.11753903564764795
+          },
+          "molecule_spearman": 0.9998823608433709
+        }
+      },
+      "conformer_agreement": {
+        "shape": {
+          "pairs": 119667,
+          "mean_abs_error": 1.3140772614194926e-05,
+          "within_1e-4": 0.9942089297801399,
+          "within_0.01": 0.9996323130019137,
+          "within_0.02": 0.9998579391143757,
+          "min_delta": -0.026813251781737213,
+          "max_delta": 0.05651055422354001,
+          "bad_scores": 0,
+          "top_outliers": [
+            {
+              "mol_index": 4969,
+              "conf_id": 4,
+              "is_active": false,
+              "smiles": "CCCOc1ccc(C(=O)NCC(=O)N/N=C/c2ccc(OC(=O)/C=C/c3ccccc3)c(OC)c2)cc1",
+              "metal_rocs": 0.4111729562282562,
+              "rdkit": 0.3546624020047162,
+              "delta": 0.05651055422354001
+            },
+            {
+              "mol_index": 7343,
+              "conf_id": 3,
+              "is_active": false,
+              "smiles": "N#Cc1cccc(NC(=O)CSc2n[nH]c(N/N=C/c3cc(Br)ccc3O)n2)c1",
+              "metal_rocs": 0.3903912305831909,
+              "rdkit": 0.35016992821138127,
+              "delta": 0.04022130237180965
+            },
+            {
+              "mol_index": 2105,
+              "conf_id": 7,
+              "is_active": false,
+              "smiles": "O=C(NCCCSc1ccccc1)[C@@H]1CCC[NH+](Cc2nc(-c3cccc(Br)c3)no2)C1",
+              "metal_rocs": 0.36269599199295044,
+              "rdkit": 0.32504666930025,
+              "delta": 0.03764932269270044
+            },
+            {
+              "mol_index": 3080,
+              "conf_id": 7,
+              "is_active": false,
+              "smiles": "Cn1c(=O)n(C)c2cc([C@@H](O)COc3ccc(C[NH2+]C45CC6CC(CC(C6)C4)C5)cc3)ccc21",
+              "metal_rocs": 0.41185450553894043,
+              "rdkit": 0.3799289754383216,
+              "delta": 0.031925530100618826
+            },
+            {
+              "mol_index": 7649,
+              "conf_id": 5,
+              "is_active": false,
+              "smiles": "C[NH+](C)CCN(Cc1ccc(OS(=O)(=O)c2ccc(F)cc2)cc1)S(=O)(=O)c1ccccc1",
+              "metal_rocs": 0.42713290452957153,
+              "rdkit": 0.3970036267676651,
+              "delta": 0.030129277761906437
+            }
+          ]
+        },
+        "color": {
+          "pairs": 119667,
+          "mean_abs_error": 3.084312994103086e-05,
+          "within_1e-4": 0.9860362505954022,
+          "within_0.01": 0.9993064086172462,
+          "within_0.02": 0.9997158782287514,
+          "min_delta": -0.06765170947829693,
+          "max_delta": 0.1121969001432909,
+          "bad_scores": 0,
+          "top_outliers": [
+            {
+              "mol_index": 7998,
+              "conf_id": 8,
+              "is_active": false,
+              "smiles": "Cc1cc([C@H](C)NC(=O)NC[C@H]2CCCOC2)c(C)s1",
+              "metal_rocs": 0.1545000821352005,
+              "rdkit": 0.04230318199190961,
+              "delta": 0.1121969001432909
+            },
+            {
+              "mol_index": 2562,
+              "conf_id": 4,
+              "is_active": false,
+              "smiles": "Cc1ccc([C@H](C)NC(=O)/C=C/c2ccccc2)s1",
+              "metal_rocs": 0.13237938284873962,
+              "rdkit": 0.03394326687759773,
+              "delta": 0.0984361159711419
+            },
+            {
+              "mol_index": 6383,
+              "conf_id": 4,
+              "is_active": false,
+              "smiles": "COC(=O)CCC12CC=CCC1(C(=O)OC)CC=CC2",
+              "metal_rocs": 0.10326849669218063,
+              "rdkit": 0.00793407170549649,
+              "delta": 0.09533442498668414
+            },
+            {
+              "mol_index": 5710,
+              "conf_id": 4,
+              "is_active": false,
+              "smiles": "C/C(=N\\c1ccc(C)c(C)c1)C1=C([O-])[C@@H](c2ccccc2)OC1=O",
+              "metal_rocs": 0.0020321286283433437,
+              "rdkit": 0.06968383810664028,
+              "delta": -0.06765170947829693
+            },
+            {
+              "mol_index": 403,
+              "conf_id": 1,
+              "is_active": false,
+              "smiles": "Cc1cccc(N2CCN(C(=O)[C@@H]3C=C4C(=O)[NH+]=c5ccc(C)cc5=C4S3)C[C@@H]2C)c1",
+              "metal_rocs": 0.0011824623215943575,
+              "rdkit": 0.06052515550610009,
+              "delta": -0.05934269318450573
+            }
+          ]
+        },
+        "combo": {
+          "pairs": 119667,
+          "mean_abs_error": 3.8539531895485824e-05,
+          "within_1e-4": 0.9857604853468375,
+          "within_0.01": 0.9991559912089382,
+          "within_0.02": 0.9994735390709218,
+          "min_delta": -0.07178191504002507,
+          "max_delta": 0.11432521187800154,
+          "bad_scores": 0,
+          "top_outliers": [
+            {
+              "mol_index": 6383,
+              "conf_id": 4,
+              "is_active": false,
+              "smiles": "COC(=O)CCC12CC=CCC1(C(=O)OC)CC=CC2",
+              "metal_rocs": 0.42599423974752426,
+              "rdkit": 0.3116690278695227,
+              "delta": 0.11432521187800154
+            },
+            {
+              "mol_index": 7998,
+              "conf_id": 8,
+              "is_active": false,
+              "smiles": "Cc1cc([C@H](C)NC(=O)NC[C@H]2CCCOC2)c(C)s1",
+              "metal_rocs": 0.4863615483045578,
+              "rdkit": 0.37615778773302977,
+              "delta": 0.11020376057152803
+            },
+            {
+              "mol_index": 2562,
+              "conf_id": 4,
+              "is_active": false,
+              "smiles": "Cc1ccc([C@H](C)NC(=O)/C=C/c2ccccc2)s1",
+              "metal_rocs": 0.48609817028045654,
+              "rdkit": 0.3879617452750916,
+              "delta": 0.09813642500536496
+            },
+            {
+              "mol_index": 4969,
+              "conf_id": 4,
+              "is_active": false,
+              "smiles": "CCCOc1ccc(C(=O)NCC(=O)N/N=C/c2ccc(OC(=O)/C=C/c3ccccc3)c(OC)c2)cc1",
+              "metal_rocs": 0.46181193739175797,
+              "rdkit": 0.3703878399168866,
+              "delta": 0.09142409747487135
+            },
+            {
+              "mol_index": 5710,
+              "conf_id": 4,
+              "is_active": false,
+              "smiles": "C/C(=N\\c1ccc(C)c(C)c1)C1=C([O-])[C@@H](c2ccccc2)OC1=O",
+              "metal_rocs": 0.3709706640802324,
+              "rdkit": 0.44275257912025745,
+              "delta": -0.07178191504002507
+            }
+          ]
+        }
+      }
+    },
+    {
+      "target": "cxcr4",
+      "query_heavy_atoms": 27,
+      "molecules": 3445,
+      "actives": 40,
+      "decoys": 3405,
+      "conformers": 34450,
+      "prep_stats": {
+        "actives": {
+          "input": 40,
+          "kept": 40,
+          "skipped_parse": 0,
+          "skipped_empty": 0,
+          "skipped_element": 0,
+          "skipped_embed": 0
+        },
+        "decoys": {
+          "input": 3406,
+          "kept": 3405,
+          "skipped_parse": 0,
+          "skipped_empty": 0,
+          "skipped_element": 0,
+          "skipped_embed": 1
+        }
+      },
+      "enrichment": {
+        "shape": {
+          "metal_rocs": {
+            "roc_auc": 0.7823421439060346,
+            "bedroc_20": 0.4731853612021101,
+            "ef_1pct": 19.685714285714287,
+            "ef_5pct": 10.454479768786127
+          },
+          "rdkit": {
+            "roc_auc": 0.7823274596182225,
+            "bedroc_20": 0.4731452395699939,
+            "ef_1pct": 19.685714285714287,
+            "ef_5pct": 10.454479768786127
+          },
+          "delta": {
+            "roc_auc": 1.4684287812150032e-05,
+            "bedroc_20": 4.012163211619679e-05,
+            "ef_1pct": 0.0,
+            "ef_5pct": 0.0
+          },
+          "molecule_spearman": 0.999992804389526
+        },
+        "color": {
+          "metal_rocs": {
+            "roc_auc": 0.6282378854625608,
+            "bedroc_20": 0.14873940906476005,
+            "ef_1pct": 7.382142857142857,
+            "ef_5pct": 2.4891618497109826
+          },
+          "rdkit": {
+            "roc_auc": 0.6288619676945726,
+            "bedroc_20": 0.15259454271742354,
+            "ef_1pct": 7.382142857142857,
+            "ef_5pct": 2.9869942196531793
+          },
+          "delta": {
+            "roc_auc": -0.0006240822320118244,
+            "bedroc_20": -0.0038551336526634894,
+            "ef_1pct": 0.0,
+            "ef_5pct": -0.4978323699421967
+          },
+          "molecule_spearman": 0.9999168128288268
+        },
+        "combo": {
+          "metal_rocs": {
+            "roc_auc": 0.7536049926578765,
+            "bedroc_20": 0.3990769370259239,
+            "ef_1pct": 27.067857142857143,
+            "ef_5pct": 7.467485549132948
+          },
+          "rdkit": {
+            "roc_auc": 0.7541483113069221,
+            "bedroc_20": 0.40109096813918205,
+            "ef_1pct": 27.067857142857143,
+            "ef_5pct": 7.467485549132948
+          },
+          "delta": {
+            "roc_auc": -0.0005433186490455544,
+            "bedroc_20": -0.0020140311132581523,
+            "ef_1pct": 0.0,
+            "ef_5pct": 0.0
+          },
+          "molecule_spearman": 0.9999837762886032
+        }
+      },
+      "conformer_agreement": {
+        "shape": {
+          "pairs": 34450,
+          "mean_abs_error": 1.2520183558521888e-05,
+          "within_1e-4": 0.9931204644412192,
+          "within_0.01": 0.9997968069666183,
+          "within_0.02": 0.9999419448476052,
+          "min_delta": -0.07862991097632277,
+          "max_delta": 0.0247346112032506,
+          "bad_scores": 0,
+          "top_outliers": [
+            {
+              "mol_index": 1608,
+              "conf_id": 9,
+              "is_active": false,
+              "smiles": "C[C@H](c1ccc(S(N)(=O)=O)cc1)[NH+](C)CC(=O)Nc1cc(C(F)(F)F)ccc1-n1cncn1",
+              "metal_rocs": 0.460639625787735,
+              "rdkit": 0.5392695367640578,
+              "delta": -0.07862991097632277
+            },
+            {
+              "mol_index": 2237,
+              "conf_id": 4,
+              "is_active": false,
+              "smiles": "O=[N+]([O-])c1ccc2c(c1)=[NH+][C@H]([C@@H](O)[C@@H](O)[C@H]1[NH+]=c3ccc([N+](=O)[O-])cc3=[NH+]1)[NH+]=2",
+              "metal_rocs": 0.57227623462677,
+              "rdkit": 0.5475416234235194,
+              "delta": 0.0247346112032506
+            },
+            {
+              "mol_index": 3306,
+              "conf_id": 9,
+              "is_active": false,
+              "smiles": "O[C@H](C[NH2+]C[C@H]1COCCO1)COc1ccc(Cl)c(Cl)c1",
+              "metal_rocs": 0.5219423770904541,
+              "rdkit": 0.5402444019278635,
+              "delta": -0.018302024837409392
+            },
+            {
+              "mol_index": 169,
+              "conf_id": 7,
+              "is_active": false,
+              "smiles": "CCOc1ccc2c(c1)=[NH+][C@H](SCC(=O)N[C@H]1Nc3cc(OC)ccc3S1)[NH+]=2",
+              "metal_rocs": 0.5137955546379089,
+              "rdkit": 0.4970481875679751,
+              "delta": 0.01674736706993385
+            },
+            {
+              "mol_index": 1955,
+              "conf_id": 7,
+              "is_active": false,
+              "smiles": "Cc1ncsc1[C@H](C)[NH2+][C@@H](C)c1ccc(S(N)(=O)=O)cc1",
+              "metal_rocs": 0.5422561168670654,
+              "rdkit": 0.5562578279013067,
+              "delta": -0.014001711034241304
+            }
+          ]
+        },
+        "color": {
+          "pairs": 34450,
+          "mean_abs_error": 3.61478810685295e-05,
+          "within_1e-4": 0.9817706821480406,
+          "within_0.01": 0.9993323657474601,
+          "within_0.02": 0.9995936139332365,
+          "min_delta": -0.05196257234452892,
+          "max_delta": 0.0696492857527029,
+          "bad_scores": 0,
+          "top_outliers": [
+            {
+              "mol_index": 1451,
+              "conf_id": 7,
+              "is_active": false,
+              "smiles": "O=C(NCC[NH+]1CCCCC1)c1ccc(C[NH+]2CCn3cccc3[C@H]2c2ccccc2F)o1",
+              "metal_rocs": 0.07130498439073563,
+              "rdkit": 0.001655698638032721,
+              "delta": 0.0696492857527029
+            },
+            {
+              "mol_index": 256,
+              "conf_id": 6,
+              "is_active": false,
+              "smiles": "OCC[NH2+]CC[NH2+]Cc1ccc(-c2ccc(Br)cc2)o1",
+              "metal_rocs": 0.0784405916929245,
+              "rdkit": 0.021469133840797346,
+              "delta": 0.05697145785212715
+            },
+            {
+              "mol_index": 2688,
+              "conf_id": 7,
+              "is_active": false,
+              "smiles": "Brc1cc(C[NH2+]CCCC[NH+]2CCCC2)cc2c1OCCCO2",
+              "metal_rocs": 0.10841834545135498,
+              "rdkit": 0.05150533401677253,
+              "delta": 0.05691301143458245
+            },
+            {
+              "mol_index": 1610,
+              "conf_id": 3,
+              "is_active": false,
+              "smiles": "C[NH+]1CCN([C@H]2C[C@@]3(C)[C@@H](CC[C@H]4[C@H]3CC[C@]3(C)[C@@H](O)[C@@H](N5CC[NH+](C)CC5)C[C@@H]43)C[C@H]2O)CC1",
+              "metal_rocs": 0.002734909765422344,
+              "rdkit": 0.05469748210995126,
+              "delta": -0.05196257234452892
+            },
+            {
+              "mol_index": 1608,
+              "conf_id": 9,
+              "is_active": false,
+              "smiles": "C[C@H](c1ccc(S(N)(=O)=O)cc1)[NH+](C)CC(=O)Nc1cc(C(F)(F)F)ccc1-n1cncn1",
+              "metal_rocs": 0.008130239322781563,
+              "rdkit": 0.05380145954421161,
+              "delta": -0.045671220221430046
+            }
+          ]
+        },
+        "combo": {
+          "pairs": 34450,
+          "mean_abs_error": 3.973254534813638e-05,
+          "within_1e-4": 0.9816545718432511,
+          "within_0.01": 0.9993033381712627,
+          "within_0.02": 0.9995936139332365,
+          "min_delta": -0.12430113119775277,
+          "max_delta": 0.06721533881515052,
+          "bad_scores": 0,
+          "top_outliers": [
+            {
+              "mol_index": 1608,
+              "conf_id": 9,
+              "is_active": false,
+              "smiles": "C[C@H](c1ccc(S(N)(=O)=O)cc1)[NH+](C)CC(=O)Nc1cc(C(F)(F)F)ccc1-n1cncn1",
+              "metal_rocs": 0.46876986511051655,
+              "rdkit": 0.5930709963082693,
+              "delta": -0.12430113119775277
+            },
+            {
+              "mol_index": 1451,
+              "conf_id": 7,
+              "is_active": false,
+              "smiles": "O=C(NCC[NH+]1CCCCC1)c1ccc(C[NH+]2CCn3cccc3[C@H]2c2ccccc2F)o1",
+              "metal_rocs": 0.4856208637356758,
+              "rdkit": 0.4184055249205253,
+              "delta": 0.06721533881515052
+            },
+            {
+              "mol_index": 2688,
+              "conf_id": 7,
+              "is_active": false,
+              "smiles": "Brc1cc(C[NH2+]CCCC[NH+]2CCCC2)cc2c1OCCCO2",
+              "metal_rocs": 0.603877067565918,
+              "rdkit": 0.5409233473756907,
+              "delta": 0.06295372019022727
+            },
+            {
+              "mol_index": 256,
+              "conf_id": 6,
+              "is_active": false,
+              "smiles": "OCC[NH2+]CC[NH2+]Cc1ccc(-c2ccc(Br)cc2)o1",
+              "metal_rocs": 0.5942551344633102,
+              "rdkit": 0.5346755203809576,
+              "delta": 0.05957961408235268
+            },
+            {
+              "mol_index": 3202,
+              "conf_id": 3,
+              "is_active": false,
+              "smiles": "O=C(/C=C/c1ccco1)N1CCC[C@@H]([NH+]2CCN(c3ccccc3F)CC2)C1",
+              "metal_rocs": 0.5160229168832302,
+              "rdkit": 0.5611752807282936,
+              "delta": -0.04515236384506338
+            }
+          ]
+        }
+      }
+    },
+    {
+      "target": "gcr",
+      "query_heavy_atoms": 36,
+      "molecules": 15256,
+      "actives": 258,
+      "decoys": 14998,
+      "conformers": 152528,
+      "prep_stats": {
+        "actives": {
+          "input": 258,
+          "kept": 258,
+          "skipped_parse": 0,
+          "skipped_empty": 0,
+          "skipped_element": 0,
+          "skipped_embed": 0
+        },
+        "decoys": {
+          "input": 15000,
+          "kept": 14998,
+          "skipped_parse": 1,
+          "skipped_empty": 0,
+          "skipped_element": 0,
+          "skipped_embed": 1
+        }
+      },
+      "enrichment": {
+        "shape": {
+          "metal_rocs": {
+            "roc_auc": 0.5250875827371149,
+            "bedroc_20": 0.1482836182694801,
+            "ef_1pct": 8.116127070983433,
+            "ef_5pct": 2.8674652280370223
+          },
+          "rdkit": {
+            "roc_auc": 0.5250658744163158,
+            "bedroc_20": 0.14829780887584568,
+            "ef_1pct": 8.116127070983433,
+            "ef_5pct": 2.8674652280370223
+          },
+          "delta": {
+            "roc_auc": 2.1708320799063152e-05,
+            "bedroc_20": -1.4190606365566127e-05,
+            "ef_1pct": 0.0,
+            "ef_5pct": 0.0
+          },
+          "molecule_spearman": 0.999936253392217
+        },
+        "color": {
+          "metal_rocs": {
+            "roc_auc": 0.6148341742723749,
+            "bedroc_20": 0.1869204318288931,
+            "ef_1pct": 8.502609312458834,
+            "ef_5pct": 3.3324595893403233
+          },
+          "rdkit": {
+            "roc_auc": 0.6145137181082001,
+            "bedroc_20": 0.18681882454798107,
+            "ef_1pct": 8.502609312458834,
+            "ef_5pct": 3.3324595893403233
+          },
+          "delta": {
+            "roc_auc": 0.00032045616417475387,
+            "bedroc_20": 0.00010160728091201943,
+            "ef_1pct": 0.0,
+            "ef_5pct": 0.0
+          },
+          "molecule_spearman": 0.9995954204434301
+        },
+        "combo": {
+          "metal_rocs": {
+            "roc_auc": 0.5734467438035908,
+            "bedroc_20": 0.19887204913172973,
+            "ef_1pct": 11.594467244262047,
+            "ef_5pct": 3.6424558302091903
+          },
+          "rdkit": {
+            "roc_auc": 0.5733958326226698,
+            "bedroc_20": 0.1990344405953638,
+            "ef_1pct": 11.594467244262047,
+            "ef_5pct": 3.6424558302091903
+          },
+          "delta": {
+            "roc_auc": 5.091118092104274e-05,
+            "bedroc_20": -0.00016239146363405954,
+            "ef_1pct": 0.0,
+            "ef_5pct": 0.0
+          },
+          "molecule_spearman": 0.9998747925803109
+        }
+      },
+      "conformer_agreement": {
+        "shape": {
+          "pairs": 152528,
+          "mean_abs_error": 1.9506263646325155e-05,
+          "within_1e-4": 0.9912606210007343,
+          "within_0.01": 0.9995410678695059,
+          "within_0.02": 0.9998688765341446,
+          "min_delta": -0.055566281875291335,
+          "max_delta": 0.044581586436759246,
+          "bad_scores": 0,
+          "top_outliers": [
+            {
+              "mol_index": 1493,
+              "conf_id": 8,
+              "is_active": false,
+              "smiles": "C[C@H]1O[C@@H](c2cc3c(cc2Cl)OCO3)N[C@H]1C[NH+]1CCCC[C@@H]1c1nc2ccccc2[nH]1",
+              "metal_rocs": 0.5649785399436951,
+              "rdkit": 0.6205448218189864,
+              "delta": -0.055566281875291335
+            },
+            {
+              "mol_index": 2805,
+              "conf_id": 0,
+              "is_active": false,
+              "smiles": "C=CCN(C(=O)CSc1nnc(C)s1)c1nc(-c2ccc(Cl)c(Cl)c2)cs1",
+              "metal_rocs": 0.6463987827301025,
+              "rdkit": 0.6937265674459818,
+              "delta": -0.047327784715879284
+            },
+            {
+              "mol_index": 10299,
+              "conf_id": 7,
+              "is_active": false,
+              "smiles": "CCCCc1ccc(NC(=O)/C=C/c2ccc(-c3ccc(C)c(Cl)c3)o2)cc1",
+              "metal_rocs": 0.6162222027778625,
+              "rdkit": 0.5716406163411033,
+              "delta": 0.044581586436759246
+            },
+            {
+              "mol_index": 1304,
+              "conf_id": 4,
+              "is_active": false,
+              "smiles": "O=C(NCCc1coc(-c2ccccc2)n1)C1(c2ccc(Br)cc2)CCCC1",
+              "metal_rocs": 0.5574879050254822,
+              "rdkit": 0.6020561080786371,
+              "delta": -0.0445682030531549
+            },
+            {
+              "mol_index": 3198,
+              "conf_id": 2,
+              "is_active": false,
+              "smiles": "Cc1ccc(COc2ccc(/C=C3/C(=O)N(c4ccc(Br)cc4)C(=S)N=C3[O-])cc2)cc1",
+              "metal_rocs": 0.5531587600708008,
+              "rdkit": 0.5921590223355566,
+              "delta": -0.039000262264755836
+            }
+          ]
+        },
+        "color": {
+          "pairs": 152528,
+          "mean_abs_error": 4.6136108714089157e-05,
+          "within_1e-4": 0.9831834155040386,
+          "within_0.01": 0.9989510122731564,
+          "within_0.02": 0.9995345116962131,
+          "min_delta": -0.09870073005347142,
+          "max_delta": 0.07028866931648635,
+          "bad_scores": 0,
+          "top_outliers": [
+            {
+              "mol_index": 9824,
+              "conf_id": 9,
+              "is_active": false,
+              "smiles": "Cc1ccn2c(N)c(-c3ccc(Cl)c(Cl)c3)nc2c1",
+              "metal_rocs": 0.01708819530904293,
+              "rdkit": 0.11578892536251435,
+              "delta": -0.09870073005347142
+            },
+            {
+              "mol_index": 12670,
+              "conf_id": 5,
+              "is_active": false,
+              "smiles": "Cc1ccccc1/N=C1\\SCCCN1C(=O)COc1c(C)cc(Cl)cc1C",
+              "metal_rocs": 0.013368201442062855,
+              "rdkit": 0.10169876332672119,
+              "delta": -0.08833056188465833
+            },
+            {
+              "mol_index": 10250,
+              "conf_id": 6,
+              "is_active": false,
+              "smiles": "Cc1ccc(-c2ccc(/C=C/C(=O)Nc3ccc(OC(F)(F)F)cc3)o2)cc1Cl",
+              "metal_rocs": 0.04216565191745758,
+              "rdkit": 0.1255213152863713,
+              "delta": -0.08335566336891373
+            },
+            {
+              "mol_index": 14238,
+              "conf_id": 2,
+              "is_active": false,
+              "smiles": "O=C(N/N=C/c1cccc(Br)c1)[C@@H]1C=C(c2ccc(Cl)c(Cl)c2)N=N1",
+              "metal_rocs": 0.036827947944402695,
+              "rdkit": 0.1151364981139711,
+              "delta": -0.0783085501695684
+            },
+            {
+              "mol_index": 4994,
+              "conf_id": 1,
+              "is_active": false,
+              "smiles": "Cc1c(-c2ccccc2O)c2c(n1I)-c1nccc(Br)c1C(=O)CC2",
+              "metal_rocs": 0.01913977414369583,
+              "rdkit": 0.09338042314322878,
+              "delta": -0.07424064899953295
+            }
+          ]
+        },
+        "combo": {
+          "pairs": 152528,
+          "mean_abs_error": 5.743435558413808e-05,
+          "within_1e-4": 0.9829736179586699,
+          "within_0.01": 0.9987215462079093,
+          "within_0.02": 0.9992460400713312,
+          "min_delta": -0.10618839634592792,
+          "max_delta": 0.08570135096678899,
+          "bad_scores": 0,
+          "top_outliers": [
+            {
+              "mol_index": 14238,
+              "conf_id": 2,
+              "is_active": false,
+              "smiles": "O=C(N/N=C/c1cccc(Br)c1)[C@@H]1C=C(c2ccc(Cl)c(Cl)c2)N=N1",
+              "metal_rocs": 0.5927433632314205,
+              "rdkit": 0.6989317595773484,
+              "delta": -0.10618839634592792
+            },
+            {
+              "mol_index": 9824,
+              "conf_id": 9,
+              "is_active": false,
+              "smiles": "Cc1ccn2c(N)c(-c3ccc(Cl)c(Cl)c3)nc2c1",
+              "metal_rocs": 0.6009687390178442,
+              "rdkit": 0.6981916673032328,
+              "delta": -0.09722292828538859
+            },
+            {
+              "mol_index": 12670,
+              "conf_id": 5,
+              "is_active": false,
+              "smiles": "Cc1ccccc1/N=C1\\SCCCN1C(=O)COc1c(C)cc(Cl)cc1C",
+              "metal_rocs": 0.5577726485207677,
+              "rdkit": 0.6450979799531609,
+              "delta": -0.08732533143239318
+            },
+            {
+              "mol_index": 2052,
+              "conf_id": 1,
+              "is_active": false,
+              "smiles": "O=C(NCCCc1nc2c(s1)CCCC2)N[C@@H]1CCC[C@@H](C(F)(F)F)C1",
+              "metal_rocs": 0.6795292720198631,
+              "rdkit": 0.5938279210530741,
+              "delta": 0.08570135096678899
+            },
+            {
+              "mol_index": 12901,
+              "conf_id": 5,
+              "is_active": false,
+              "smiles": "O=C(OCCCN1C(=O)c2ccc(Br)cc2C1=O)c1sc2ccccc2c1Cl",
+              "metal_rocs": 0.5828174389898777,
+              "rdkit": 0.662552858800433,
+              "delta": -0.07973541981055532
+            }
+          ]
+        }
+      }
+    },
+    {
+      "target": "hivpr",
+      "query_heavy_atoms": 41,
+      "molecules": 36283,
+      "actives": 536,
+      "decoys": 35747,
+      "conformers": 362782,
+      "prep_stats": {
+        "actives": {
+          "input": 536,
+          "kept": 536,
+          "skipped_parse": 0,
+          "skipped_empty": 0,
+          "skipped_element": 0,
+          "skipped_embed": 0
+        },
+        "decoys": {
+          "input": 35750,
+          "kept": 35747,
+          "skipped_parse": 0,
+          "skipped_empty": 0,
+          "skipped_element": 0,
+          "skipped_embed": 3
+        }
+      },
+      "enrichment": {
+        "shape": {
+          "metal_rocs": {
+            "roc_auc": 0.7394789208907162,
+            "bedroc_20": 0.21796986274475552,
+            "ef_1pct": 5.221434151556268,
+            "ef_5pct": 4.400923070597426
+          },
+          "rdkit": {
+            "roc_auc": 0.7394823654966506,
+            "bedroc_20": 0.21797017886163392,
+            "ef_1pct": 5.221434151556268,
+            "ef_5pct": 4.400923070597426
+          },
+          "delta": {
+            "roc_auc": -3.4446059343773427e-06,
+            "bedroc_20": -3.161168783960555e-07,
+            "ef_1pct": 0.0,
+            "ef_5pct": 0.0
+          },
+          "molecule_spearman": 0.9999914535549868
+        },
+        "color": {
+          "metal_rocs": {
+            "roc_auc": 0.597949196446533,
+            "bedroc_20": 0.09561846749499711,
+            "ef_1pct": 2.0512777023971056,
+            "ef_5pct": 1.6410221619176844
+          },
+          "rdkit": {
+            "roc_auc": 0.5978292615307943,
+            "bedroc_20": 0.09559957377900877,
+            "ef_1pct": 2.0512777023971056,
+            "ef_5pct": 1.6410221619176844
+          },
+          "delta": {
+            "roc_auc": 0.0001199349157386953,
+            "bedroc_20": 1.8893715988343995e-05,
+            "ef_1pct": 0.0,
+            "ef_5pct": 0.0
+          },
+          "molecule_spearman": 0.999481229695455
+        },
+        "combo": {
+          "metal_rocs": {
+            "roc_auc": 0.7331434033291122,
+            "bedroc_20": 0.21653859231441416,
+            "ef_1pct": 7.645671436207393,
+            "ef_5pct": 4.027963488343407
+          },
+          "rdkit": {
+            "roc_auc": 0.7331664717506801,
+            "bedroc_20": 0.21656790969222,
+            "ef_1pct": 7.645671436207393,
+            "ef_5pct": 4.027963488343407
+          },
+          "delta": {
+            "roc_auc": -2.306842156785116e-05,
+            "bedroc_20": -2.9317377805843092e-05,
+            "ef_1pct": 0.0,
+            "ef_5pct": 0.0
+          },
+          "molecule_spearman": 0.9999269577440089
+        }
+      },
+      "conformer_agreement": {
+        "shape": {
+          "pairs": 362782,
+          "mean_abs_error": 1.4646458569568814e-05,
+          "within_1e-4": 0.994674487708872,
+          "within_0.01": 0.999630632170284,
+          "within_0.02": 0.9998594197066006,
+          "min_delta": -0.046869010773984254,
+          "max_delta": 0.10078873507000713,
+          "bad_scores": 0,
+          "top_outliers": [
+            {
+              "mol_index": 7847,
+              "conf_id": 4,
+              "is_active": false,
+              "smiles": "CCOC(=O)C1=C(C)N=C2SC=C(/C=C(\\[O-])NCCN3CCOCC3)N2[C@@H]1c1cccc(Cl)c1",
+              "metal_rocs": 0.47488006949424744,
+              "rdkit": 0.3740913344242403,
+              "delta": 0.10078873507000713
+            },
+            {
+              "mol_index": 25820,
+              "conf_id": 5,
+              "is_active": false,
+              "smiles": "COc1ccc(CCN(CC(=O)NCc2ccc(F)cc2)C(=O)c2snc(C(N)=O)c2N)cc1OC",
+              "metal_rocs": 0.48514270782470703,
+              "rdkit": 0.40664279139203113,
+              "delta": 0.0784999164326759
+            },
+            {
+              "mol_index": 13830,
+              "conf_id": 8,
+              "is_active": false,
+              "smiles": "[H]/N=C1\\S/C(=C\\c2ccccc2OCC(=O)Nc2ccc(F)cc2)C(=O)N1c1ccccc1C(F)(F)F",
+              "metal_rocs": 0.4666074514389038,
+              "rdkit": 0.39974537517945397,
+              "delta": 0.06686207625944984
+            },
+            {
+              "mol_index": 18502,
+              "conf_id": 9,
+              "is_active": false,
+              "smiles": "COc1cc(/C=C(\\C#N)C(=O)Nc2ccc(C(=O)[O-])cc2)ccc1OCc1ccc(Cl)cc1",
+              "metal_rocs": 0.40696945786476135,
+              "rdkit": 0.35392234734195405,
+              "delta": 0.053047110522807306
+            },
+            {
+              "mol_index": 8540,
+              "conf_id": 5,
+              "is_active": false,
+              "smiles": "Cc1ccc(-c2nnc(Nc3ccc(OCC(N)=O)cc3)c3ccccc23)cc1S(=O)(=O)NC(C)(C)CO",
+              "metal_rocs": 0.38985857367515564,
+              "rdkit": 0.4367275844491399,
+              "delta": -0.046869010773984254
+            }
+          ]
+        },
+        "color": {
+          "pairs": 362782,
+          "mean_abs_error": 3.514476247253799e-05,
+          "within_1e-4": 0.9871382813921308,
+          "within_0.01": 0.999258507864227,
+          "within_0.02": 0.9995837720724843,
+          "min_delta": -0.1213217167630965,
+          "max_delta": 0.12142776355492002,
+          "bad_scores": 0,
+          "top_outliers": [
+            {
+              "mol_index": 25820,
+              "conf_id": 5,
+              "is_active": false,
+              "smiles": "COc1ccc(CCN(CC(=O)NCc2ccc(F)cc2)C(=O)c2snc(C(N)=O)c2N)cc1OC",
+              "metal_rocs": 0.12384642660617828,
+              "rdkit": 0.0024186630512582634,
+              "delta": 0.12142776355492002
+            },
+            {
+              "mol_index": 27952,
+              "conf_id": 6,
+              "is_active": false,
+              "smiles": "COc1ccc2[nH]cc(CCNC(=O)[C@@H]3CN(C(=O)[C@H]4CC=CCC4)CC34CC[NH2+]CC4)c2c1",
+              "metal_rocs": 0.017374536022543907,
+              "rdkit": 0.1386962527856404,
+              "delta": -0.1213217167630965
+            },
+            {
+              "mol_index": 14340,
+              "conf_id": 0,
+              "is_active": false,
+              "smiles": "CCOc1ccc2nc(SCC(=O)NCCc3ccc(S(N)(=O)=O)cc3)sc2c1",
+              "metal_rocs": 0.00041528738802298903,
+              "rdkit": 0.1102835904538094,
+              "delta": -0.1098683030657864
+            },
+            {
+              "mol_index": 9140,
+              "conf_id": 8,
+              "is_active": false,
+              "smiles": "CCCn1c(SCC(=O)NCC(=O)Nc2ccc(F)c(F)c2F)nnc1-c1ccc(Cl)cc1",
+              "metal_rocs": 0.09716731309890747,
+              "rdkit": 0.012305988087006413,
+              "delta": 0.08486132501190105
+            },
+            {
+              "mol_index": 36223,
+              "conf_id": 0,
+              "is_active": false,
+              "smiles": "COc1cc(/C=N/NC(=O)CSc2nnc(-c3ccccc3)n2-c2ccc(Cl)cc2)cc(OC)c1OC(C)=O",
+              "metal_rocs": 0.09490924328565598,
+              "rdkit": 0.010792197490980772,
+              "delta": 0.0841170457946752
+            }
+          ]
+        },
+        "combo": {
+          "pairs": 362782,
+          "mean_abs_error": 4.2569224657747556e-05,
+          "within_1e-4": 0.9869866751933668,
+          "within_0.01": 0.9991124146181454,
+          "within_0.02": 0.9994762694951789,
+          "min_delta": -0.12250243825915397,
+          "max_delta": 0.19992767998759592,
+          "bad_scores": 0,
+          "top_outliers": [
+            {
+              "mol_index": 25820,
+              "conf_id": 5,
+              "is_active": false,
+              "smiles": "COc1ccc(CCN(CC(=O)NCc2ccc(F)cc2)C(=O)c2snc(C(N)=O)c2N)cc1OC",
+              "metal_rocs": 0.6089891344308853,
+              "rdkit": 0.4090614544432894,
+              "delta": 0.19992767998759592
+            },
+            {
+              "mol_index": 7847,
+              "conf_id": 4,
+              "is_active": false,
+              "smiles": "CCOC(=O)C1=C(C)N=C2SC=C(/C=C(\\[O-])NCCN3CCOCC3)N2[C@@H]1c1cccc(Cl)c1",
+              "metal_rocs": 0.5117757469415665,
+              "rdkit": 0.3820276424770176,
+              "delta": 0.12974810446454887
+            },
+            {
+              "mol_index": 13830,
+              "conf_id": 8,
+              "is_active": false,
+              "smiles": "[H]/N=C1\\S/C(=C\\c2ccccc2OCC(=O)Nc2ccc(F)cc2)C(=O)N1c1ccccc1C(F)(F)F",
+              "metal_rocs": 0.5427479669451714,
+              "rdkit": 0.41865071830337397,
+              "delta": 0.12409724864179739
+            },
+            {
+              "mol_index": 27952,
+              "conf_id": 6,
+              "is_active": false,
+              "smiles": "COc1ccc2[nH]cc(CCNC(=O)[C@@H]3CN(C(=O)[C@H]4CC=CCC4)CC34CC[NH2+]CC4)c2c1",
+              "metal_rocs": 0.43835624121129513,
+              "rdkit": 0.5608586794704491,
+              "delta": -0.12250243825915397
+            },
+            {
+              "mol_index": 14340,
+              "conf_id": 0,
+              "is_active": false,
+              "smiles": "CCOc1ccc2nc(SCC(=O)NCCc3ccc(S(N)(=O)=O)cc3)sc2c1",
+              "metal_rocs": 0.4001264790422283,
+              "rdkit": 0.5102899378854351,
+              "delta": -0.11016345884320677
+            }
+          ]
+        }
+      }
+    },
+    {
+      "target": "hivrt",
+      "query_heavy_atoms": 26,
+      "molecules": 19215,
+      "actives": 338,
+      "decoys": 18877,
+      "conformers": 192135,
+      "prep_stats": {
+        "actives": {
+          "input": 338,
+          "kept": 338,
+          "skipped_parse": 0,
+          "skipped_empty": 0,
+          "skipped_element": 0,
+          "skipped_embed": 0
+        },
+        "decoys": {
+          "input": 18891,
+          "kept": 18877,
+          "skipped_parse": 0,
+          "skipped_empty": 0,
+          "skipped_element": 0,
+          "skipped_embed": 14
+        }
+      },
+      "enrichment": {
+        "shape": {
+          "metal_rocs": {
+            "roc_auc": 0.5999325123432334,
+            "bedroc_20": 0.0979272931843849,
+            "ef_1pct": 3.829214826624153,
+            "ef_5pct": 1.5380613143360284
+          },
+          "rdkit": {
+            "roc_auc": 0.5994620108437869,
+            "bedroc_20": 0.09792524167780717,
+            "ef_1pct": 3.829214826624153,
+            "ef_5pct": 1.5380613143360284
+          },
+          "delta": {
+            "roc_auc": 0.0004705014994464962,
+            "bedroc_20": 2.0515065777271246e-06,
+            "ef_1pct": 0.0,
+            "ef_5pct": 0.0
+          },
+          "molecule_spearman": 0.9999904884715554
+        },
+        "color": {
+          "metal_rocs": {
+            "roc_auc": 0.6346645192656329,
+            "bedroc_20": 0.17922274690275516,
+            "ef_1pct": 7.658429653248306,
+            "ef_5pct": 2.9578102198769773
+          },
+          "rdkit": {
+            "roc_auc": 0.6347428839390896,
+            "bedroc_20": 0.17922411506708846,
+            "ef_1pct": 7.658429653248306,
+            "ef_5pct": 2.9578102198769773
+          },
+          "delta": {
+            "roc_auc": -7.836467345667675e-05,
+            "bedroc_20": -1.3681643332985605e-06,
+            "ef_1pct": 0.0,
+            "ef_5pct": 0.0
+          },
+          "molecule_spearman": 0.9996777383408173
+        },
+        "combo": {
+          "metal_rocs": {
+            "roc_auc": 0.6389715984481177,
+            "bedroc_20": 0.1621848913518663,
+            "ef_1pct": 8.247539626575099,
+            "ef_5pct": 2.60287299349174
+          },
+          "rdkit": {
+            "roc_auc": 0.6390156393946022,
+            "bedroc_20": 0.16212091786535596,
+            "ef_1pct": 8.247539626575099,
+            "ef_5pct": 2.60287299349174
+          },
+          "delta": {
+            "roc_auc": -4.404094648446932e-05,
+            "bedroc_20": 6.397348651035473e-05,
+            "ef_1pct": 0.0,
+            "ef_5pct": 0.0
+          },
+          "molecule_spearman": 0.9999664370225928
+        }
+      },
+      "conformer_agreement": {
+        "shape": {
+          "pairs": 192135,
+          "mean_abs_error": 1.0231547169094709e-05,
+          "within_1e-4": 0.995451115101361,
+          "within_0.01": 0.999776199026726,
+          "within_0.02": 0.9998854971764645,
+          "min_delta": -0.06132491721671662,
+          "max_delta": 0.0677100803673562,
+          "bad_scores": 0,
+          "top_outliers": [
+            {
+              "mol_index": 153,
+              "conf_id": 7,
+              "is_active": true,
+              "smiles": "Cc1nc(CCCCCCC(=O)c2ccccc2)n2nc(N3CCCC3)ccc12",
+              "metal_rocs": 0.5503031015396118,
+              "rdkit": 0.4825930211722556,
+              "delta": 0.0677100803673562
+            },
+            {
+              "mol_index": 4583,
+              "conf_id": 6,
+              "is_active": false,
+              "smiles": "CC(C)(C)[C@H]1CCc2sc(-c3nnc(CSc4nnc(-c5cccnc5)n4C4CC4)o3)cc2C1",
+              "metal_rocs": 0.3915759325027466,
+              "rdkit": 0.3298158098984563,
+              "delta": 0.06176012260429026
+            },
+            {
+              "mol_index": 17090,
+              "conf_id": 2,
+              "is_active": false,
+              "smiles": "Cc1noc(C)c1S(=O)(=O)N(C)C(=O)c1cc(C)n(Cc2ccco2)c1C",
+              "metal_rocs": 0.485579252243042,
+              "rdkit": 0.5469041694597586,
+              "delta": -0.06132491721671662
+            },
+            {
+              "mol_index": 11879,
+              "conf_id": 6,
+              "is_active": false,
+              "smiles": "O=C([O-])c1cc(/C=C/c2ccc(OCc3cn4ccccc4n3)cc2)nc2ccccc12",
+              "metal_rocs": 0.4335307478904724,
+              "rdkit": 0.38520181026929423,
+              "delta": 0.04832893762117818
+            },
+            {
+              "mol_index": 9686,
+              "conf_id": 1,
+              "is_active": false,
+              "smiles": "O=C(COC(=O)[C@H]1CC(=O)N(NC(=O)c2ccc([N+](=O)[O-])cc2)C1)c1cccc([N+](=O)[O-])c1",
+              "metal_rocs": 0.41889092326164246,
+              "rdkit": 0.3715671557383494,
+              "delta": 0.04732376752329304
+            }
+          ]
+        },
+        "color": {
+          "pairs": 192135,
+          "mean_abs_error": 3.5832827773103235e-05,
+          "within_1e-4": 0.9821583782236448,
+          "within_0.01": 0.999328597080178,
+          "within_0.02": 0.9996825148983788,
+          "min_delta": -0.09216786743542349,
+          "max_delta": 0.12942826502229043,
+          "bad_scores": 0,
+          "top_outliers": [
+            {
+              "mol_index": 17077,
+              "conf_id": 8,
+              "is_active": false,
+              "smiles": "O=C([C@@H]1CCCN(S(=O)(=O)c2ccc3c(c2)OCCCO3)C1)N1CCOCC1",
+              "metal_rocs": 0.13803455233573914,
+              "rdkit": 0.008606287313448714,
+              "delta": 0.12942826502229043
+            },
+            {
+              "mol_index": 12573,
+              "conf_id": 6,
+              "is_active": false,
+              "smiles": "CC(C)NS(=O)(=O)c1cccc(C(=O)OCC(=O)c2cccc(C(F)(F)F)c2)c1",
+              "metal_rocs": 0.05650851130485535,
+              "rdkit": 0.14867637874027884,
+              "delta": -0.09216786743542349
+            },
+            {
+              "mol_index": 8769,
+              "conf_id": 1,
+              "is_active": false,
+              "smiles": "Nc1nccc(-c2ccc(Br)s2)n1",
+              "metal_rocs": 0.152323380112648,
+              "rdkit": 0.06302284411926462,
+              "delta": 0.08930053599338339
+            },
+            {
+              "mol_index": 2857,
+              "conf_id": 9,
+              "is_active": false,
+              "smiles": "CC(=O)Nc1cccc([C@H](C)NC(=O)c2ccc(C)o2)c1",
+              "metal_rocs": 0.14810486137866974,
+              "rdkit": 0.06268730230048511,
+              "delta": 0.08541755907818463
+            },
+            {
+              "mol_index": 15565,
+              "conf_id": 0,
+              "is_active": false,
+              "smiles": "Cn1c(/C(C#N)=C/c2ccc3c(c2)CCO3)nnc1-c1ccccc1",
+              "metal_rocs": 0.13151659071445465,
+              "rdkit": 0.05314397221959736,
+              "delta": 0.0783726184948573
+            }
+          ]
+        },
+        "combo": {
+          "pairs": 192135,
+          "mean_abs_error": 3.9791915304693406e-05,
+          "within_1e-4": 0.9820646940952976,
+          "within_0.01": 0.9992349129518308,
+          "within_0.02": 0.9996200588128139,
+          "min_delta": -0.0886854571309379,
+          "max_delta": 0.13807785425360947,
+          "bad_scores": 0,
+          "top_outliers": [
+            {
+              "mol_index": 17077,
+              "conf_id": 8,
+              "is_active": false,
+              "smiles": "O=C([C@@H]1CCCN(S(=O)(=O)c2ccc3c(c2)OCCCO3)C1)N1CCOCC1",
+              "metal_rocs": 0.6264537274837494,
+              "rdkit": 0.4883758732301399,
+              "delta": 0.13807785425360947
+            },
+            {
+              "mol_index": 4583,
+              "conf_id": 6,
+              "is_active": false,
+              "smiles": "CC(C)(C)[C@H]1CCc2sc(-c3nnc(CSc4nnc(-c5cccnc5)n4C4CC4)o3)cc2C1",
+              "metal_rocs": 0.5059013962745667,
+              "rdkit": 0.40370324720709905,
+              "delta": 0.1021981490674676
+            },
+            {
+              "mol_index": 15565,
+              "conf_id": 0,
+              "is_active": false,
+              "smiles": "Cn1c(/C(C#N)=C/c2ccc3c(c2)CCO3)nnc1-c1ccccc1",
+              "metal_rocs": 0.5983824282884598,
+              "rdkit": 0.5087740038967857,
+              "delta": 0.08960842439167405
+            },
+            {
+              "mol_index": 8769,
+              "conf_id": 1,
+              "is_active": false,
+              "smiles": "Nc1nccc(-c2ccc(Br)s2)n1",
+              "metal_rocs": 0.675918236374855,
+              "rdkit": 0.5864065875821243,
+              "delta": 0.08951164879273077
+            },
+            {
+              "mol_index": 12573,
+              "conf_id": 6,
+              "is_active": false,
+              "smiles": "CC(C)NS(=O)(=O)c1cccc(C(=O)OCC(=O)c2cccc(C(F)(F)F)c2)c1",
+              "metal_rocs": 0.47540268301963806,
+              "rdkit": 0.564088140150576,
+              "delta": -0.0886854571309379
+            }
+          ]
+        }
+      }
+    },
+    {
+      "target": "kif11",
+      "query_heavy_atoms": 33,
+      "molecules": 6966,
+      "actives": 116,
+      "decoys": 6850,
+      "conformers": 69660,
+      "prep_stats": {
+        "actives": {
+          "input": 116,
+          "kept": 116,
+          "skipped_parse": 0,
+          "skipped_empty": 0,
+          "skipped_element": 0,
+          "skipped_embed": 0
+        },
+        "decoys": {
+          "input": 6850,
+          "kept": 6850,
+          "skipped_parse": 0,
+          "skipped_empty": 0,
+          "skipped_element": 0,
+          "skipped_embed": 0
+        }
+      },
+      "enrichment": {
+        "shape": {
+          "metal_rocs": {
+            "roc_auc": 0.8120614145482219,
+            "bedroc_20": 0.37116472232692194,
+            "ef_1pct": 17.157635467980295,
+            "ef_5pct": 7.226855053848434
+          },
+          "rdkit": {
+            "roc_auc": 0.8120689655172632,
+            "bedroc_20": 0.37117187781400995,
+            "ef_1pct": 17.157635467980295,
+            "ef_5pct": 7.226855053848434
+          },
+          "delta": {
+            "roc_auc": -7.550969041258959e-06,
+            "bedroc_20": -7.155487088017498e-06,
+            "ef_1pct": 0.0,
+            "ef_5pct": 0.0
+          },
+          "molecule_spearman": 0.9999969420302062
+        },
+        "color": {
+          "metal_rocs": {
+            "roc_auc": 0.6751245909892067,
+            "bedroc_20": 0.22473559232260606,
+            "ef_1pct": 6.863054187192119,
+            "ef_5pct": 4.473767414287126
+          },
+          "rdkit": {
+            "roc_auc": 0.6750792851749606,
+            "bedroc_20": 0.225016838103607,
+            "ef_1pct": 6.863054187192119,
+            "ef_5pct": 4.473767414287126
+          },
+          "delta": {
+            "roc_auc": 4.5305814246110465e-05,
+            "bedroc_20": -0.0002812457810009439,
+            "ef_1pct": 0.0,
+            "ef_5pct": 0.0
+          },
+          "molecule_spearman": 0.9997958080026638
+        },
+        "combo": {
+          "metal_rocs": {
+            "roc_auc": 0.7985552479235185,
+            "bedroc_20": 0.40789999256153603,
+            "ef_1pct": 15.441871921182265,
+            "ef_5pct": 8.431330896156506
+          },
+          "rdkit": {
+            "roc_auc": 0.798551472438998,
+            "bedroc_20": 0.4079322526103033,
+            "ef_1pct": 15.441871921182265,
+            "ef_5pct": 8.431330896156506
+          },
+          "delta": {
+            "roc_auc": 3.775484520462946e-06,
+            "bedroc_20": -3.2260048767274174e-05,
+            "ef_1pct": 0.0,
+            "ef_5pct": 0.0
+          },
+          "molecule_spearman": 0.999962522071112
+        }
+      },
+      "conformer_agreement": {
+        "shape": {
+          "pairs": 69660,
+          "mean_abs_error": 1.2059639431338154e-05,
+          "within_1e-4": 0.9935544071202986,
+          "within_0.01": 0.9997128911857595,
+          "within_0.02": 0.9999282227964399,
+          "min_delta": -0.03722924946688233,
+          "max_delta": 0.02761286395885293,
+          "bad_scores": 0,
+          "top_outliers": [
+            {
+              "mol_index": 2778,
+              "conf_id": 4,
+              "is_active": false,
+              "smiles": "N/C(=N\\O)c1ccc(Sc2ccc(F)c(F)c2)c(F)c1",
+              "metal_rocs": 0.5166552662849426,
+              "rdkit": 0.553884515751825,
+              "delta": -0.03722924946688233
+            },
+            {
+              "mol_index": 6017,
+              "conf_id": 7,
+              "is_active": false,
+              "smiles": "COc1ccc(/C=N/N2CC[NH+](C3c4ccccc4-c4ccccc43)CC2)cc1",
+              "metal_rocs": 0.5171099901199341,
+              "rdkit": 0.48949712616108115,
+              "delta": 0.02761286395885293
+            },
+            {
+              "mol_index": 5544,
+              "conf_id": 2,
+              "is_active": false,
+              "smiles": "Cc1cc(C)c(C)c(OCc2nc(CN(C)C(=O)c3ccccc3F)cs2)c1",
+              "metal_rocs": 0.43371838331222534,
+              "rdkit": 0.45843140632482293,
+              "delta": -0.02471302301259759
+            },
+            {
+              "mol_index": 3179,
+              "conf_id": 2,
+              "is_active": false,
+              "smiles": "CC(C)CNC(=O)c1ccccc1NC(=O)[C@H]1CCC[NH+](Cc2nc(-c3ccc(Cl)cc3)no2)C1",
+              "metal_rocs": 0.45461124181747437,
+              "rdkit": 0.4788200692591671,
+              "delta": -0.024208827441692726
+            },
+            {
+              "mol_index": 3224,
+              "conf_id": 4,
+              "is_active": false,
+              "smiles": "COc1ccc([C@@]2(C)NC(=O)N(NC(=O)C[NH+]3CCC(CCc4ccc(C)cc4)CC3)C2=O)cc1",
+              "metal_rocs": 0.4436456263065338,
+              "rdkit": 0.46506220597799847,
+              "delta": -0.021416579671464653
+            }
+          ]
+        },
+        "color": {
+          "pairs": 69660,
+          "mean_abs_error": 4.113039191360739e-05,
+          "within_1e-4": 0.9828165374677003,
+          "within_0.01": 0.9991530289979902,
+          "within_0.02": 0.9996554694229113,
+          "min_delta": -0.07616479149392903,
+          "max_delta": 0.13044253394734656,
+          "bad_scores": 0,
+          "top_outliers": [
+            {
+              "mol_index": 782,
+              "conf_id": 7,
+              "is_active": false,
+              "smiles": "CCn1c2ccccc2c2cc(CN3CC[NH+](Cc4cccnc4)CC3)ccc21",
+              "metal_rocs": 0.20046749711036682,
+              "rdkit": 0.07002496316302027,
+              "delta": 0.13044253394734656
+            },
+            {
+              "mol_index": 5242,
+              "conf_id": 8,
+              "is_active": false,
+              "smiles": "COc1ccc2cc(CN3CCN(S(=O)(=O)c4ccc(F)c(F)c4)CC3)c(Cl)nc2c1",
+              "metal_rocs": 0.12458035349845886,
+              "rdkit": 0.021690320462529795,
+              "delta": 0.10289003303592907
+            },
+            {
+              "mol_index": 2994,
+              "conf_id": 8,
+              "is_active": false,
+              "smiles": "Oc1ccccc1[C@@H]1CC(c2ccc3c(c2)OCO3)=N[C@H](c2ccc(Br)cc2)[NH2+]1",
+              "metal_rocs": 0.04666069149971008,
+              "rdkit": 0.12282548299363912,
+              "delta": -0.07616479149392903
+            },
+            {
+              "mol_index": 6749,
+              "conf_id": 9,
+              "is_active": false,
+              "smiles": "C[C@@]12CCC(=O)N1[C@@H](C(=O)Nc1cccc(Br)n1)CS2",
+              "metal_rocs": 0.11505633592605591,
+              "rdkit": 0.059202855042055934,
+              "delta": 0.055853480883999974
+            },
+            {
+              "mol_index": 566,
+              "conf_id": 6,
+              "is_active": false,
+              "smiles": "CC(=O)c1ccc(S(=O)(=O)N2CCN(C(=O)CCC(=O)c3ccc(Cl)s3)CC2)cc1",
+              "metal_rocs": 0.022337529808282852,
+              "rdkit": 0.0779151209263824,
+              "delta": -0.055577591118099554
+            }
+          ]
+        },
+        "combo": {
+          "pairs": 69660,
+          "mean_abs_error": 4.338532021990103e-05,
+          "within_1e-4": 0.9827160493827161,
+          "within_0.01": 0.9990812517944301,
+          "within_0.02": 0.9995836922193512,
+          "min_delta": -0.07619735810217587,
+          "max_delta": 0.13158268524887617,
+          "bad_scores": 0,
+          "top_outliers": [
+            {
+              "mol_index": 782,
+              "conf_id": 7,
+              "is_active": false,
+              "smiles": "CCn1c2ccccc2c2cc(CN3CC[NH+](Cc4cccnc4)CC3)ccc21",
+              "metal_rocs": 0.7043421566486359,
+              "rdkit": 0.5727594713997597,
+              "delta": 0.13158268524887617
+            },
+            {
+              "mol_index": 5242,
+              "conf_id": 8,
+              "is_active": false,
+              "smiles": "COc1ccc2cc(CN3CCN(S(=O)(=O)c4ccc(F)c(F)c4)CC3)c(Cl)nc2c1",
+              "metal_rocs": 0.6207320392131805,
+              "rdkit": 0.5206409482358254,
+              "delta": 0.10009109097735513
+            },
+            {
+              "mol_index": 2994,
+              "conf_id": 8,
+              "is_active": false,
+              "smiles": "Oc1ccccc1[C@@H]1CC(c2ccc3c(c2)OCO3)=N[C@H](c2ccc(Br)cc2)[NH2+]1",
+              "metal_rocs": 0.7246449887752533,
+              "rdkit": 0.8008423468774292,
+              "delta": -0.07619735810217587
+            },
+            {
+              "mol_index": 707,
+              "conf_id": 3,
+              "is_active": false,
+              "smiles": "CC1=C(C(=O)COC(=O)C2=c3ccccc3=[NH+]C(=O)C2)C[C@H](C)N1c1ccc(F)cc1",
+              "metal_rocs": 0.53690991923213,
+              "rdkit": 0.46602242913040515,
+              "delta": 0.0708874901017249
+            },
+            {
+              "mol_index": 3179,
+              "conf_id": 2,
+              "is_active": false,
+              "smiles": "CC(C)CNC(=O)c1ccccc1NC(=O)[C@H]1CCC[NH+](Cc2nc(-c3ccc(Cl)cc3)no2)C1",
+              "metal_rocs": 0.49738846719264984,
+              "rdkit": 0.5557919714350675,
+              "delta": -0.05840350424241769
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import os
-import tempfile
-import zipfile
-from collections.abc import Iterable, Iterator, Sequence
-from dataclasses import dataclass
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 
 import numpy as np
 
@@ -19,8 +18,8 @@ from metalrocs._rdkit_io import (
     iter_sdf_packed,
 )
 
-_FORMAT_MAGIC = np.frombuffer(b"MROCS001", dtype=np.uint8)
-_FORMAT_VERSION = 1
+from metalrocs._shapeset_io import REQUIRED_ARRAYS, decode_names, encode_names, load_archive, save_archive
+
 _MAX_FEATURE_TYPE = 31
 
 
@@ -32,7 +31,8 @@ class ShapeSet:
     ``x, y, z, alpha`` in the conformer's inertial frame, and ``frame[k]`` maps
     that frame back to the input coordinates. It also owns color features
     ``features[feature_offsets[k]:feature_offsets[k + 1]]``, each a row of
-    ``x, y, z, type`` in the same frame.
+    ``x, y, z, type`` in the same frame. ``molecule_names`` maps named
+    molecules' ``mol_index`` values to names or identifiers.
     """
 
     atoms: np.ndarray
@@ -46,6 +46,7 @@ class ShapeSet:
     conf_id: np.ndarray
     degenerate_axes: np.ndarray
     _gpu: _core.Shapes
+    molecule_names: Mapping[int, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         for field_name in (
@@ -61,6 +62,23 @@ class ShapeSet:
             "degenerate_axes",
         ):
             getattr(self, field_name).flags.writeable = False
+
+        if not isinstance(self.molecule_names, Mapping):
+            raise TypeError("molecule_names must map mol_index values to strings")
+        names = {}
+        if self.molecule_names:
+            indices = set(np.unique(self.mol_index))
+            for index, name in self.molecule_names.items():
+                if (
+                    isinstance(index, (bool, np.bool_))
+                    or not isinstance(index, (int, np.integer))
+                    or index not in indices
+                ):
+                    raise ValueError(f"molecule_names contains unknown mol_index {index!r}")
+                if not isinstance(name, str):
+                    raise TypeError(f"molecule name for mol_index {index} must be a string")
+                names[int(index)] = name
+        object.__setattr__(self, "molecule_names", MappingProxyType(names))
 
     def __len__(self) -> int:
         return len(self.self_overlap)
@@ -130,6 +148,10 @@ class ShapeSet:
         degenerate = np.ascontiguousarray(self.degenerate_axes[sel])
         self_overlap = np.ascontiguousarray(self.self_overlap[sel])
         self_color = np.ascontiguousarray(self.self_color[sel])
+        mol_index = np.ascontiguousarray(self.mol_index[sel])
+        names = {}
+        if self.molecule_names:
+            names = {i: self.molecule_names[i] for i in np.unique(mol_index) if i in self.molecule_names}
         gpu = _core.Shapes(
             atoms,
             offsets,
@@ -148,10 +170,11 @@ class ShapeSet:
             feature_offsets=feature_offsets,
             self_color=self_color,
             frame=frame,
-            mol_index=np.ascontiguousarray(self.mol_index[sel]),
+            mol_index=mol_index,
             conf_id=np.ascontiguousarray(self.conf_id[sel]),
             degenerate_axes=degenerate,
             _gpu=gpu,
+            molecule_names=names,
         )
 
     @classmethod
@@ -180,12 +203,13 @@ class ShapeSet:
             np.uint32
         )
 
+        mol_shifts = [0] * len(set_list)
         if reindex_molecules:
             i32_min = np.iinfo(np.int32).min
             i32_max = np.iinfo(np.int32).max
             mol_parts = [set_list[0].mol_index]
             next_mol = int(set_list[0].mol_index.max()) + 1
-            for s in set_list[1:]:
+            for i, s in enumerate(set_list[1:], start=1):
                 s_min = int(s.mol_index.min())
                 s_max = int(s.mol_index.max())
                 delta = next_mol - s_min
@@ -193,10 +217,18 @@ class ShapeSet:
                     raise ValueError("reindexed mol_index exceeds int32 range")
                 shifted = (s.mol_index.astype(np.int64) + delta).astype(np.int32)
                 mol_parts.append(shifted)
+                mol_shifts[i] = delta
                 next_mol = s_max + delta + 1
             mol_index = np.concatenate(mol_parts)
         else:
             mol_index = np.concatenate([s.mol_index for s in set_list])
+
+        names = {}
+        for s, shift in zip(set_list, mol_shifts):
+            for index, name in s.molecule_names.items():
+                shifted_index = index + shift
+                if names.setdefault(shifted_index, name) != name:
+                    raise ValueError(f"conflicting names for mol_index {shifted_index}")
 
         self_overlap = np.concatenate([s.self_overlap for s in set_list])
         self_color = np.concatenate([s.self_color for s in set_list])
@@ -224,6 +256,7 @@ class ShapeSet:
             conf_id=np.concatenate([s.conf_id for s in set_list]),
             degenerate_axes=degenerate,
             _gpu=gpu,
+            molecule_names=names,
         )
 
     @classmethod
@@ -238,6 +271,7 @@ class ShapeSet:
         feature_offsets: np.ndarray | None = None,
         mol_index: np.ndarray | None = None,
         conf_id: np.ndarray | None = None,
+        molecule_names: Mapping[int, str] | None = None,
     ) -> ShapeSet:
         """Build a GPU-resident ShapeSet from raw coordinates, atom radii, and optional features."""
         coords_arr = _as_float64_array(coords, "coords", ndim=2, ncols=3)
@@ -334,6 +368,7 @@ class ShapeSet:
             conf_id=conf_id_arr,
             degenerate_axes=degenerate,
             _gpu=gpu,
+            molecule_names={} if molecule_names is None else molecule_names,
         )
 
     @classmethod
@@ -349,6 +384,7 @@ class ShapeSet:
             feat_offsets,
             mol_index,
             conf_id,
+            molecule_names,
         ) = packed
         return cls.from_arrays(
             all_coords,
@@ -359,6 +395,7 @@ class ShapeSet:
             feature_offsets=feat_offsets,
             mol_index=mol_index,
             conf_id=conf_id,
+            molecule_names=molecule_names,
         )
 
     @classmethod
@@ -376,7 +413,8 @@ class ShapeSet:
         ``conf_ids[i]`` is one conformer id or several for ``mols[i]``. With no
         ``conf_ids``, every conformer of every molecule is read. With
         ``color=False``, no color features are read, as with RDKit
-        ``ShapeInputOptions.useColors = False``.
+        ``ShapeInputOptions.useColors = False``. Nonempty RDKit ``_Name`` values
+        are stored in ``molecule_names``.
         """
         return cls._from_packed(
             extract_rdkit_packed(mols, conf_ids, color, workers, skip_invalid)
@@ -431,128 +469,55 @@ class ShapeSet:
         )
 
     def save(self, path: str | os.PathLike[str]) -> None:
-        """Write this ShapeSet atomically to a binary archive."""
-        target = Path(path)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        tmp_path: Path | None = None
-        try:
-            with tempfile.NamedTemporaryFile(
-                dir=target.parent, prefix=".metalrocs-", suffix=".tmp", delete=False
-            ) as f:
-                tmp_path = Path(f.name)
-                np.savez(
-                    f,
-                    format_magic=_FORMAT_MAGIC,
-                    format_version=np.array([_FORMAT_VERSION], dtype=np.uint32),
-                    atoms=self.atoms,
-                    offsets=self.offsets,
-                    self_overlap=self.self_overlap,
-                    features=self.features,
-                    feature_offsets=self.feature_offsets,
-                    self_color=self.self_color,
-                    frame=self.frame,
-                    mol_index=self.mol_index,
-                    conf_id=self.conf_id,
-                    degenerate_axes=self.degenerate_axes,
-                )
-                f.flush()
-            os.replace(tmp_path, target)
-            tmp_path = None
-        finally:
-            if tmp_path is not None:
-                tmp_path.unlink(missing_ok=True)
+        """Write an aligned binary file atomically. Use a .npz suffix for the legacy archive."""
+        arrays = {name: getattr(self, name) for name in REQUIRED_ARRAYS}
+        if self.molecule_names:
+            arrays["molecule_names"] = encode_names(self.molecule_names)
+        save_archive(Path(path), arrays)
 
     @classmethod
-    def load(cls, path: str | os.PathLike[str]) -> ShapeSet:
-        """Load a ShapeSet archive written by ``ShapeSet.save`` and upload it to the GPU."""
-        target = Path(path)
-        with target.open("rb") as f:
-            if not zipfile.is_zipfile(f):
-                raise ValueError(f"corrupt ShapeSet archive: {target}")
-            f.seek(0)
-            try:
-                with np.load(f, allow_pickle=False) as archive:
-                    required = {
-                        "format_magic",
-                        "format_version",
-                        "atoms",
-                        "offsets",
-                        "self_overlap",
-                        "features",
-                        "feature_offsets",
-                        "self_color",
-                        "frame",
-                        "mol_index",
-                        "conf_id",
-                        "degenerate_axes",
-                    }
-                    missing = required - set(archive.files)
-                    if missing:
-                        raise ValueError(f"ShapeSet archive missing fields: {sorted(missing)}")
+    def load(cls, path: str | os.PathLike[str], *, mmap: bool = False) -> ShapeSet:
+        """Load a ShapeSet and upload it to Metal.
 
-                    magic = archive["format_magic"]
-                    if magic.dtype != np.uint8 or not np.array_equal(magic, _FORMAT_MAGIC):
-                        raise ValueError("invalid ShapeSet archive magic")
-                    version = archive["format_version"]
-                    if (
-                        version.shape != (1,)
-                        or not np.issubdtype(version.dtype, np.integer)
-                        or int(version[0]) != _FORMAT_VERSION
-                    ):
-                        raise ValueError(f"unsupported ShapeSet format version: {version!r}")
+        With ``mmap=True``, host arrays in an aligned file are read-only views of
+        the file. Replace mapped files atomically instead of editing them in place.
+        """
+        archive = load_archive(Path(path), mmap=mmap)
+        missing = REQUIRED_ARRAYS - archive.keys()
+        if missing:
+            raise ValueError(f"ShapeSet archive missing fields: {sorted(missing)}")
 
-                    atoms = _checked_archive_array(archive["atoms"], "atoms", np.float32, (4,))
-                    if not np.all((atoms[:, 3] >= 1e-12) & (atoms[:, 3] <= 1e12)):
-                        raise ValueError("invalid atom alpha values in ShapeSet archive")
-                    features = _checked_archive_array(
-                        archive["features"], "features", np.float32, (4,)
-                    )
-                    offsets = _as_uint32_offsets(
-                        archive["offsets"], "offsets", None, len(atoms), strictly_increasing=True
-                    )
-                    n_confs = len(offsets) - 1
-                    feature_offsets = _as_uint32_offsets(
-                        archive["feature_offsets"],
-                        "feature_offsets",
-                        n_confs + 1,
-                        len(features),
-                        strictly_increasing=False,
-                    )
-                    self_overlap = _checked_archive_array(
-                        archive["self_overlap"], "self_overlap", np.float32, length=n_confs
-                    )
-                    if not np.all(self_overlap > 0.0):
-                        raise ValueError("archive field self_overlap must be positive")
-                    self_color = _checked_archive_array(
-                        archive["self_color"], "self_color", np.float32, length=n_confs
-                    )
-                    if not np.all(self_color >= 0.0):
-                        raise ValueError("archive field self_color must be non-negative")
-                    frame = _checked_archive_array(
-                        archive["frame"], "frame", np.float32, (4, 4), length=n_confs
-                    )
-                    mol_index = _checked_archive_array(
-                        archive["mol_index"], "mol_index", np.int32, length=n_confs
-                    )
-                    conf_id = _checked_archive_array(
-                        archive["conf_id"], "conf_id", np.int32, length=n_confs
-                    )
-                    degenerate_axes = _checked_archive_array(
-                        archive["degenerate_axes"],
-                        "degenerate_axes",
-                        np.bool_,
-                        length=n_confs,
-                    )
-            except (zipfile.BadZipFile, EOFError) as exc:
-                raise ValueError(f"corrupt ShapeSet archive: {target}") from exc
-
-        if len(features):
-            ftypes = features[:, 3]
-            if not (
-                np.all(np.floor(ftypes) == ftypes)
-                and np.all((ftypes >= 1) & (ftypes <= _MAX_FEATURE_TYPE))
-            ):
-                raise ValueError("invalid feature type values in ShapeSet archive")
+        atoms = _checked_archive_array(archive["atoms"], "atoms", np.float32, (4,))
+        if not np.all((atoms[:, 3] >= 1e-12) & (atoms[:, 3] <= 1e12)):
+            raise ValueError("invalid atom alpha values in ShapeSet archive")
+        features = _checked_archive_array(archive["features"], "features", np.float32, (4,))
+        offsets = _as_uint32_offsets(
+            archive["offsets"], "offsets", None, len(atoms), strictly_increasing=True, copy=False
+        )
+        n_confs = len(offsets) - 1
+        feature_offsets = _as_uint32_offsets(
+            archive["feature_offsets"], "feature_offsets", n_confs + 1, len(features),
+            strictly_increasing=False, copy=False,
+        )
+        self_overlap = _checked_archive_array(
+            archive["self_overlap"], "self_overlap", np.float32, length=n_confs
+        )
+        if not np.all(self_overlap > 0.0):
+            raise ValueError("archive field self_overlap must be positive")
+        self_color = _checked_archive_array(
+            archive["self_color"], "self_color", np.float32, length=n_confs
+        )
+        if not np.all(self_color >= 0.0):
+            raise ValueError("archive field self_color must be non-negative")
+        frame = _checked_archive_array(archive["frame"], "frame", np.float32, (4, 4), n_confs)
+        mol_index = _checked_archive_array(
+            archive["mol_index"], "mol_index", np.int32, length=n_confs
+        )
+        conf_id = _checked_archive_array(archive["conf_id"], "conf_id", np.int32, length=n_confs)
+        degenerate_axes = _checked_archive_array(
+            archive["degenerate_axes"], "degenerate_axes", np.bool_, length=n_confs
+        )
+        names = decode_names(archive["molecule_names"]) if "molecule_names" in archive else {}
 
         gpu = _core.Shapes(
             atoms,
@@ -576,6 +541,7 @@ class ShapeSet:
             conf_id=conf_id,
             degenerate_axes=degenerate_axes,
             _gpu=gpu,
+            molecule_names=names,
         )
 
 
@@ -616,17 +582,21 @@ def _as_uint32_offsets(
     expected_end: int,
     *,
     strictly_increasing: bool,
+    copy: bool = True,
 ) -> np.ndarray:
-    snap = np.array(_as_int_array(value, name), order="C", copy=True)
+    arr = _as_int_array(value, name)
+    snap = arr.copy() if copy else arr
     if len(snap) < 2 or (expected_len is not None and len(snap) != expected_len):
         raise ValueError(f"{name} has invalid length {len(snap)}")
     if snap.min() < 0 or snap.max() > np.iinfo(np.uint32).max:
         raise ValueError(f"{name} values out of uint32 range")
-    out = snap if snap.dtype == np.uint32 else np.ascontiguousarray(snap, dtype=np.uint32)
+    out = np.ascontiguousarray(snap, dtype=np.uint32)
     if int(out[0]) != 0 or int(out[-1]) != expected_end:
         raise ValueError(f"{name} must start at 0 and end at {expected_end}")
-    diffs = np.diff(out.astype(np.int64))
-    ok = np.all(diffs > 0) if strictly_increasing else np.all(diffs >= 0)
+    if strictly_increasing:
+        ok = np.all(out[1:] > out[:-1])
+    else:
+        ok = np.all(out[1:] >= out[:-1])
     if not ok:
         raise ValueError(f"{name} has invalid monotonic order")
     return out
@@ -658,4 +628,6 @@ def _checked_archive_array(
     out = np.ascontiguousarray(arr)
     if np.issubdtype(dtype, np.floating) and not np.isfinite(out).all():
         raise ValueError(f"archive field {name} contains non-finite values")
+    if dtype is np.bool_ and np.any(out.view(np.uint8) > 1):
+        raise ValueError(f"archive field {name} contains invalid boolean bytes")
     return out

@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+from collections.abc import Sequence
 from pathlib import Path
 
 import numpy as np
@@ -33,6 +34,8 @@ RDKIT_CHUNK = 128
 HERE = Path(__file__).parent
 DUDE_URL = "https://dude.docking.org/targets/{target}/{filename}"
 MEASURES = ("shape", "color", "combo")
+ABLATION_OPT_PARAMS = (0.5,)
+ABS_DELTA_EDGES = (0.0, 1e-7, 1e-6, 1e-5, 1e-4, 1e-3, 1e-2, 1e-1, 2.0)
 
 
 def _fetch(target: str, filename: str, cache_dir: Path) -> Path:
@@ -130,13 +133,15 @@ def load_target(target: str, n_confs: int, workers: int) -> tuple[Chem.Mol, list
     return query_mol, mols, is_active, stats
 
 
-def score_metal(query_mol: Chem.Mol, mols: list[Chem.Mol]) -> tuple[np.ndarray, np.ndarray]:
+def score_metal(
+    query_mol: Chem.Mol, mols: list[Chem.Mol], opt_param: float = 1.0
+) -> tuple[np.ndarray, np.ndarray]:
     query = ShapeSet.from_rdkit([query_mol], conf_ids=[query_mol.GetConformer().GetId()])
     mol_indices, shape_parts, color_parts = [], [], []
     for start in range(0, len(mols), MOL_BATCH):
         chunk = mols[start : start + MOL_BATCH]
         db = ShapeSet.from_rdkit(chunk)
-        res = overlay(query, db)
+        res = overlay(query, db, opt_param=opt_param, scores_only=True)
         mol_indices.append(db.mol_index.astype(np.int32) + start)
         shape_parts.append(res.shape_tanimoto.astype(np.float64))
         color_parts.append(res.color_tanimoto.astype(np.float64))
@@ -223,6 +228,49 @@ def spearman(a: np.ndarray, b: np.ndarray) -> float:
     return float(np.corrcoef(_ranks(a), _ranks(b))[0, 1])
 
 
+def abs_delta_histogram(delta: np.ndarray) -> list[int]:
+    """Count absolute per-conformer differences in the decade bins of ``ABS_DELTA_EDGES``.
+
+    Bin ``i`` holds differences in ``[edge[i], edge[i + 1])``, and the last bin is closed.
+    """
+    counts, _ = np.histogram(np.abs(delta), bins=list(ABS_DELTA_EDGES))
+    counts = counts.astype(np.int64)
+    counts[-1] += int(np.sum(np.abs(delta) > ABS_DELTA_EDGES[-1]))
+    return [int(c) for c in counts]
+
+
+def ablate_opt_param(
+    query_mol: Chem.Mol,
+    mols: list[Chem.Mol],
+    mol_index: np.ndarray,
+    is_active: np.ndarray,
+    baseline_rdkit: np.ndarray,
+    opt_params: Sequence[float],
+) -> list[dict]:
+    """Enrichment at each ``opt_param``, against RDKit's default ``opt_param = 1.0``.
+
+    RDKit at its default is the reference every row compares with, because that
+    is what a user gets from `rdShapeAlign.AlignShapes` without arguments.
+    """
+    n_mols = len(mols)
+    reference = aggregate_molecule_max(baseline_rdkit, mol_index, n_mols)
+    rows = []
+    for opt_param in opt_params:
+        _, conf_scores = score_metal(query_mol, mols, opt_param)
+        ours = aggregate_molecule_max(conf_scores, mol_index, n_mols)
+        measures = {}
+        for name in MEASURES:
+            ours_metrics = enrichment_metrics(ours[name], is_active)
+            base_metrics = enrichment_metrics(reference[name], is_active)
+            measures[name] = {
+                "metal_rocs": ours_metrics,
+                "rdkit_default": base_metrics,
+                "delta": {k: ours_metrics[k] - base_metrics[k] for k in ours_metrics},
+            }
+        rows.append({"opt_param": opt_param, "enrichment": measures})
+    return rows
+
+
 def compare_target(
     target: str,
     query_mol: Chem.Mol,
@@ -280,6 +328,8 @@ def compare_target(
             "within_0.02": float(np.mean(np.abs(delta) <= 0.02)),
             "min_delta": float(delta.min()),
             "max_delta": float(delta.max()),
+            "abs_delta_edges": list(ABS_DELTA_EDGES),
+            "abs_delta_histogram": abs_delta_histogram(delta),
             "bad_scores": bad,
             "top_outliers": top_outliers,
         }
@@ -342,6 +392,9 @@ def run_self_test() -> None:
     assert agg["shape"].tolist() == [0.9, 0.6]
     assert agg["color"].tolist() == [0.8, 0.6]
     assert abs(agg["combo"][0] - 1.5) < 1e-12
+
+    delta = np.array([0.0, -5e-8, 2e-6, -2e-6, 0.03, -0.5, 2.0])
+    assert abs_delta_histogram(delta) == [2, 0, 2, 0, 0, 0, 1, 2]
     print("self-test passed")
 
 
@@ -415,6 +468,46 @@ def markdown(report: dict) -> str:
                 f"| {row['target']} | {measure} | {a['pairs']:,} | {a['mean_abs_error']:.2e}"
                 f" | {a['within_1e-4']:.2%} | {a['within_0.02']:.2%} | {a['bad_scores']} |"
             )
+
+    edges = targets[0]["conformer_agreement"]["combo"]["abs_delta_edges"]
+    bins = [f"{lo:g} to {hi:g}" for lo, hi in zip(edges, edges[1:])]
+    lines.extend([
+        "",
+        "## Residual histogram of the combo score",
+        "",
+        "Each cell counts conformer pairs whose absolute metal-rocs minus RDKit combo difference falls in that range.",
+        "",
+        "| Target | " + " | ".join(bins) + " |",
+        "| --- |" + " --- |" * len(bins),
+    ])
+    for row in targets:
+        counts = row["conformer_agreement"]["combo"]["abs_delta_histogram"]
+        lines.append(f"| {row['target']} | " + " | ".join(f"{c:,}" for c in counts) + " |")
+
+    ablations = report.get("ablation_opt_params") or []
+    if ablations:
+        lines.extend([
+            "",
+            "## Ablation: joint shape and color optimization",
+            "",
+            f"Each row ranks molecules by their best conformer under metal-rocs at the `opt_param` in"
+            " the second column, against RDKit `AlignShapes` at its default `opt_param = 1.0`, which"
+            " optimizes shape alone. A lower `opt_param` spends the search on color too, so conformers"
+            " land in different poses. `tests/test_diverse_molecules.py` gates parity with RDKit at the"
+            " same `opt_param`, so these deltas measure the scoring change, not a disagreement.",
+            "",
+            "| Target | opt_param | AUC combo | Delta AUC | BEDROC(20) combo | Delta BEDROC | EF1% combo | Delta EF1% |",
+            "| --- | --- | --- | --- | --- | --- | --- | --- |",
+        ])
+        for row in targets:
+            for ablation in row.get("ablation", []):
+                e = ablation["enrichment"]["combo"]
+                o, d = e["metal_rocs"], e["delta"]
+                lines.append(
+                    f"| {row['target']} | {ablation['opt_param']:g} | {o['roc_auc']:.5f}"
+                    f" | {d['roc_auc']:+.5f} | {o['bedroc_20']:.5f} | {d['bedroc_20']:+.5f}"
+                    f" | {o['ef_1pct']:.2f} | {d['ef_1pct']:+.2f} |"
+                )
     return "\n".join(lines) + "\n"
 
 
@@ -426,6 +519,14 @@ def main() -> int:
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--no-write", action="store_true")
     parser.add_argument("--recompute-rdkit", action="store_true")
+    parser.add_argument(
+        "--opt-params",
+        nargs="*",
+        type=float,
+        default=list(ABLATION_OPT_PARAMS),
+        metavar="P",
+        help="extra opt_param values to ablate against RDKit's default, 1.0 (pass none to skip)",
+    )
     args = parser.parse_args()
 
     if args.self_test:
@@ -439,6 +540,9 @@ def main() -> int:
         mol_index, ours_conf = score_metal(query_mol, mols)
         theirs_conf = score_rdkit(target, query_mol, mols, args.confs, args.workers, args.recompute_rdkit)
         row = compare_target(target, query_mol, mols, mol_index, is_active, stats, ours_conf, theirs_conf)
+        row["ablation"] = ablate_opt_param(
+            query_mol, mols, mol_index, is_active, theirs_conf, args.opt_params
+        )
         rows.append(row)
         combo = row["enrichment"]["combo"]
         elapsed = time.perf_counter() - t0
@@ -455,6 +559,7 @@ def main() -> int:
         "seed": SEED,
         "bedroc_alpha": BEDROC_ALPHA,
         "ef_fractions": list(EF_FRACTIONS),
+        "ablation_opt_params": list(args.opt_params),
         "versions": {
             "metal-rocs": subprocess.run(
                 ["git", "describe", "--always", "--dirty"], capture_output=True, text=True, cwd=HERE
