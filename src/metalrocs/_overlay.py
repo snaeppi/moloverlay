@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
+from os import PathLike
 from typing import Literal, get_args
 
 import numpy as np
@@ -259,9 +261,45 @@ def overlay_batch(
     Pass ``scores_only=True`` to omit allocating and computing ``(Q, N, 4, 4)`` transforms.
     """
     opt = _check_opt_param(opt_param)
-    shape, color, overlap, color_overlap, transform, _, _ = database._gpu.overlay(
-        queries._gpu, opt, scores_only, False
-    )
+    result = database._gpu.overlay(queries._gpu, opt, scores_only, False)
+    return _overlay_scores(queries, database, result)
+
+
+def overlay_shards(
+    queries: ShapeSet,
+    shards: Iterable[str | PathLike[str]],
+    *,
+    opt_param: float = 1.0,
+    scores_only: bool = False,
+    mmap: bool = True,
+) -> Iterator[tuple[ShapeSet, Scores]]:
+    """Yield each archive and its batch scores in input order.
+
+    Load and submit one shard ahead while Metal overlays the current shard.
+    Results are shard-local and use the archive's original molecule indices.
+    Pass ``mmap=False`` to load legacy archives.
+    """
+    opt = _check_opt_param(opt_param)
+
+    def submit_shards():
+        for path in shards:
+            database = ShapeSet.load(path, mmap=mmap)
+            yield database, database._gpu._submit_overlay(queries._gpu, opt, scores_only)
+
+    pending = submit_shards()
+    current = next(pending, None)
+    while current is not None:
+        database, command = current
+        try:
+            current = next(pending, None)
+        except Exception:
+            yield database, _overlay_scores(queries, database, command.result())
+            raise
+        yield database, _overlay_scores(queries, database, command.result())
+
+
+def _overlay_scores(queries: ShapeSet, database: ShapeSet, result: tuple) -> Scores:
+    shape, color, overlap, color_overlap, transform, _, _ = result
     return Scores(
         shape_tanimoto=shape,
         color_tanimoto=color,

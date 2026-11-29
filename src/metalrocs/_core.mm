@@ -513,12 +513,17 @@ void dispatch_simdgroups(id<MTLComputeCommandEncoder> encoder, id<MTLComputePipe
       threadsPerThreadgroup:MTLSizeMake(width, 1, 1)];
 }
 
-void run(void (^encode)(id<MTLComputeCommandEncoder>)) {
+id<MTLCommandBuffer> submit(void (^encode)(id<MTLComputeCommandEncoder>)) {
   id<MTLCommandBuffer> command = [gpu().queue commandBuffer];
   id<MTLComputeCommandEncoder> encoder = [command computeCommandEncoder];
+  if (!encoder) throw std::runtime_error("Metal command encoder allocation failed");
   encode(encoder);
   [encoder endEncoding];
   [command commit];
+  return command;
+}
+
+void wait(id<MTLCommandBuffer> command) {
   {
     nb::gil_scoped_release release;
     [command waitUntilCompleted];
@@ -526,6 +531,10 @@ void run(void (^encode)(id<MTLComputeCommandEncoder>)) {
   if (command.error)
     throw std::runtime_error(std::string("GPU command failed: ") +
                              command.error.localizedDescription.UTF8String);
+}
+
+void run(void (^encode)(id<MTLComputeCommandEncoder>)) {
+  wait(submit(encode));
 }
 
 struct alignas(16) Pose3x4 {
@@ -598,6 +607,30 @@ FloatArray compose_transforms_double(const ConformerMeta *q_meta, size_t n_q,
   }
   return out;
 }
+
+using OverlayResult =
+    std::tuple<FloatArray, FloatArray, FloatArray, FloatArray, nb::object, nb::object, nb::object>;
+
+struct PendingOverlay {
+  id<MTLCommandBuffer> command;
+  size_t n_q, n_db;
+  id<MTLBuffer> q_meta, db_meta;
+  id<MTLBuffer> shape, color, overlap, color_overlap, pose, evaluations, steps;
+
+  OverlayResult result() const {
+    wait(command);
+    auto dims = {n_q, n_db};
+    nb::object transform = pose ? nb::cast(compose_transforms_double(
+        static_cast<const ConformerMeta *>(q_meta.contents), n_q,
+        static_cast<const ConformerMeta *>(db_meta.contents), n_db,
+        static_cast<const Pose3x4 *>(pose.contents))) : nb::none();
+    nb::object eval_count = evaluations ? nb::cast(to_numpy<uint32_t>(evaluations, dims)) : nb::none();
+    nb::object step_count = steps ? nb::cast(to_numpy<uint32_t>(steps, dims)) : nb::none();
+    return {to_numpy(shape, dims), to_numpy(color, dims), to_numpy(overlap, dims),
+            to_numpy(color_overlap, dims), std::move(transform),
+            std::move(eval_count), std::move(step_count)};
+  }
+};
 
 class Shapes {
  public:
@@ -740,9 +773,13 @@ class Shapes {
             to_numpy(out_color_overlap, {query.count_, count_})};
   }
 
-  std::tuple<FloatArray, FloatArray, FloatArray, FloatArray, nb::object, nb::object, nb::object>
-  overlay(const Shapes &query, float opt_param = 1.0f, bool scores_only = false,
-          bool collect_stats = false) const {
+  OverlayResult overlay(const Shapes &query, float opt_param, bool scores_only,
+                        bool collect_stats) const {
+    return submit_overlay(query, opt_param, scores_only, collect_stats).result();
+  }
+
+  PendingOverlay submit_overlay(const Shapes &query, float opt_param, bool scores_only,
+                                bool collect_stats) const {
     size_t item_bytes = scores_only ? sizeof(float) : sizeof(Pose3x4);
     size_t max_items = static_cast<size_t>(gpu().device.maxBufferLength) / item_bytes;
     if (count_ > 0 && query.count_ > max_items / count_)
@@ -764,7 +801,7 @@ class Shapes {
     OverlayParams params{static_cast<uint32_t>(count_), opt_param, scores_only ? 0u : 1u,
                          collect_stats ? 1u : 0u};
 
-    run(^(id<MTLComputeCommandEncoder> encoder) {
+    id<MTLCommandBuffer> command = submit(^(id<MTLComputeCommandEncoder> encoder) {
       [encoder setBuffer:query.atoms_ offset:0 atIndex:0];
       [encoder setBuffer:query.offsets_ offset:0 atIndex:1];
       [encoder setBuffer:query.features_ offset:0 atIndex:2];
@@ -786,26 +823,9 @@ class Shapes {
       dispatch_simdgroups(encoder, gpu().overlay, count_, query.count_);
     });
 
-    nb::object tr_obj =
-        scores_only
-            ? nb::none()
-            : nb::cast(compose_transforms_double(
-                  static_cast<const ConformerMeta *>(query.meta_.contents), query.count_,
-                  static_cast<const ConformerMeta *>(meta_.contents), count_,
-                  static_cast<const Pose3x4 *>(out_pose.contents)));
-    nb::object eval_obj =
-        collect_stats ? nb::cast(to_numpy<uint32_t>(out_evaluations, {query.count_, count_}))
-                      : nb::none();
-    nb::object step_obj =
-        collect_stats ? nb::cast(to_numpy<uint32_t>(out_steps, {query.count_, count_}))
-                      : nb::none();
-    return {to_numpy(out_shape, {query.count_, count_}),
-            to_numpy(out_color, {query.count_, count_}),
-            to_numpy(out_overlap, {query.count_, count_}),
-            to_numpy(out_color_overlap, {query.count_, count_}),
-            std::move(tr_obj),
-            std::move(eval_obj),
-            std::move(step_obj)};
+    return {command, query.count_, count_, query.meta_, meta_, out_shape, out_color, out_overlap,
+            out_color_overlap, scores_only ? nil : out_pose,
+            collect_stats ? out_evaluations : nil, collect_stats ? out_steps : nil};
   }
 
  private:
@@ -832,6 +852,8 @@ NB_MODULE(_core, m) {
   m.def("prepare_conformers", &prepare_conformers);
   m.def("gather_rows", &gather_rows);
   m.def("argmax_by_group", &argmax_by_group);
+  nb::class_<PendingOverlay>(m, "_PendingOverlay")
+      .def("result", &PendingOverlay::result);
   nb::class_<Shapes>(m, "Shapes")
       .def(nb::init<Points, Offsets, Points, Offsets, Frames, BoolFlags, std::optional<Values>,
                     std::optional<Values>>(),
@@ -842,5 +864,7 @@ NB_MODULE(_core, m) {
       .def("self_color", &Shapes::self_color)
       .def("score", &Shapes::score, nb::arg("query"))
       .def("overlay", &Shapes::overlay, nb::arg("query"), nb::arg("opt_param") = 1.0f,
-           nb::arg("scores_only") = false, nb::arg("collect_stats") = false);
+           nb::arg("scores_only") = false, nb::arg("collect_stats") = false)
+      .def("_submit_overlay", &Shapes::submit_overlay, nb::arg("query"), nb::arg("opt_param"),
+           nb::arg("scores_only"), nb::arg("collect_stats") = false);
 }
