@@ -6,6 +6,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from operator import index
 from pathlib import Path
+from typing import TextIO
 
 import numpy as np
 
@@ -117,28 +118,33 @@ def write_aligned_sdf(
 
 
 def _write_aligned_conformers(target: Path, conformers: Iterable[_AlignedConformer]) -> None:
-    from rdkit import Chem
-
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent, prefix=".metalrocs-") as tmp:
         staging = Path(tmp) / "aligned.sdf"
-        with Chem.SDWriter(str(staging)) as writer:
-            for record in conformers:
-                mol, mol_index, conf_id = record.molecule, record.mol_index, record.conf_id
-                if mol is None:
-                    raise ValueError(f"missing molecule for mol_index {mol_index}")
-                if mol.GetNumHeavyAtoms() != record.atom_count:
-                    raise ValueError(f"heavy-atom count for mol_index {mol_index} does not match database")
-                aligned = Chem.Mol(mol, confId=conf_id)
-                apply_transform(aligned, record.transform, conf_id, copy=False)
-                name = record.name
-                if name is not None:
-                    if "\n" in name or "\r" in name:
-                        raise ValueError(f"molecule name for mol_index {mol_index} must fit on one SDF line")
-                    aligned.SetProp("_Name", name)
-                aligned.SetIntProp("mol_index", mol_index)
-                aligned.SetIntProp("conf_id", conf_id)
-                for prop, value in record.properties.items():
-                    aligned.SetDoubleProp(prop, value)
-                writer.write(aligned, confId=conf_id)
+        with staging.open("w", encoding="utf-8") as channel:
+            _emit_aligned_conformers(channel, conformers)
         os.replace(staging, target)
+
+
+def _emit_aligned_conformers(channel: TextIO, conformers: Iterable[_AlignedConformer]) -> None:
+    from rdkit import Chem
+
+    with Chem.SDWriter(channel) as writer:
+        for record in conformers:
+            mol, mol_index, conf_id = record.molecule, record.mol_index, record.conf_id
+            if mol is None:
+                raise ValueError(f"missing molecule for mol_index {mol_index}")
+            if mol.GetNumHeavyAtoms() != record.atom_count:
+                raise ValueError(f"heavy-atom count for mol_index {mol_index} does not match database")
+            aligned = Chem.Mol(mol, confId=conf_id)
+            apply_transform(aligned, record.transform, conf_id, copy=False)
+            name = record.name
+            if name is not None:
+                if "\n" in name or "\r" in name:
+                    raise ValueError(f"molecule name for mol_index {mol_index} must fit on one SDF line")
+                aligned.SetProp("_Name", name)
+            aligned.SetIntProp("mol_index", mol_index)
+            aligned.SetIntProp("conf_id", conf_id)
+            for prop, value in record.properties.items():
+                aligned.SetDoubleProp(prop, value)
+            writer.write(aligned, confId=conf_id)

@@ -4,12 +4,13 @@ import json
 import sys
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from io import BytesIO
+from io import BytesIO, StringIO
 from pathlib import Path
 
 from metalrocs import ShapeSet, screen
-from metalrocs._cli import _hit_row
+from metalrocs._cli import _aligned_hits, _hit_row
 from metalrocs._overlay import _check_opt_param, _check_ranking_metric
+from metalrocs._sdf import _emit_aligned_conformers
 
 _MAX_BODY = 1024 * 1024
 _MAX_QUERIES = 32
@@ -17,8 +18,9 @@ _MAX_TOP_K = 1_000
 
 
 class _ScreenServer(HTTPServer):
-    def __init__(self, address: tuple[str, int], database: ShapeSet):
+    def __init__(self, address: tuple[str, int], database: ShapeSet, source: Path | None = None):
         self.database = database
+        self.source = source
         super().__init__(address, _Handler)
 
 
@@ -54,12 +56,18 @@ class _Handler(BaseHTTPRequestHandler):
             except RecursionError as exc:
                 raise ValueError("JSON request is nested too deeply") from exc
             sdf, options = _screen_request(request)
+            aligned_sdf = options.pop("aligned_sdf", False)
+            source = self.server.source
+            if aligned_sdf and source is None:
+                raise ValueError("aligned_sdf requires the server to be started with --source")
+            transforms = options.get("transforms", False)
+            options["transforms"] = aligned_sdf or transforms
             queries = _parse_queries(sdf, self.server.database)
             hits = screen(queries, self.server.database, **options)
             rows = []
             for rank, hit in enumerate(hits, start=1):
                 row = _hit_row(rank, hit)
-                if hit.transform is not None:
+                if transforms and hit.transform is not None:
                     row["transform"] = hit.transform.tolist()
                 rows.append(row)
         except (ValueError, TypeError) as exc:
@@ -70,7 +78,18 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "screening failed"})
             return
         try:
-            self._json(HTTPStatus.OK, {"hits": rows})
+            response = {"hits": rows}
+            if aligned_sdf:
+                assert source is not None
+                output = StringIO()
+                _emit_aligned_conformers(output, _aligned_hits(hits, [source]))
+                response["aligned_sdf"] = output.getvalue()
+        except (OSError, RuntimeError, TypeError, ValueError) as exc:
+            self.log_error("could not export hits: %s", exc)
+            self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "screening failed"})
+            return
+        try:
+            self._json(HTTPStatus.OK, response)
         except (TypeError, ValueError) as exc:
             self.log_error("could not encode hits: %s", exc)
             self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "screening failed"})
@@ -87,7 +106,9 @@ class _Handler(BaseHTTPRequestHandler):
 def _screen_request(request: object) -> tuple[str, dict]:
     if not isinstance(request, dict):
         raise ValueError("expected a JSON object")
-    unknown = request.keys() - {"sdf", "top_k", "by", "fusion", "opt_param", "per_molecule", "transforms"}
+    unknown = request.keys() - {
+        "sdf", "top_k", "by", "fusion", "opt_param", "per_molecule", "transforms", "aligned_sdf",
+    }
     if unknown:
         raise ValueError(f"unknown fields: {', '.join(sorted(unknown))}")
     sdf = request.get("sdf")
@@ -101,7 +122,7 @@ def _screen_request(request: object) -> tuple[str, dict]:
     if options.get("fusion", "max") not in ("max", "mean", "rrf"):
         raise ValueError("fusion must be max, mean, or rrf")
     _check_opt_param(options.get("opt_param", 1.0))
-    for flag in ("per_molecule", "transforms"):
+    for flag in ("per_molecule", "transforms", "aligned_sdf"):
         if flag in options and type(options[flag]) is not bool:
             raise ValueError(f"{flag} must be a boolean")
     return sdf, options
@@ -123,11 +144,14 @@ def _parse_queries(sdf: str, database: ShapeSet) -> ShapeSet:
     return ShapeSet.from_rdkit(molecules, force_field=database.force_field, gaussian=database.gaussian)
 
 
-def serve(path: Path, host: str, port: int, *, mmap: bool) -> None:
+def serve(path: Path, host: str, port: int, *, mmap: bool, source: Path | None = None) -> None:
     from rdkit import Chem  # Ensure SDF requests can be parsed before listening.
 
+    if source is not None:
+        with source.open("rb"):
+            pass
     database = ShapeSet.load(path, mmap=mmap)
-    with _ScreenServer((host, port), database) as server:
+    with _ScreenServer((host, port), database, source) as server:
         print(f"metalrocs listening on http://{host}:{server.server_port}", file=sys.stderr)
         try:
             server.serve_forever()
