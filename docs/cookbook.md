@@ -69,6 +69,79 @@ print(scores.shape_tanimoto, scores.color_tanimoto)
 
 The values describe the input poses. Use `overlay` when you want a new alignment.
 
+## Refine a pose or align a fragment
+
+To refine docking poses in the query's coordinate system, use `starts="current"`.
+
+```python
+from metalrocs import ShapeSet, overlay
+
+query = ShapeSet.from_sdf("query.sdf")
+docked = ShapeSet.from_sdf("docked.sdf")
+refined = overlay(query, docked, starts="current", max_preiters=5, max_postiters=15)
+```
+
+For an external alignment, pass its fit-to-query matrix as `initial_poses`. Pass a shared `(S, 4, 4)` stack to try several starts, or `(N, S, 4, 4)` to supply different starts per fit. For `overlay_batch`, use `(Q, N, S, 4, 4)` for per-pair starts. Set both iteration limits to zero to choose among the starts without refinement.
+
+For a fragment library, use `starts="atoms"` to also place each fit's center at the query atoms. Use `"features"` or `"rings"` to seed at pharmacophore centers or at centers of the `ring` feature type. Each mode also tries the standard inertial starts.
+
+## Use a different color force field
+
+Prepare the query and library with the same force field. The Mills-Dean-style preset includes hydrophobes, aromatic ring centers, and selected cross-type interactions.
+
+```python
+from metalrocs import ColorForceField, ShapeSet, overlay
+
+field = ColorForceField.mills_dean()
+query = ShapeSet.from_sdf("query.sdf", force_field=field)
+database = ShapeSet.from_sdf("library.sdf", force_field=field)
+scores = overlay(query, database, opt_param=0.5)
+```
+
+For your own field, pass a mapping of type names to SMARTS. Each match places a feature at the mean of its atoms. Pass per-type `radii` in ångströms and a symmetric `interactions` matrix in the mapping's insertion order. Use `field.type_id(name)` when supplying numeric types to `ShapeSet.from_arrays`. To tune individual points, pass `feature_weights` or `feature_radii` to `from_arrays`.
+
+To use RDKit's `atomSubset`, `notColorAtoms`, `customFeatures`, or `atomRadii`, pass a `ShapeInputOptions` object as `shape_options` to `ShapeSet.from_rdkit`. You can also pass one options object per molecule. Custom feature positions are in the conformer's input coordinate system. For full-molecule SDF export after fitting on an atom subset, apply the returned transform to the original molecule with `apply_transform`.
+
+Pass `gaussian="exact"` when preparing both query and library to use the exact exponential and the full distance range for shape and color. Saved libraries retain their Gaussian mode and force field.
+
+## Build a consensus query and score pocket clashes
+
+Prepare each ligand in the same crystal coordinate system. Pass one conformer per ligand to `ShapeQuery.from_consensus`. Each ligand contributes its weighted share of the shape and pharmacophore density.
+
+```python
+from metalrocs import ShapeQuery, ShapeSet, overlay
+
+query = ShapeQuery.from_consensus(
+	[ShapeSet.from_sdf("ligand-a.sdf"), ShapeSet.from_sdf("ligand-b.sdf")],
+	weights=[2, 1],
+)
+query.save("consensus.sq")
+query = ShapeQuery.load("consensus.sq")
+database = ShapeSet.from_sdf("library.sdf")
+scores = overlay(query, database)
+```
+
+Wrap a single conformer with `ShapeQuery(shape)` to edit its pharmacophore. `with_feature_weight(index, weight)` returns an edited query. Use zero to disable a feature. `add_feature(position, "donor", weight=2.0)` adds a feature at an input-frame position.
+
+Pass receptor atom coordinates and radii in that same frame to `query.with_exclusions(pocket_coords, pocket_radii)`. Both `score` and `overlay` report the positive overlap as `scores.clash_overlap`. To penalize clashes while searching, pass `clash_weight` to `overlay`. The returned shape and color similarities describe the pose the search selected. The clash overlap is also available in `best_per_molecule` and the exported SDF.
+
+## Rescore an aligned pose by electrostatics
+
+Supply each molecule's input coordinates and partial charges in the same atom order. Include explicitly charged hydrogens. Use the same charge assignment method for both molecules.
+
+```python
+from metalrocs import electrostatic_score
+
+# These arrays describe the query and database conformer at row k.
+esp = electrostatic_score(
+	query_xyz, query_charges, fit_xyz, fit_charges,
+	transform=scores.transform[k],
+)
+print(float(esp[0]))
+```
+
+Omit `transform` if both poses already share a coordinate system. For multiple fits, concatenate their atom rows and pass `fit_offsets` plus their `(N, 4, 4)` transforms. The returned array contains one signed ESP Tanimoto per fit. The score uses the ESP-Sim Gaussian approximation. [ESP-Sim](https://github.com/hesther/espsim)
+
 ## Export aligned hits with scores
 
 Keep the source RDKit molecules so the writer can export the selected conformers. Read and pack the molecules in the same order. This example raises on an invalid input record.

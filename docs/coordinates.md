@@ -14,6 +14,8 @@ aligned_xyz = input_xyz @ T[:3, :3].T + T[:3, 3]
 
 Use `scores.transform[k]` for database row `k` from `overlay`. Use `scores.transform[q, k]` for row `k` and query `q` from `overlay_batch`. `score` and `score_batch` return identity transforms for fixed input poses. All four functions return `None` for the transform when you set `scores_only=True`.
 
+`initial_poses` accepts matrices in the same fit-to-query direction. `starts="current"` starts at the identity. Enter `ShapeQuery` feature positions and receptor exclusion centers in the query's input coordinate system.
+
 ## What `ShapeSet.frame` represents
 
 `database.frame[k]` maps database conformer `k` from its packed inertial coordinates back into its original input coordinates. If `P` is the pose from the database inertial frame into the query inertial frame, the public result is

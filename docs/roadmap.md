@@ -6,7 +6,7 @@ Work is organized into five parallel tracks rather than a strictly linear sequen
 
 | Track | Focus | Needs quiet GPU? | Main dependencies |
 | --- | --- | --- | --- |
-| [Track A](#track-a-data-format-metadata-and-scoring-metrics) | 16 KB-aligned `.mrocs` + `mmap`, molecule metadata, Tversky & `ScaledColor` | No | Reserve optional schema fields for Track B weights/color models and Track C `mmap` |
+| [Track A](#track-a-data-format-metadata-and-scoring-metrics) | 16 KB-aligned `.mrocs` + `mmap`, molecule metadata, Tversky & `ScaledColor` | No | Provides optional schema fields for Track B weights and color models, plus Track C `mmap` |
 | [Track B](#track-b-search-algorithms-and-scientific-features) | `ShapeQuery`, color force fields, exclusion volumes, subshape, custom starts, electrostatics | No (baseline perf) | Complete major kernel-level changes before final Track D tuning |
 | [Track C](#track-c-large-scale-screening-cli-and-fastrocs-server) | Chunked `top_k`, `all_vs_all`, sharded `mmap`, CLI, persistent HTTP server | No | Builds on `scores_only` and Track A `.mrocs` format |
 | [Track D](#track-d-kernel-optimization-and-precision-modes) | Idle-GPU baselines, float32 kernel tuning, mixed precision, `half2`, async streaming | **Yes** | Runs opportunistically on an idle machine |
@@ -47,20 +47,14 @@ Extend the `ShapeSet` storage format and scoring surface so large persisted data
 
 Expand from RDKit `rdShapeAlign` parity to a full ROCS feature set. Implement each feature at baseline performance and verify against RDKit or analytical oracles before Track D kernel tuning.
 
-- **Optimizer controls.** Expose `max_preiters` and `max_postiters` on `overlay` and `overlay_batch` to match `rdShapeAlign.AlignShapes`.
-- **General pharmacophore (color) force fields.** Move beyond hardcoded 5-type equality (`a.w == b.w`) and a single radius (`1.08265 Å`) to a small symmetric `T x T` type-interaction/weight matrix, per-type radii, and per-feature weights:
-  - Keep RDKit's 5 Gobbi-Poppinger families as the default.
-  - Add an Implicit Mills-Dean-style preset (including hydrophobes and richer type interactions).
-  - Support user-supplied SMARTS definitions and RDKit `ShapeInputOptions` parity (`atomSubset`, `notColorAtoms`, `customFeatures`, custom `atomRadii`).
-- **First-class `ShapeQuery` abstraction (OpenEye `.sq` equivalent).** A serializable query representation generalizing a single-conformer `ShapeSet`:
-  - **Multi-ligand consensus queries** merged from several pre-aligned crystal ligands with optional per-ligand weights.
-  - **Editable pharmacophores** (enable/disable individual features, upweight critical interactions, add synthetic features).
-  - **Receptor exclusion volumes** modeled as negative-weight pocket-atom Gaussians, providing both post-alignment `clash_overlap` scoring and optional clash penalties during optimization.
-- **Additional search and parameterization modes.**
-  - **Custom start poses (`initial_poses` / `starts="current"`).** Refine docked or MCS-aligned poses locally without inertial re-centering.
-  - **Subshape / fragment starts.** Seed start translations on query rings, pharmacophore features, or heavy atoms so small fragments align into subpockets of larger ligands instead of trapping at the query centroid.
-  - **Exact `exp` / Grant-Pickup mode.** Optional exact exponential evaluation (alongside the default RDKit-exact `pubchem_exp`) for direct benchmarking against commercial FastROCS and ROSHAMBO2.
-- **3D electrostatic rescoring (ESP-Sim / EON-style, long-term).** Add a fixed-pose GPU kernel that evaluates 3D electrostatic Tanimoto similarity (Gaussian/Coulomb overlap of per-atom partial charges) at the aligned overlay pose.
+- [x] **Optimizer controls.** `max_preiters` and `max_postiters` match `rdShapeAlign.AlignShapes` and work in resident and sharded overlay.
+- [x] **General pharmacophore force fields.** `ColorForceField` supports a symmetric interaction matrix, per-type radii, user SMARTS, and a Mills-Dean-style preset with hydrophobes. `ShapeSet` persists the field and per-feature weights and radii. RDKit input accepts `atomSubset`, `notColorAtoms`, `customFeatures`, and `atomRadii`.
+- [x] **Serializable `ShapeQuery`.** Build weighted consensus queries from pre-aligned ligands, set or disable existing feature weights, and add features. Receptor Gaussians contribute `clash_overlap` and can penalize the search.
+- [x] **Custom and fragment starts.** Refine the input pose or user-supplied transforms. Seed additional starts at query atoms, features, or ring centers.
+- [x] **Exact Gaussian mode.** `gaussian="exact"` uses the full-range exponential for shape and color. The default uses the RDKit-compatible PubChem approximation and cutoff.
+- [x] **3D electrostatic rescoring.** `electrostatic_score` computes the signed ESP-Sim Gaussian Tanimoto for fixed poses using supplied partial charges.
+
+[Track B recipes](cookbook.md#refine-a-pose-or-align-a-fragment) · [Scoring and search design](design.md#scoring-model)
 
 ## Track C: Large-scale screening, CLI, and FastROCS server
 
@@ -86,6 +80,7 @@ Run on an idle GPU with repeatable thermals. Keep kernel micro-tuning behind cle
   - [x] Benchmark inner-loop unrolling. Four-way unrolling cut resident batch wall time by 0.9% with identical scores.
   - [x] Time the `half` 7-pose nudged start picker. The prototype saved less than 0.5% and increased the number of NCI score differences. The picker uses `float32`.
   - [x] Overlap shard loading and upload with GPU execution. `overlay_shards` uses two pending Metal command buffers and returns the same scores and transforms as resident overlay.
+  - [ ] Measure default search after the Track B kernel changes and record baselines for weighted color, fragment starts, and receptor exclusions.
 - **Precision mode experiments.**
   - [x] Evaluate mixed precision for Cycle 0 with `float32` polishing, and half-precision gradient products with a `float32` objective. Both prototypes slowed the search and missed the RDKit accuracy bars. Search uses `float32`.
   - [x] Evaluate packed `half2` search on a quiet GPU and against DUD-E enrichment. The faster prototypes changed EF1% on two targets each, so the release keeps a single precision mode.
@@ -100,10 +95,12 @@ Make `metal-rocs` easy to understand, verify, reproduce, and install.
 - [x] **Reproducible benchmark figures.** The [figure generator](../benchmarks/plot.py) uses JSON reports to render throughput, DUD-E enrichment and residuals, GPU size scaling and evaluation cost, and progression by commit and chip in light and dark SVG or PNG.
 - [x] **README.** The [project overview](../README.md) shows an aligned molecular overlay, benchmark plots, installation, and the public Python API.
 - [x] **User documentation.** See [Getting started](getting-started.md), the [Cookbook](cookbook.md), [Coordinates and transforms](coordinates.md), and the [Comparison and FAQ](comparison.md).
+- [x] **Track B recipes.** Document pose refinement, fragment starts, custom force fields, consensus queries, exclusions, and fixed-pose electrostatic rescoring. [Cookbook](cookbook.md#refine-a-pose-or-align-a-fragment)
 - **Expanded virtual screening validation**
   - [x] Run all eight DUD-E diverse targets with zero subsampling and ablate `opt_param` against default RDKit. [Eight-target report](../benchmarks/results/2026-11-29-dude-enrichment.md)
   - [ ] Benchmark LIT-PCBA.
-  - [ ] Ablate Mills-Dean color features and exclusion volumes after Track B lands them.
+  - [ ] Ablate Mills-Dean color features and exclusion volumes in virtual screening.
+  - [ ] Validate consensus queries and electrostatic rescoring on aligned screening hits. Compare exact Gaussian scoring with external engines where the settings match.
 - **Packaging and ecosystem**
   - [x] Generate `_core.pyi` using nanobind and verify that wheels include it (PR #17).
   - [ ] Publish wheels and source distributions to PyPI.
