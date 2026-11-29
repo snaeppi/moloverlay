@@ -94,6 +94,27 @@ class _Similarity:
         """Color overlap divided by the query's self-color, or zero without query features."""
         return self._color_ratio(self._volumes().ref_color)
 
+    def _select_rows(self, query_index: int | None, rows: slice | np.ndarray) -> Scores:
+        key = rows if query_index is None else (query_index, rows)
+        volumes = self._self_overlaps
+        if volumes is not None:
+            query = slice(None) if query_index is None else query_index
+            fit = rows if volumes.fit_shape.ndim == 1 else key
+            volumes = _SelfOverlaps(
+                volumes.ref_shape[query],
+                volumes.ref_color[query],
+                volumes.fit_shape[fit],
+                volumes.fit_color[fit],
+            )
+        return Scores(
+            shape_tanimoto=self.shape_tanimoto[key],
+            color_tanimoto=self.color_tanimoto[key],
+            overlap=self.overlap[key],
+            transform=None if self.transform is None else self.transform[key],
+            color_overlap=None if self.color_overlap is None else self.color_overlap[key],
+            _self_overlaps=volumes,
+        )
+
 
 def _divide_overlap(overlap: np.ndarray, denominator: np.ndarray) -> np.ndarray:
     return np.divide(overlap, denominator, out=np.zeros_like(overlap), where=denominator > 0)
@@ -285,15 +306,7 @@ def _check_query(query: ShapeSet) -> None:
 
 
 def _first(scores: Scores) -> Scores:
-    v = scores._volumes()
-    return Scores(
-        shape_tanimoto=scores.shape_tanimoto[0],
-        color_tanimoto=scores.color_tanimoto[0],
-        overlap=scores.overlap[0],
-        transform=None if scores.transform is None else scores.transform[0],
-        color_overlap=None if scores.color_overlap is None else scores.color_overlap[0],
-        _self_overlaps=_SelfOverlaps(v.ref_shape[0], v.ref_color[0], v.fit_shape, v.fit_color),
-    )
+    return scores._select_rows(0, slice(None))
 
 
 def _batch_self_overlaps(queries: ShapeSet, database: ShapeSet) -> _SelfOverlaps:

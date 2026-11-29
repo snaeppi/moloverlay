@@ -1,0 +1,113 @@
+from __future__ import annotations
+
+import os
+import tempfile
+from collections.abc import Mapping, Sequence
+from operator import index
+from pathlib import Path
+
+import numpy as np
+
+from metalrocs._overlay import MoleculeScores, Scores, apply_transform
+from metalrocs._shapeset import ShapeSet, _as_int_array
+
+
+def write_aligned_sdf(
+    path: str | os.PathLike[str],
+    molecules: Sequence | Mapping[int, object],
+    database: ShapeSet,
+    scores: Scores | MoleculeScores,
+    *,
+    query_index: int | None = None,
+    indices: Sequence[int] | np.ndarray | None = None,
+) -> None:
+    """Write aligned RDKit conformers and score properties to an SDF file atomically.
+
+    Index ``molecules`` by the database's ``mol_index`` values. Use a mapping
+    for custom indices. Pass ``query_index`` for batched results and pass
+    ``indices`` to select result rows in the desired output order.
+    """
+    if scores.transform is None:
+        raise ValueError("write_aligned_sdf requires scores with transforms")
+
+    if scores.shape_tanimoto.ndim == 2:
+        if query_index is None:
+            raise ValueError("query_index is required for batched scores")
+        query_index = range(scores.shape_tanimoto.shape[0])[index(query_index)]
+    elif query_index is not None:
+        raise ValueError("query_index is only used with batched scores")
+
+    count = scores.shape_tanimoto.shape[-1]
+    rows = slice(None)
+    if indices is not None:
+        selection = np.asarray(indices)
+        if selection.shape == (0,):
+            selection = selection.astype(np.intp)
+        rows = _as_int_array(selection, "indices")
+        if np.any(rows >= count) or np.any(rows < -count):
+            raise IndexError("SDF result row index out of bounds")
+
+    if isinstance(scores, Scores):
+        if count != len(database):
+            raise ValueError("database length does not match scores length")
+        db_rows = rows
+    else:
+        key = rows if query_index is None else (query_index, rows)
+        db_rows = scores.conf_index[key]
+        if not (
+            np.array_equal(database.mol_index[db_rows], scores.mol_index[rows])
+            and np.array_equal(database.conf_id[db_rows], scores.conf_id[key])
+        ):
+            raise ValueError("database does not match molecule scores")
+
+    selected = scores._select_rows(query_index, rows)
+    transforms = selected.transform
+    assert transforms is not None
+    properties = {
+        "shape_tanimoto": selected.shape_tanimoto,
+        "color_tanimoto": selected.color_tanimoto,
+        "tanimoto_combo": selected.combo,
+        "overlap": selected.overlap,
+    }
+    if selected.color_overlap is not None:
+        properties["color_overlap"] = selected.color_overlap
+    if selected._self_overlaps is not None:
+        properties.update(
+            ref_tversky=selected.ref_tversky,
+            ref_color_tversky=selected.ref_color_tversky,
+            ref_tversky_combo=selected.ref_tversky_combo,
+            fit_tversky=selected.fit_tversky,
+            fit_color_tversky=selected.fit_color_tversky,
+            fit_tversky_combo=selected.fit_tversky_combo,
+            scaled_color=selected.scaled_color,
+        )
+
+    from rdkit import Chem
+
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target.parent, prefix=".metalrocs-") as tmp:
+        staging = Path(tmp) / "aligned.sdf"
+        with Chem.SDWriter(str(staging)) as writer:
+            for k, (mol_index, conf_id, transform) in enumerate(
+                zip(database.mol_index[db_rows], database.conf_id[db_rows], transforms)
+            ):
+                mol_index, conf_id = int(mol_index), int(conf_id)
+                try:
+                    mol = None if mol_index < 0 and not isinstance(molecules, Mapping) else molecules[mol_index]
+                except (IndexError, KeyError) as exc:
+                    raise ValueError(f"missing molecule for mol_index {mol_index}") from exc
+                if mol is None:
+                    raise ValueError(f"missing molecule for mol_index {mol_index}")
+                aligned = apply_transform(mol, transform, conf_id)
+                name = database.molecule_names.get(mol_index)
+                if name is not None:
+                    if "\n" in name or "\r" in name:
+                        raise ValueError(f"molecule name for mol_index {mol_index} must fit on one SDF line")
+                    aligned.SetProp("_Name", name)
+                aligned.SetIntProp("mol_index", mol_index)
+                aligned.SetIntProp("conf_id", conf_id)
+                for prop, values in properties.items():
+                    aligned.SetDoubleProp(prop, float(values[k]))
+                writer.write(aligned, confId=conf_id)
+        os.replace(staging, target)
