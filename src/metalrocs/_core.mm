@@ -640,9 +640,10 @@ class Shapes {
     for (size_t k = 0; k < count; ++k) {
       uint32_t mask = 0;
       for (size_t i = fo_ptr[k]; i < fo_ptr[k + 1]; ++i) {
-        int t = static_cast<int>(f_ptr[4 * i + 3]);
-        if (t < 1 || t > 31) throw std::invalid_argument("feature type must be in [1, 31]");
-        mask |= (1u << t);
+        float type = f_ptr[4 * i + 3];
+        if (!(type >= 1.0f && type <= 31.0f) || static_cast<int>(type) != type)
+          throw std::invalid_argument("feature type must be an integer in [1, 31]");
+        mask |= 1u << static_cast<int>(type);
       }
       if (sov_in && (!std::isfinite(sov_in[k]) || !(sov_in[k] > 0.0f)))
         throw std::invalid_argument("non-finite or non-positive conformer self-overlap");
