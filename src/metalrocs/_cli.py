@@ -57,6 +57,7 @@ def _parser() -> argparse.ArgumentParser:
 
     serve = commands.add_parser("serve", help="Keep a prepared database resident behind an HTTP API.")
     serve.add_argument("database", type=Path)
+    serve.add_argument("--source", type=Path, help="Original library input for aligned SDF responses.")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8765)
     serve.add_argument("--no-mmap", action="store_true")
@@ -196,30 +197,27 @@ def _read_source(path: Path, wanted: set[int]) -> dict[int, object]:
     raise ValueError(f"missing molecule records in {path}: {sorted(remaining)}")
 
 
-def _write_hits_sdf(path: Path, hits: list[ScreenHit], sources: Sequence[Path]) -> None:
+def _aligned_hits(hits: list[ScreenHit], sources: Sequence[Path]) -> Iterator[_AlignedConformer]:
     requested = defaultdict(set)
     for hit in hits:
         requested[sources[hit.shard_index]].add(hit.mol_index)
     inputs = {source: _read_source(source, indices) for source, indices in requested.items()}
 
-    def conformers():
-        for rank, hit in enumerate(hits, start=1):
-            source = sources[hit.shard_index]
-            assert hit.transform is not None
-            yield _AlignedConformer(
-                inputs[source][hit.mol_index], hit.mol_index, hit.conf_id, hit.atom_count, hit.name,
-                hit.transform, {
-                    "rank": float(rank),
-                    "score": hit.score,
-                    "query_index": float(hit.query_index),
-                    "shard_index": float(hit.shard_index),
-                    "shape_tanimoto": hit.shape_tanimoto,
-                    "color_tanimoto": hit.color_tanimoto,
-                    "tanimoto_combo": hit.combo,
-                },
-            )
-
-    _write_aligned_conformers(path, conformers())
+    for rank, hit in enumerate(hits, start=1):
+        source = sources[hit.shard_index]
+        assert hit.transform is not None
+        yield _AlignedConformer(
+            inputs[source][hit.mol_index], hit.mol_index, hit.conf_id, hit.atom_count, hit.name,
+            hit.transform, {
+                "rank": float(rank),
+                "score": hit.score,
+                "query_index": float(hit.query_index),
+                "shard_index": float(hit.shard_index),
+                "shape_tanimoto": hit.shape_tanimoto,
+                "color_tanimoto": hit.color_tanimoto,
+                "tanimoto_combo": hit.combo,
+            },
+        )
 
 
 def _search(args: argparse.Namespace) -> None:
@@ -248,7 +246,7 @@ def _search(args: argparse.Namespace) -> None:
     )
     if args.sdf:
         sources = args.source if len(args.source) > 1 else args.source * len(args.database)
-        _write_hits_sdf(args.sdf, hits, sources)
+        _write_aligned_conformers(args.sdf, _aligned_hits(hits, sources))
     rows = [_hit_row(rank, hit) for rank, hit in enumerate(hits, start=1)]
     if args.parquet:
         _write_parquet(args.parquet, rows)
@@ -267,7 +265,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             from metalrocs._server import serve
 
-            serve(args.database, args.host, args.port, mmap=not args.no_mmap)
+            serve(args.database, args.host, args.port, mmap=not args.no_mmap, source=args.source)
     except ModuleNotFoundError as exc:
         if exc.name == "rdkit":
             parser.exit(2, 'metalrocs: install "metal-rocs[rdkit]" for molecule input or output\n')

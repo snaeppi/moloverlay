@@ -13,6 +13,7 @@ Run the measurements from the repository root on an Apple Silicon Mac. The [resu
 | `peak_fp32.swift` | Measure fused multiply-add throughput on the GPU | Lane operations per second on standard output |
 | `track_d.py` | Compare installed builds over the same prepared NCI inputs | Raw timing samples on standard output |
 | `track_d_shards.py` | Compare serial and double-buffered overlay of the same archives | JSON checksums and timings on standard output |
+| `serve.py` | Measure resident HTTP screening for prepared libraries | JSON on standard output |
 | `plot.py` | Render the figures from the JSON reports | Light and dark SVG or PNG files |
 | `index.py` | Update the results index below | This file |
 
@@ -49,6 +50,21 @@ uv run python benchmarks/track_d_shards.py --help
 `conformers.py` caches its output by SMILES content, conformer count, seed, and RDKit version. Run `select_nci.py` only when regenerating the checked-in input files. It selects single-component molecules with 10 to 40 heavy atoms and elements from the supported radius table.
 
 For `track_d.py`, supply the installation directory of each build, each containing a `metalrocs/` package. Use `track_d_shards.py` to check timing and score consistency for the currently installed build. The [Track D report](results/2026-11-29-track-d-roadmap.md) records the comparisons.
+
+### Resident HTTP screening
+
+Run on an idle Apple Silicon Mac. Prepare a `.mrocs` archive for each library size and use the same 3D SDF query for every run.
+
+```sh
+uv run --locked python benchmarks/serve.py query.sdf library-small.mrocs library-large.mrocs \
+	--top-k 25 --repeats 10 > benchmarks/results/$(date +%F)-resident-http.json
+```
+
+The script starts a fresh `metalrocs serve` process with memory mapping for each archive. Startup includes Python imports and archive loading. The script checks for the listening message every 10 ms. It leaves the OS file cache in place, so a fresh process can still read cached pages. Run the command again to collect another startup sample per archive.
+
+The script samples the server's RSS with `ps` just after startup and after screening. RSS includes resident mapped pages when the OS accounts for them in the process. It does not measure peak or total system memory. The first request can include Metal initialization and first access to mapped pages. Warm samples come from subsequent requests. Each sample includes the loopback connection, query parsing, screening, and receipt of the JSON response. Pass `--transforms` to measure the extra cost of returning hit poses.
+
+Report the inputs and background load with the JSON. Use the conformer counts in the report when comparing library sizes.
 
 ### Figures and results index
 

@@ -77,4 +77,29 @@ The response has a `hits` array in rank order. Use `by`, `fusion`, `opt_param`, 
 
 ## Inspect aligned hits
 
-Open `query.sdf` and `hits.sdf` in PyMOL or ChimeraX, or use the notebook recipe. With multiple query records, compare each hit with the query identified by its zero-based `query_index` SD property. [View the top hit in a notebook](cookbook.md#view-the-top-hit-in-a-notebook)
+To screen directly from PyMOL or ChimeraX, start the server with the original library input. Use the same file and record order that you used to prepare the archive.
+
+```sh
+metalrocs serve library.mrocs --source library.sdf.gz --port 8765
+```
+
+Use [metalrocs_viewer.py](../scripts/metalrocs_viewer.py) from a repository checkout, or download the script. Give it a local SDF file containing one query with 3D coordinates. Both commands open the query and its aligned hits. Only the server needs RDKit or the library files.
+
+In the PyMOL command line, run the script once to register `metalrocs_screen`.
+
+```text
+run /path/to/metalrocs_viewer.py
+metalrocs_screen /path/to/query.sdf, 10, http://127.0.0.1:8765
+```
+
+In the ChimeraX command line, run the script with the query path.
+
+```text
+runscript /path/to/metalrocs_viewer.py /path/to/query.sdf 10 http://127.0.0.1:8765
+```
+
+Both commands default to 10 hits and `http://127.0.0.1:8765`. Set the server URL to your LAN address when the viewer runs on another computer.
+
+To get aligned structures from your own HTTP client, add `"aligned_sdf": true` to the request. With `--source` configured, the response contains an `aligned_sdf` string alongside `hits`. The SDF records follow the hit order and include rank and score properties. The server reads the source records on each aligned SDF request.
+
+You can also open `query.sdf` and a CLI-exported `hits.sdf` directly or use the notebook recipe. With multiple query records, compare each hit with the query identified by its zero-based `query_index` SD property. [View the top hit in a notebook](cookbook.md#view-the-top-hit-in-a-notebook)
