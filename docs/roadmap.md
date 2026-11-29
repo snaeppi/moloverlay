@@ -39,12 +39,9 @@ Items 1 to 7 are complete on `main` (`PR #1` to `PR #9`, `PR #13` to `PR #15`).
 
 Extend the `ShapeSet` storage format and scoring surface so large persisted databases are self-contained, zero-copy capable on Apple Silicon, and ready for richer color models.
 
-- **Versioned, 16 KB-aligned `.mrocs` binary format.** Evolve beyond the initial `.npz` archive to a versioned binary format whose array payloads align to 16 KB (Apple Silicon ARM64 page size), enabling Track C zero-copy `mmap` directly into Metal (`newBufferWithBytesNoCopy`). Reserve optional sections for molecule metadata, color force-field descriptors, and per-atom or per-feature weights and radii.
-- **Molecule metadata in `ShapeSet`.** Persist optional molecule identifiers/names (such as SDF `_Name`, ZINC, or ChEMBL IDs) alongside `mol_index` and `conf_id` so reloaded databases do not rely on an external sidecar mapping.
-- **Extended similarity metrics and export helpers.**
-  - Expose `color_overlap` on `Scores` and `MoleculeScores`.
-  - Add `RefTversky` and `FitTversky` (shape, color, and combo variants), `ScaledColor` (query-scaled color overlap for queries with few features), and customizable combo weights (`w_shape * shape + w_color * color`).
-  - Add an aligned SDF export helper that applies transforms and attaches score SD properties (`shape_tanimoto`, `color_tanimoto`, `tanimoto_combo`, etc.).
+- [x] **Versioned, 16 KB-aligned `.mrocs` files.** Save aligned arrays, load read-only mapped host views, and read legacy `.npz` archives. The directory reserves optional section IDs for color force-field descriptors and per-atom and per-feature weights and radii. [ShapeSet file format](design.md#shapeset-file-format)
+- [x] **Molecule metadata in `ShapeSet`.** Save optional names and identifiers in `molecule_names`, keyed by `mol_index`, and retain them when selecting or reindexing conformers.
+- [x] **Extended metrics and SDF export.** Expose `color_overlap`, the shape, color, and combo variants of RefTversky and FitTversky, ScaledColor, and weighted Tanimoto combos on both score result types. Export aligned conformers and score properties with `write_aligned_sdf`.
 
 ## Track B: Search algorithms and scientific features
 

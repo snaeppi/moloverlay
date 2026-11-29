@@ -56,8 +56,11 @@ A `ShapeSet` holds many conformers packed into flat arrays. A query is a `ShapeS
 | `mol_index` | `int32[n]` | Index of the input molecule |
 | `conf_id` | `int32[n]` | RDKit conformer id |
 | `degenerate_axes` | `bool[n]` | True when the shape is near spherical or near cylindrical, by pubchem-align3d's `CalculateQrat` test |
+| `molecule_names` | `Mapping[int, str]` | Optional names or identifiers keyed by `mol_index` |
 
-`ShapeSet.from_rdkit(mols, conf_ids=None, color=True, *, workers=1, skip_invalid=False)` reads molecules with optional spawn multiprocessing, `ShapeSet.from_sdf` loads an SDF file into one `ShapeSet`, and `ShapeSet.iter_rdkit` and `ShapeSet.iter_sdf` stream bounded conformer batches from iterators or disk. `ShapeSet.from_arrays` accepts raw NumPy coordinates and features directly, and `ShapeSet.save` and `ShapeSet.load` write and reload atomic binary `.npz` archives (verified via `zipfile`) without importing RDKit. `ShapeSet` instances expose read-only array views and support integer, slice, boolean-mask, and sequence indexing as well as `ShapeSet.concat`. With `color=False`, `features` is empty, `feature_offsets` is all zeros, and `self_color` is zeros. A conformer with no features behaves the same way, so a pair scores color when both conformers have features of a shared type, and 0 otherwise.
+`ShapeSet.from_rdkit` and `ShapeSet.from_sdf` read nonempty RDKit `_Name` values into `molecule_names`. Their streaming variants keep the original molecule indices across batches. `ShapeSet.from_arrays` accepts a mapping of names or identifiers alongside the coordinates and features. Subsets retain names for their selected molecules. `ShapeSet.concat` shifts the name keys with the molecule indices when reindexing and rejects conflicting names when keeping the original indices.
+
+`ShapeSet` exposes read-only arrays and supports integer, slice, boolean-mask, and sequence indexing. With `color=False`, `features` is empty, `feature_offsets` is all zeros, and `self_color` is zeros. A conformer with no features behaves the same way, so a pair scores color when both conformers have features of a shared type, and 0 otherwise.
 
 `degenerate_axes` picks the number of start poses. It runs over the atoms and the feature points together, because pubchem-align3d passes every alignment point to `CalculateQrat`. pubchem-align3d compares the two ratios of the sorted principal second moments against `0.85**2`. If either shape in a pair trips that test, the search runs 16 start poses, otherwise 4. A shape whose middle second moment is not positive also counts as degenerate, because `CalculateQrat` leaves `qrat` at its 1000 sentinel there.
 
@@ -70,9 +73,26 @@ The GPU copy of atoms, features, offsets, `ConformerMeta` structs (including ine
 | `shape_tanimoto` | `float32[n]` | Shape Tanimoto at the best pose |
 | `color_tanimoto` | `float32[n]` | Color Tanimoto at that pose, and 0 when the pair shares no feature type |
 | `overlap` | `float32[n]` | `V_AB` at that pose |
+| `color_overlap` | `float32[n]` | Raw color overlap `C_AB` at that pose |
 | `transform` | `float32[n, 4, 4] \| None` | Maps the database conformer's input coordinates onto the query's input coordinates, or `None` when `scores_only=True` |
 
-RDKit stays at the Python boundary in `_rdkit_io.py` and `apply_transform`. Canonicalization (`eigen_sym3` via Householder tridiagonalization and implicit Wilkinson QR matching Eigen3), `degenerate_axes`, `prepare_conformers`, `gather_rows`, and `argmax_by_group` run in GIL-free C++ inside `_core.mm`, while `self_overlap` and `self_color` compute on the Metal GPU when constructing `Shapes`. The C++ extension sees only NumPy arrays and never links RDKit.
+`ref_tversky` divides shape overlap by `0.95 * reference_self + 0.05 * fit_self`. `fit_tversky` swaps the weights. The reference is the query, and the fit is the database conformer. `ref_color_tversky` and `fit_color_tversky` use color overlaps in the same formulas. `ref_tversky_combo` and `fit_tversky_combo` add their respective shape and color scores. [ROCS similarity measures](https://docs.eyesopen.com/applications/rocs/theory/measure_similarity.html#tversky)
+
+`scaled_color` divides color overlap by the query's self-color. A zero denominator gives a score of zero for all color ratios. Tversky and ScaledColor can exceed 1. `weighted_combo(w_shape, w_color)` weights the shape and color Tanimoto scores, and `best_per_molecule` accepts those weights when `by="combo"`. It also accepts the Tversky and ScaledColor property names as ranking metrics.
+
+`write_aligned_sdf(path, molecules, database, scores)` writes transformed copies of the source conformers. It uses `mol_index` to look up molecules and `conf_id` to select their conformers. The output includes the Tanimoto, overlap, Tversky, and ScaledColor values as SD properties.
+
+RDKit stays at the Python boundary for molecule input, transforms, and SDF export. Canonicalization (`eigen_sym3` via Householder tridiagonalization and implicit Wilkinson QR matching Eigen3), `degenerate_axes`, `prepare_conformers`, `gather_rows`, and `argmax_by_group` run in GIL-free C++ inside `_core.mm`, while `self_overlap` and `self_color` compute on the Metal GPU when constructing `Shapes`. The C++ extension sees only NumPy arrays and never links RDKit.
+
+## ShapeSet file format
+
+`ShapeSet.save` replaces the destination atomically. A `.npz` suffix selects the legacy ZIP archive. `ShapeSet.load` detects the format by file signature. Both formats save and load without RDKit. `ShapeSet.load(path, mmap=True)` maps the binary format into read-only NumPy arrays and uploads the data to Metal. Use atomic replacement when updating a mapped database.
+
+Version 1 of the binary format uses little-endian fields and C-order array payloads. The first 16 KiB page starts with the 8-byte ASCII magic `MROCSBIN`, a `uint32` version, and a `uint32` section count. Each directory entry holds a `uint32` section ID, a zero `uint32` reserved field, a `uint64` file offset, and a `uint64` payload size in bytes. Entries are in offset order. The file size and all payload offsets are multiples of 16 KiB. A zero-length payload can share its offset with the next payload.
+
+Required section IDs 1 through 10 follow the array order in the ShapeSet table. Each array's row count follows from the payload size and the dtype and row dimensions in that table. Each boolean occupies one byte.
+
+Section IDs with the high bit set are optional. Readers skip optional IDs they do not recognize. ID `0x80000001` holds molecule names as UTF-8 JSON `[mol_index, name]` pairs. IDs `0x80000002` through `0x80000006` are reserved, in order, for a color force-field descriptor, atom weights, atom radii, feature weights, and feature radii.
 
 ## GPU mapping
 

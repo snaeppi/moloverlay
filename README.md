@@ -14,7 +14,7 @@ The search supports `opt_param` across `[0.0, 1.0]` (default `1.0`, pure shape),
 from rdkit import Chem
 from rdkit.Chem import AllChem
 
-from metalrocs import ShapeSet, overlay
+from metalrocs import ShapeSet, overlay, write_aligned_sdf
 
 
 def embed(smiles, n_confs):
@@ -24,15 +24,20 @@ def embed(smiles, n_confs):
 
 
 query = ShapeSet.from_rdkit([embed("CC(=O)Nc1ccc(O)cc1", 1)], conf_ids=[0])
-database = ShapeSet.from_rdkit([embed(s, 10) for s in ["CC(=O)Oc1ccccc1C(=O)O", "OCc1ccc(O)cc1", "CCCCCCCC"]])
+molecules = [embed(s, 10) for s in ["CC(=O)Oc1ccccc1C(=O)O", "OCc1ccc(O)cc1", "CCCCCCCC"]]
+database = ShapeSet.from_rdkit(molecules)
 
 scores = overlay(query, database)
 best = scores.best_per_molecule(database)
-for idx in best.combo.argsort()[::-1][:3]:
+top = best.combo.argsort()[::-1][:3]
+for idx in top:
 	print(best.mol_index[idx], best.conf_id[idx], best.shape_tanimoto[idx], best.color_tanimoto[idx])
+write_aligned_sdf("hits.sdf", molecules, database, best, indices=top)
 ```
 
-`ShapeSet.from_rdkit`, `ShapeSet.from_sdf`, `ShapeSet.iter_rdkit`, `ShapeSet.iter_sdf`, and `ShapeSet.from_arrays` pack heavy atoms and color features once, canonicalize inertial frames in C++, and keep conformers resident on the GPU. Prepared libraries save and reload without RDKit via `ShapeSet.save` and `ShapeSet.load`, and support slicing, indexing, and `ShapeSet.concat`. `overlay` takes a single-conformer query and returns a `Scores` object with `shape_tanimoto`, `color_tanimoto`, `overlap`, `combo`, and `transform` (or `None` when `scores_only=True`). `overlay_batch` overlays multiple queries in one GPU dispatch, `Scores.best_per_molecule` selects per-molecule winners, `apply_transform` moves RDKit conformers by the returned matrices, and `score` and `score_batch` evaluate conformers where they sit.
+`ShapeSet` packs heavy atoms and color features once and keeps conformers resident on the GPU. Save a prepared library with `database.save("library.mrocs")` and reload it without RDKit using `ShapeSet.load("library.mrocs", mmap=True)`. The file preserves molecule names from RDKit and SDF input alongside conformer IDs.
+
+`overlay` returns shape and color Tanimoto, raw overlaps, Tversky variants, ScaledColor, and a transform for each database conformer. Use `weighted_combo(w_shape, w_color)` to weight the Tanimoto scores, or pass the weights to `best_per_molecule` to rank conformers. `overlay_batch` takes multiple queries in one GPU dispatch. `score` and `score_batch` evaluate conformers at their input coordinates. Pass `scores_only=True` to omit transforms.
 
 [The design note](docs/design.md) explains the scoring model, the search, and how the work maps onto the GPU.
 
