@@ -39,7 +39,7 @@ write_aligned_sdf("hits.sdf", molecules, database, best, indices=top)
 
 `overlay` returns shape and color Tanimoto, raw overlaps, Tversky variants, ScaledColor, and a transform for each database conformer. Use `weighted_combo(w_shape, w_color)` to weight the Tanimoto scores, or pass the weights to `best_per_molecule` to rank conformers. `overlay_batch` takes multiple queries in one GPU dispatch. `score` and `score_batch` evaluate conformers at their input coordinates. Pass `scores_only=True` to omit transforms.
 
-Use `overlay_shards(queries, paths, scores_only=True)` to screen a library split across `.mrocs` archives. It yields each `(ShapeSet, Scores)` pair in input order and loads the next archive while Metal searches the current shard. Consume each result as it arrives to bound memory by shard size.
+Use `overlay_shards(queries, paths, scores_only=True)` to screen a library split across `.mrocs` archives. It yields each `(ShapeSet, Scores)` pair in input order and loads the next archive while Metal searches the current shard. Discard each result after processing it to keep only a few shards in memory.
 
 [The design note](docs/design.md) explains the scoring model, the search, and how the work maps onto the GPU.
 
