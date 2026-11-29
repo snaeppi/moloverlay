@@ -51,7 +51,7 @@ def test_mills_dean_and_custom_smarts_extract_features():
 
 
 @pytest.mark.parametrize("custom", [False, True])
-def test_rdkit_shape_options_match_scoremol(custom):
+def test_rdkit_shape_options_score_input_geometry(custom):
     ref = embed("CC(=O)O", 1)
     fit = embed("CC(=O)N", 1, seed=501)
     ref_options = rdShapeAlign.ShapeInputOptions()
@@ -64,15 +64,25 @@ def test_rdkit_shape_options_match_scoremol(custom):
     if custom:
         ref_options.customFeatures = [(2, Point3D(0.5, -0.5, 1), 1.5)]
         fit_options.customFeatures = [(2, Point3D(0.5, 0.5, 1), 1.2)]
-    shapes = ShapeSet.from_rdkit([ref, fit], shape_options=[ref_options, fit_options], workers=2)
-    if custom:
-        # RDKit ScoreMol subtracts the selected atom centroid from custom features.
-        for mol, options in ((ref, ref_options), (fit, fit_options)):
-            center = mol.GetConformer().GetPositions()[list(options.atomSubset)].mean(axis=0)
-            ((kind, point, radius),) = options.customFeatures
-            options.customFeatures = [(kind, point + Point3D(*center), radius)]
-    expected = rdShapeAlign.ScoreMol(ref, fit, ref_options, fit_options, 0, 0)
+    shapes = ShapeSet.from_rdkit(
+        [ref, fit], shape_options=[ref_options, fit_options], workers=2,
+        gaussian="exact" if custom else "pubchem",
+    )
     result = score(shapes[0], shapes[1])
     assert len(shapes[0].atoms) == 4
     assert len(shapes[1].atoms) == 3
-    np.testing.assert_allclose([result.shape_tanimoto[0], result.color_tanimoto[0]], expected, atol=2e-5)
+    if not custom:
+        expected = rdShapeAlign.ScoreMol(ref, fit, ref_options, fit_options, 0, 0)
+        np.testing.assert_allclose([result.shape_tanimoto[0], result.color_tanimoto[0]], expected, atol=2e-5)
+        return
+
+    kappa = np.pi / (4 * np.pi / (3 * 2.7)) ** (2 / 3)
+    alpha, beta = kappa / np.square([1.5, 1.2])
+    cross = (np.pi / (alpha + beta)) ** 1.5 * np.exp(-alpha * beta / (alpha + beta))
+    self_sum = (np.pi / (2 * alpha)) ** 1.5 + (np.pi / (2 * beta)) ** 1.5
+    np.testing.assert_allclose(result.color_tanimoto, cross / (self_sum - cross), atol=2e-5)
+
+
+def test_indefinite_color_interactions_are_rejected():
+    with pytest.raises(ValueError, match="positive semidefinite"):
+        ColorForceField({"donor": (), "basic": ()}, interactions=[[1, 3], [3, 1]])

@@ -141,11 +141,13 @@ class ShapeQuery:
     @classmethod
     def load(cls, path: str | PathLike[str], *, mmap: bool = False) -> ShapeQuery:
         """Load a query saved by ``ShapeQuery.save``."""
-        arrays = load_archive(Path(path), mmap=mmap)
-        if "exclusions" not in arrays:
-            raise ValueError("archive holds a ShapeSet. Load it with ShapeSet.load")
-        exclusions = _checked_archive_array(arrays.pop("exclusions"), "exclusions", np.float64, (5,))
-        return cls(ShapeSet._from_archive(arrays), exclusions if len(exclusions) else None)
+        with Path(path).open("rb") as f:
+            arrays, mapped_sections = load_archive(f, mmap=mmap)
+            if "exclusions" not in arrays:
+                raise ValueError("archive holds a ShapeSet. Load it with ShapeSet.load")
+            exclusions = _checked_archive_array(arrays.pop("exclusions"), "exclusions", np.float64, (5,))
+            shape = ShapeSet._from_archive(arrays, f, mapped_sections)
+        return cls(shape, exclusions if len(exclusions) else None)
 
 
 def _input_points(points: np.ndarray, shape: ShapeSet) -> np.ndarray:

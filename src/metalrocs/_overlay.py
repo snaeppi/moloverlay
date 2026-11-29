@@ -4,7 +4,7 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from operator import index
 from os import PathLike
-from typing import Literal, get_args
+from typing import Literal, TypeVar, get_args
 
 import numpy as np
 
@@ -19,6 +19,7 @@ _RankingMetric = Literal[
     "scaled_color",
 ]
 _Starts = Literal["inertial", "current", "atoms", "features", "rings"]
+_PendingContext = TypeVar("_PendingContext")
 
 
 @dataclass(frozen=True)
@@ -177,13 +178,8 @@ class Scores(_Similarity):
             raise ValueError(
                 f"database length ({len(database)}) does not match scores length ({self.shape_tanimoto.shape[-1]})"
             )
-        if by not in get_args(_RankingMetric):
-            raise ValueError(f"unknown ranking metric {by!r}; expected one of {get_args(_RankingMetric)}")
-        if by == "combo":
-            metric = self.weighted_combo(w_shape, w_color)
-        else:
-            aliases = {"shape": "shape_tanimoto", "color": "color_tanimoto"}
-            metric = getattr(self, aliases.get(by, by))
+        _check_ranking_metric(by)
+        metric = _ranking_values(self, by, w_shape, w_color)
         is_1d = self.shape_tanimoto.ndim == 1
         metric_2d = np.ascontiguousarray(metric[None, :] if is_1d else metric, dtype=np.float32)
         unique_mols, inv = np.unique(database.mol_index, return_inverse=True)
@@ -343,19 +339,31 @@ def overlay_shards(
                 exclusions=exclusions, clash_weight=penalty,
             )
 
-    pending = submit_shards()
+    for database, result in _finish_overlays(submit_shards()):
+        yield database, _overlay_scores(queries, database, result)
+
+
+def _finish_overlays(
+    pending: Iterator[tuple[_PendingContext, _core._PendingOverlay]],
+) -> Iterator[tuple[_PendingContext, tuple]]:
     current = next(pending, None)
     while current is not None:
-        database, command = current
+        context, command = current
         try:
             current = next(pending, None)
         except Exception:
-            yield database, _overlay_scores(queries, database, command.result())
+            yield context, command.result()
             raise
-        yield database, _overlay_scores(queries, database, command.result())
+        yield context, command.result()
 
 
-def _overlay_scores(queries: ShapeSet, database: ShapeSet, result: tuple) -> Scores:
+def _overlay_scores(
+    queries: ShapeSet,
+    database: ShapeSet,
+    result: tuple,
+    q_rows: slice = slice(None),
+    db_rows: slice = slice(None),
+) -> Scores:
     shape, color, overlap, color_overlap, transform, _, _, clash_overlap = result
     return Scores(
         shape_tanimoto=shape,
@@ -364,7 +372,7 @@ def _overlay_scores(queries: ShapeSet, database: ShapeSet, result: tuple) -> Sco
         transform=transform,
         color_overlap=color_overlap,
         clash_overlap=clash_overlap,
-        _self_overlaps=_batch_self_overlaps(queries, database),
+        _self_overlaps=_batch_self_overlaps(queries, database, q_rows, db_rows),
     )
 
 
@@ -387,7 +395,7 @@ def _check_opt_param(opt_param: float) -> float:
         raise ValueError(f"opt_param must be in [0.0, 1.0], got {opt_param!r}")
     try:
         value = float(opt_param)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError(f"opt_param must be in [0.0, 1.0], got {opt_param!r}") from exc
     if not (0.0 <= value <= 1.0):
         raise ValueError(f"opt_param must be in [0.0, 1.0], got {opt_param!r}")
@@ -481,11 +489,30 @@ def _first(scores: Scores) -> Scores:
     return scores._select_rows(0, slice(None))
 
 
-def _batch_self_overlaps(queries: ShapeSet, database: ShapeSet) -> _SelfOverlaps:
+def _batch_self_overlaps(
+    queries: ShapeSet,
+    database: ShapeSet,
+    q_rows: slice = slice(None),
+    db_rows: slice = slice(None),
+) -> _SelfOverlaps:
     return _SelfOverlaps(
-        queries.self_overlap[:, None], queries.self_color[:, None],
-        database.self_overlap, database.self_color,
+        queries.self_overlap[q_rows, None], queries.self_color[q_rows, None],
+        database.self_overlap[db_rows], database.self_color[db_rows],
     )
+
+
+def _check_ranking_metric(by: str) -> None:
+    if by not in get_args(_RankingMetric):
+        raise ValueError(f"unknown ranking metric {by!r}; expected one of {get_args(_RankingMetric)}")
+
+
+def _ranking_values(
+    scores: Scores, by: _RankingMetric, w_shape: float = 1.0, w_color: float = 1.0,
+) -> np.ndarray:
+    if by == "combo":
+        return scores.weighted_combo(w_shape, w_color)
+    aliases = {"shape": "shape_tanimoto", "color": "color_tanimoto"}
+    return getattr(scores, aliases.get(by, by))
 
 
 def apply_transform(mol, transform: np.ndarray, conf_id: int = -1, *, copy: bool = True):

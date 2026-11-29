@@ -59,3 +59,17 @@ def test_exclusions_score_and_push_a_start_out_of_the_pocket(tmp_path):
     np.testing.assert_array_equal(result.clash_overlap, shard.clash_overlap[0])
     with pytest.raises(ValueError):
         overlay(shape, shape, clash_weight=1)
+
+
+def test_disabled_feature_matches_absent_feature_in_search():
+    rng = np.random.default_rng(146)
+    pairs = rng.normal(size=(5, 2, 7, 3)) * [3, 1, 0.5]
+    query_coords, fit_coords = pairs[-1]
+    radii = [1.5] * 7
+    plain = ShapeSet.from_arrays(query_coords, radii)
+    query = ShapeQuery(plain).add_feature(query_coords.mean(axis=0), 1).with_feature_weight(0, 0)
+    fit = ShapeSet.from_arrays(fit_coords, radii, feature_coords=[fit_coords.mean(axis=0)], feature_types=[1])
+    expected = overlay(plain, fit, opt_param=0.0)
+    actual = overlay(query, fit, opt_param=0.0)
+    np.testing.assert_allclose(actual.shape_tanimoto, expected.shape_tanimoto, atol=1e-6)
+    np.testing.assert_allclose(actual.transform, expected.transform, atol=1e-6)

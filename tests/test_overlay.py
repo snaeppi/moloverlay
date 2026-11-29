@@ -267,6 +267,18 @@ def test_unrefined_starts_preserve_input_transform_far_from_origin():
     np.testing.assert_array_equal(supplied.transform[0], initial)
 
 
+def test_explicit_start_score_preserves_small_translation_at_large_origin():
+    pose = np.eye(4)
+    pose[0, 3] = 0.5
+    limits = {"max_preiters": 0, "max_postiters": 0}
+    near = ShapeSet.from_arrays([[0, 0, 0]], [1.5])
+    far = ShapeSet.from_arrays([[1e7, 0, 0]], [1.5])
+    expected = score(near, ShapeSet.from_arrays([[0.5, 0, 0]], [1.5]))
+    actual = overlay(far, far, initial_poses=pose, **limits)
+    np.testing.assert_allclose(actual.shape_tanimoto, expected.shape_tanimoto, atol=1e-6)
+    np.testing.assert_array_equal(actual.transform[0], pose)
+
+
 @pytest.mark.parametrize("starts", ["atoms", "features", "rings"])
 def test_fragment_starts_reach_an_off_center_query_pocket(starts):
     xyz = [[-9, 0, 0], [9, 0, 0]]

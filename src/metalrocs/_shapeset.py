@@ -5,7 +5,7 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Literal
+from typing import BinaryIO, TYPE_CHECKING, Literal
 
 import numpy as np
 
@@ -581,18 +581,26 @@ class ShapeSet:
 
     @classmethod
     def load(cls, path: str | os.PathLike[str], *, mmap: bool = False) -> ShapeSet:
-        """Load a ShapeSet and upload it to Metal.
+        """Load a ShapeSet and make its conformers available to Metal.
 
         With ``mmap=True``, host arrays in an aligned file are read-only views of
-        the file. Replace mapped files atomically instead of editing them in place.
+        the file. Metal can bind the mapped atom, feature, and offset sections
+        directly. Replace mapped files atomically.
         """
-        archive = load_archive(Path(path), mmap=mmap)
-        if "exclusions" in archive:
-            raise ValueError("archive holds a ShapeQuery. Load it with ShapeQuery.load")
-        return cls._from_archive(archive)
+        with Path(path).open("rb") as f:
+            return cls._load_file(f, mmap=mmap)
 
     @classmethod
-    def _from_archive(cls, archive: dict[str, np.ndarray]) -> ShapeSet:
+    def _load_file(cls, f: BinaryIO, *, mmap: bool) -> ShapeSet:
+        archive, mapped_sections = load_archive(f, mmap=mmap)
+        if "exclusions" in archive:
+            raise ValueError("archive holds a ShapeQuery. Load it with ShapeQuery.load")
+        return cls._from_archive(archive, f, mapped_sections)
+
+    @classmethod
+    def _from_archive(
+        cls, archive: dict[str, np.ndarray], f: BinaryIO, mapped_sections: dict[str, int],
+    ) -> ShapeSet:
         missing = REQUIRED_ARRAYS - archive.keys()
         if missing:
             raise ValueError(f"ShapeSet archive missing fields: {sorted(missing)}")
@@ -643,6 +651,11 @@ class ShapeSet:
             raise ValueError("archive atom_weights must be nonnegative")
         feature_weights = _archive_optional(archive, "feature_weights", len(features))
         feature_radii = _archive_optional(archive, "feature_radii", len(features))
+        mapped_inputs = (
+            (f.fileno(), mapped_sections["atoms"], mapped_sections["offsets"],
+             mapped_sections["features"], mapped_sections["feature_offsets"])
+            if mapped_sections else None
+        )
         gpu = _core.Shapes(
             atoms,
             offsets,
@@ -654,6 +667,7 @@ class ShapeSet:
             self_color,
             exact=gaussian == "exact",
             atom_weights=atom_weights,
+            mapped_inputs=mapped_inputs,
             **_color_gpu(force_field, feature_weights, feature_radii, len(features)),
         )
         return cls(

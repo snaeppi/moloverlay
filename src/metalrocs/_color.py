@@ -20,6 +20,7 @@ class ColorForceField:
     Types are numbered from one in the order of ``definitions``. Every SMARTS
     match places a feature at the mean position of its atoms. An empty SMARTS
     sequence defines a type that can be placed explicitly through arrays.
+    The interaction matrix must be positive semidefinite.
     """
 
     names: tuple[str, ...]
@@ -57,6 +58,10 @@ class ColorForceField:
             weights = weights.astype(np.float32)
         if not np.isfinite(weights).all() or np.any(weights.diagonal() == 0):
             raise ValueError("interactions must fit in float32")
+        scales = np.sqrt(weights.diagonal().astype(np.float64))
+        correlation = weights / np.outer(scales, scales)
+        if np.linalg.eigvalsh(correlation)[0] < -1e-7:
+            raise ValueError("interactions must be positive semidefinite")
         object.__setattr__(self, "names", names)
         object.__setattr__(self, "smarts", patterns)
         object.__setattr__(self, "radii", tuple(map(float, radius_array)))

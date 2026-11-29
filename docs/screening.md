@@ -1,0 +1,80 @@
+# Screen a conformer library
+
+Install the `rdkit` extra to read molecules and export aligned structures. Include `parquet` if you want Parquet score tables.
+
+```sh
+python -m pip install "metal-rocs[rdkit,parquet] @ git+https://github.com/snaeppi/metal-rocs.git"
+```
+
+## Prepare and screen from the command line
+
+Prepare 3D structures from SDF, gzipped SDF, or CXSMILES with 3D coordinates. Use `.smi`, `.smiles`, or `.cxsmiles` for CXSMILES input. Generate conformers before preparing a library.
+
+```sh
+metalrocs prepare library.sdf.gz library.mrocs
+metalrocs screen query.sdf library.mrocs --top-k 25 --csv hits.csv \
+	--sdf hits.sdf --source library.sdf.gz
+```
+
+Use `--parquet hits.parquet` for a Parquet table. If you omit all output flags, the command writes CSV to standard output. The aligned SDF contains the fused score, the representative shape and color scores, and the query and shard indices. The `--source` input provides the original molecule structures and record order for the export. For libraries prepared in Python with an atom subset, use `transforms=True` and `apply_transform` on the original molecules.
+
+To prepare a library in batches, give `--shard-size` a target number of conformers and use a new directory for the output.
+
+```sh
+metalrocs prepare library.sdf.gz shards --shard-size 100000
+metalrocs screen query.sdf shards/*.mrocs --top-k 25 --csv hits.csv
+```
+
+Use one `--source` for shards prepared from the same library. For shards from separate inputs, repeat `--source` in archive order. Keep all conformers of a molecule in the same shard to rank that molecule once. Use `--no-mmap` to include legacy `.npz` archives.
+
+## Rank and compare conformers in Python
+
+Pass a resident `ShapeSet` or an iterable of archive paths to `screen`.
+
+```python
+from pathlib import Path
+
+from metalrocs import ShapeSet, screen
+
+queries = ShapeSet.from_sdf("query.sdf")
+hits = screen(queries, sorted(Path("shards").glob("*.mrocs")), top_k=25, by="combo")
+for hit in hits:
+	print(hit.shard_index, hit.conf_index, hit.mol_index, hit.name, hit.score)
+```
+
+The default keeps one hit per molecule. Set `per_molecule=False` to rank conformers separately. Conformer and molecule indices are local to each shard. Use `transforms=True` for the final hits' fit-to-query transforms.
+
+- `fusion="max"` takes each conformer's highest score across query conformers. `fusion="mean"` takes its average score. The highest scoring query provides the pose.
+- `fusion="rrf"` ranks the whole library for each query and adds the reciprocal rank contributions. With molecule reduction enabled, each query contributes the molecule's best conformer. The best rank provides the pose. Exact RRF uses temporary disk space for the per-query rankings.
+- `by` selects the ranking metric. `opt_param` controls how shape and color influence pose search.
+
+Use `all_vs_all(database)` to iterate directed similarity blocks as `(query_slice, fit_slice, scores)`. Use `knn(database, 10)` to iterate `(query_slice, neighbor_indices, scores)` with each query's own conformer excluded.
+
+```python
+from metalrocs import ShapeSet, knn
+
+database = ShapeSet.load("library.mrocs", mmap=True)
+for query_rows, neighbors, scores in knn(database, 10, by="shape"):
+	print(query_rows, neighbors.shape, scores.shape)
+```
+
+## Query a resident library over HTTP
+
+Start the server with one prepared archive. It loads the library once and handles one request at a time. It listens on loopback by default. Use `--host` to specify a LAN address.
+
+```sh
+metalrocs serve library.mrocs --port 8765
+```
+
+Send SDF contents in a JSON request. The server accepts up to 32 query records and a 1 MiB request body. Set `top_k` from 1 to 1,000.
+
+```sh
+python -c 'import json; from pathlib import Path; print(json.dumps({"sdf": Path("query.sdf").read_text(), "top_k": 10}))' \
+	| curl --json @- http://127.0.0.1:8765/screen
+```
+
+The response has a `hits` array in rank order. Use `by`, `fusion`, `opt_param`, and `per_molecule` as in Python. Request `"transforms": true` for the 4×4 transform on each hit. `GET /health` returns the resident conformer count.
+
+## Inspect aligned hits
+
+Open `query.sdf` and `hits.sdf` in PyMOL or ChimeraX, or use the notebook recipe. With multiple query records, compare each hit with the query identified by its zero-based `query_index` SD property. [View the top hit in a notebook](cookbook.md#view-the-top-hit-in-a-notebook)

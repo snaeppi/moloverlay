@@ -100,7 +100,7 @@ scores = overlay(query, database, opt_param=0.5)
 
 For your own field, pass a mapping of type names to SMARTS. Each match places a feature at the mean of its atoms. Pass per-type `radii` in ångströms and a symmetric `interactions` matrix in the mapping's insertion order. Use `field.type_id(name)` when supplying numeric types to `ShapeSet.from_arrays`. To tune individual points, pass `feature_weights` or `feature_radii` to `from_arrays`.
 
-To use RDKit's `atomSubset`, `notColorAtoms`, `customFeatures`, or `atomRadii`, pass a `ShapeInputOptions` object as `shape_options` to `ShapeSet.from_rdkit`. You can also pass one options object per molecule. Custom feature positions are in the conformer's input coordinate system. For full-molecule SDF export after fitting on an atom subset, apply the returned transform to the original molecule with `apply_transform`.
+To use RDKit's `atomSubset`, `notColorAtoms`, `customFeatures`, or `atomRadii`, pass a `ShapeInputOptions` object as `shape_options` to `ShapeSet.from_rdkit`. You can also pass one options object per molecule. Custom feature positions are in the conformer's input coordinate system. RDKit's fixed-pose `ScoreMol` shifts custom feature positions by the selected atoms' centroid, so its color scores can differ. For full-molecule SDF export after fitting on an atom subset, apply the returned transform to the original molecule with `apply_transform`.
 
 Pass `gaussian="exact"` when preparing both query and library to use the exact exponential and the full distance range for shape and color. Saved libraries retain their Gaussian mode and force field.
 

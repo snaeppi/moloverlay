@@ -27,8 +27,12 @@ classifiers = [
 [project.urls]
 Repository = "https://github.com/snaeppi/metal-rocs"
 
+[project.scripts]
+metalrocs = "metalrocs._cli:main"
+
 [project.optional-dependencies]
 rdkit = ["rdkit>=2025.9"]
+parquet = ["pyarrow>=19"]
 
 [dependency-groups]
 dev = ["pytest>=8", "rdkit>=2026.9.2"]

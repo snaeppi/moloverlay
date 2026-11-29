@@ -123,14 +123,33 @@ inline Pose relative_pose(Pose q_frame, Pose db_frame) {
   return p;
 }
 
-inline Pose compose_poses(Pose outer, Pose inner) {
-  Pose result;
+inline float2 add_compensated(float2 total, float value) {
+#pragma clang fp reassociate(off)
+  float sum = total.x + value;
+  float tail = sum - total.x;
+  return float2(sum, total.y + ((total.x - (sum - tail)) + (value - tail)));
+}
+
+inline Pose relative_start(Pose query, Pose fit, Pose start) {
+#pragma clang fp reassociate(off)
+#pragma clang fp contract(off)
+  float3 center = float3(fit.row[0].w, fit.row[1].w, fit.row[2].w);
+  Pose aligned;
   for (uint i = 0; i < 3; ++i) {
-    float4 row = outer.row[i].x * inner.row[0] + outer.row[i].y * inner.row[1]
-                 + outer.row[i].z * inner.row[2];
-    result.row[i] = row + float4(0, 0, 0, outer.row[i].w);
+    float3 r = start.row[i].xyz;
+    float3 rotation = r.x * fit.row[0].xyz + r.y * fit.row[1].xyz + r.z * fit.row[2].xyz;
+    float3 products = r * center;
+    float3 residuals = fma(r, center, -products);
+    float2 sum = float2(start.row[i].w, 0.0f);
+    sum = add_compensated(sum, -query.row[i].w);
+    sum = add_compensated(sum, products.x);
+    sum = add_compensated(sum, products.y);
+    sum = add_compensated(sum, products.z);
+    float offset = sum.x + (sum.y + residuals.x + residuals.y + residuals.z);
+    aligned.row[i] = float4(rotation, offset);
+    query.row[i].w = 0.0f;
   }
-  return result;
+  return relative_pose(query, aligned);
 }
 
 inline float clamped_tanimoto(float overlap, float self_sum) {
@@ -736,7 +755,7 @@ kernel void overlay(device const float4 *query_atoms [[buffer(0)]],
       Rigid start = {kStarts[s], anchor};
       if (provided) {
         Pose input = start_poses[idx * params.start_stride + start_base + s];
-        start = rigid_of(relative_pose(qm.frame, compose_poses(input, dm.frame)));
+        start = rigid_of(relative_start(qm.frame, dm.frame, input));
       } else if (current) {
         start = rigid_of(relative_pose(qm.frame, dm.frame));
       } else if (!wide) {
@@ -820,7 +839,7 @@ kernel void overlay(device const float4 *query_atoms [[buffer(0)]],
     if (params.write_transform != 0u) {
       if (provided) {
         Pose input = start_poses[idx * params.start_stride + best_start];
-        Rigid start = rigid_of(relative_pose(qm.frame, compose_poses(input, dm.frame)));
+        Rigid start = rigid_of(relative_start(qm.frame, dm.frame, input));
         out_pose[idx] = refinement_pose(best.at, start);
         out_start[idx] = best_start;
       } else if (current) {

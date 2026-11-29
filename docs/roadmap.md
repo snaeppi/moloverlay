@@ -60,13 +60,11 @@ Expand from RDKit `rdShapeAlign` parity to a full ROCS feature set. Implement ea
 
 Turn `metal-rocs` into a practical end-to-end virtual screening engine that takes advantage of Apple Silicon unified memory (36 to 512 GB).
 
-- **Chunked top-K screening and multi-query fusion.** Add a high-level `screen(queries, database, top_k=..., by=..., per_molecule=True)` API that chunks GPU dispatches beneath `maxBufferLength`, reduces conformers to best-per-molecule on the fly, keeps peak host memory `O(K)`, and supports multi-query fusion (`max`, `mean`, reciprocal rank fusion).
-- **All-vs-all and k-NN 3D similarity.** Chunked `all_vs_all` / sparse k-NN search for 3D clustering, MaxMin diversity selection, and SAR-cliff matrices without materializing full `(N, N, 4, 4)` transform tensors.
-- **Zero-copy `mmap` and sharded out-of-core libraries.** Bind 16 KB-aligned `.mrocs` files directly as Metal buffers (`newBufferWithBytesNoCopy`) for instant startup on large resident libraries. Use Track D's `overlay_shards` to stream per-shard scores and metadata into the Track C screening and ranking API.
-- **CLI (`metalrocs`).** Thin command-line interface built on optional dependencies:
-  - `metalrocs prepare` to convert SDF/SMILES-3D libraries into persisted databases.
-  - `metalrocs screen` to query databases and write aligned top-K hits to SDF (with score SD properties) plus CSV/Parquet score tables.
-- **Persistent FastROCS server (`metalrocs serve`) and viewer integrations.** Keep multi-million conformer databases resident in unified GPU memory behind a lightweight local/LAN HTTP API for sub-second interactive screening, paired with optional PyMOL / ChimeraX client macros and Jupyter (`py3Dmol`) visualization helpers.
+- [x] **Chunked top-K screening and multi-query fusion.** `screen` ranks a resident or sharded library using bounded score blocks and keeps up to K hits between blocks. It supports max, mean, and exact reciprocal rank fusion.
+- [x] **All-vs-all and k-NN 3D similarity.** `all_vs_all` streams directed conformer similarity blocks, and `knn` streams the best neighbors per conformer. Both omit transforms.
+- [x] **Zero-copy `mmap` and sharded out-of-core libraries.** Bind the aligned atom, feature, and offset sections as Metal buffers when supported. Sharded screening overlaps submission and result collection using the same pipeline as `overlay_shards`.
+- [x] **CLI (`metalrocs`).** `prepare` converts 3D SDF and CXSMILES inputs into archives. `screen` writes CSV or Parquet score tables and aligned SDF hits.
+- [x] **Persistent HTTP server (`metalrocs serve`).** Keep one prepared library resident for local or LAN queries. View aligned hits in Jupyter with the cookbook recipe. Viewer macros and latency measurements are tracked in Track E. [Screening guide](screening.md)
 
 ## Track D: Kernel optimization and precision modes
 
@@ -96,6 +94,9 @@ Make `metal-rocs` easy to understand, verify, reproduce, and install.
 - [x] **README.** The [project overview](../README.md) shows an aligned molecular overlay, benchmark plots, installation, and the public Python API.
 - [x] **User documentation.** See [Getting started](getting-started.md), the [Cookbook](cookbook.md), [Coordinates and transforms](coordinates.md), and the [Comparison and FAQ](comparison.md).
 - [x] **Track B recipes.** Document pose refinement, fragment starts, custom force fields, consensus queries, exclusions, and fixed-pose electrostatic rescoring. [Cookbook](cookbook.md#refine-a-pose-or-align-a-fragment)
+- [x] **Large-library screening guide.** Document sharded preparation, ranking and fusion, similarity blocks, CLI exports, and the resident HTTP API. [Screening guide](screening.md)
+- [ ] **Desktop viewer macros.** Add PyMOL and ChimeraX clients for sending 3D queries to the resident server and loading aligned hits.
+- [ ] **Large-library measurements.** Record mapped startup, resident memory, and HTTP screening latency at several library sizes on an idle GPU.
 - **Expanded virtual screening validation**
   - [x] Run all eight DUD-E diverse targets with zero subsampling and ablate `opt_param` against default RDKit. [Eight-target report](../benchmarks/results/2026-11-29-dude-enrichment.md)
   - [ ] Benchmark LIT-PCBA.
