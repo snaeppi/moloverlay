@@ -16,6 +16,7 @@ import conformers
 import metalrocs
 from metalrocs import ShapeSet, overlay
 from metalrocs._overlay import _search
+from reports import rdkit_align_only_rates
 
 ROUNDS = 5
 SINGLE_CONFORMERS = 1000
@@ -172,9 +173,8 @@ def markdown(report):
         s = t[name]["overlays_per_s"]
         return f"{s['median']:,.0f} | {s['min']:,.0f} to {s['max']:,.0f}"
 
-    pool = t["rdkit_pool"]["runs"]
-    share = [r["align_cpu_s"] / (r["align_cpu_s"] + r["prepare_cpu_s"]) for r in pool]
-    align_only = summary([{**r, "align_s": r["wall_s"] * f} for r, f in zip(pool, share)], "align_s")["median"]
+    pool = t["rdkit_pool"]
+    align_only = np.median(rdkit_align_only_rates(pool))
     q2 = f"the {d['query_heavy_atoms'][1]}-atom query"
     gpu = t["metal-rocs"]["overlays_per_s"]["median"]
     rows = w["by_heavy_atoms"]
@@ -205,7 +205,7 @@ Database conformers have {d['database_heavy_atoms_mean']:.1f} heavy atoms and {d
 
 ## Throughput
 
-Each row is the median of {len(pool)} interleaved runs, in overlays per second.
+Each row is the median of {len(pool['runs'])} runs, in overlays per second. The standard GPU and RDKit runs are interleaved.
 
 | Engine | Median | Range |
 | --- | --- | --- |
@@ -272,6 +272,7 @@ The single RDKit process differed from the pool in {report['errors']['rdkit_sing
 
 
 def main():
+    load_average_at_start = os.getloadavg()
     _load()
     queries = [ShapeSet.from_rdkit([m], conf_ids=[0]) for m in _queries]
     start = time.perf_counter()
@@ -326,7 +327,7 @@ def main():
             "gpu_peak_fma_lane_ops_per_s": lane_ops_per_s,
             "cpu_workers": workers,
             "macos": platform.mac_ver()[0],
-            "load_average_at_start": os.getloadavg(),
+            "load_average_at_start": load_average_at_start,
         },
         "versions": {
             "metal-rocs": subprocess.run(["git", "describe", "--always", "--dirty"], capture_output=True, text=True, cwd=HERE).stdout.strip(),

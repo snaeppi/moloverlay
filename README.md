@@ -2,79 +2,87 @@
 
 # metal-rocs
 
-metal-rocs overlays molecular shapes on the Apple Silicon GPU, in the style of OpenEye FastROCS, and you call it from Python. It runs the search of RDKit `rdShapeAlign` with its default options, color features included, so its shape and color scores match RDKit's, and it runs that search for a whole conformer database at once.
+metal-rocs overlays 3D molecular shapes on Apple Silicon GPUs from Python. It runs the RDKit `rdShapeAlign` search with the same default color features and reuses a prepared conformer library across queries.
 
-On an M4 Pro, metal-rocs runs 486,000 overlays per second with color features, 18.7 times as fast as RDKit on all 12 CPU cores. Of the 44,970 pairs it scores, all but one land within 0.02 of RDKit's shape Tanimoto and 99.98% within 0.02 of its color Tanimoto. The [benchmark report](benchmarks/results/2026-11-29-m4pro.md) has the runs, error counts, and GPU timings. On all eight DUD-E diverse targets (112,772 molecules, 1,127,568 conformers), TanimotoCombo ROC-AUC matches RDKit within 0.00055, and EF1% is identical across all eight. See the [enrichment report](benchmarks/results/2026-11-29-track-d-dude-enrichment.md).
+![Blue crystallographic benzamidine overlaid with an orange aligned analogue. Green spheres mark donor centers and a violet sphere marks the ring center.](assets/overlay.png)
 
-The search supports `opt_param` across `[0.0, 1.0]` (default `1.0`, pure shape), ranking start poses, pruning Cycle 0, and selecting Cycle 1 winners using `opt_param * shape_tanimoto + (1 - opt_param) * color_tanimoto`, matching RDKit `AlignShapes`. See the [roadmap](docs/roadmap.md).
+The blue query is crystallographic benzamidine. The orange probe is a 4-ethoxy analogue aligned by metal-rocs. The spheres mark selected query pharmacophore centers. [Crystal structure 3PTB](https://www.rcsb.org/structure/3PTB)
 
-## Overlay a query on a database
+## Install
 
-```python
-from rdkit import Chem
-from rdkit.Chem import AllChem
+On Apple Silicon with macOS 13 or later and Python 3.11 or later, install from source in a virtual environment. The build uses Git and the Xcode command line tools.
 
-from metalrocs import ShapeSet, overlay, write_aligned_sdf
-
-
-def embed(smiles, n_confs):
-	mol = Chem.AddHs(Chem.MolFromSmiles(smiles))
-	AllChem.EmbedMultipleConfs(mol, n_confs, randomSeed=42)
-	return mol
-
-
-query = ShapeSet.from_rdkit([embed("CC(=O)Nc1ccc(O)cc1", 1)], conf_ids=[0])
-molecules = [embed(s, 10) for s in ["CC(=O)Oc1ccccc1C(=O)O", "OCc1ccc(O)cc1", "CCCCCCCC"]]
-database = ShapeSet.from_rdkit(molecules)
-
-scores = overlay(query, database)
-best = scores.best_per_molecule(database)
-top = best.combo.argsort()[::-1][:3]
-for idx in top:
-	print(best.mol_index[idx], best.conf_id[idx], best.shape_tanimoto[idx], best.color_tanimoto[idx])
-write_aligned_sdf("hits.sdf", molecules, database, best, indices=top)
+```sh
+python -m pip install "metal-rocs[rdkit] @ git+https://github.com/snaeppi/metal-rocs.git"
 ```
 
-`ShapeSet` packs heavy atoms and color features once and keeps conformers resident on the GPU. Save a prepared library with `database.save("library.mrocs")` and reload it without RDKit using `ShapeSet.load("library.mrocs", mmap=True)`. The file preserves molecule names from RDKit and SDF input alongside conformer IDs.
+The `rdkit` extra enables SDF and RDKit molecule I/O. Omit `[rdkit]` if you already have prepared `.mrocs` inputs. [Getting started](docs/getting-started.md)
 
-`overlay` returns shape and color Tanimoto, raw overlaps, Tversky variants, ScaledColor, and a transform for each database conformer. Use `weighted_combo(w_shape, w_color)` to weight the Tanimoto scores, or pass the weights to `best_per_molecule` to rank conformers. `overlay_batch` takes multiple queries in one GPU dispatch. `score` and `score_batch` evaluate conformers at their input coordinates. Pass `scores_only=True` to omit transforms.
+## API at a glance
 
-Use `overlay_shards(queries, paths, scores_only=True)` to screen a library split across `.mrocs` archives. It yields each `(ShapeSet, Scores)` pair in input order and loads the next archive while Metal searches the current shard. Discard each result after processing it to keep only a few shards in memory.
+| API | Use |
+| --- | --- |
+| `ShapeSet.from_rdkit`, `ShapeSet.from_sdf`, `ShapeSet.from_arrays` | Prepare 3D conformers once |
+| `ShapeSet.save`, `ShapeSet.load` | Reuse prepared libraries from disk |
+| `overlay`, `overlay_batch` | Align each conformer to one or more queries |
+| `score`, `score_batch` | Score existing poses in a common coordinate system |
+| `overlay_shards` | Load and score a library one archive at a time |
+| `Scores.best_per_molecule` | Keep the highest-scoring conformer for each molecule |
+| `apply_transform`, `write_aligned_sdf` | Apply an alignment or export selected poses with scores |
 
-[The design note](docs/design.md) explains the scoring model, the search, and how the work maps onto the GPU.
+For a query `ShapeSet` with one conformer and a sequence of 3D RDKit molecules in `molecules`, apply the top-ranked conformer's transform to a copy of its source molecule.
+
+```python
+from metalrocs import ShapeSet, apply_transform, overlay
+
+database = ShapeSet.from_rdkit(molecules)
+scores = overlay(query, database)
+row = int(scores.combo.argmax())
+aligned = apply_transform(
+	molecules[int(database.mol_index[row])],
+	scores.transform[row],
+	conf_id=int(database.conf_id[row]),
+)
+```
+
+`opt_param` controls the shape and color weights during pose search. The default is `1.0`, which searches by shape and scores color at the selected pose. Use `scores_only=True` when you only need scores.
+
+[Cookbook](docs/cookbook.md) · [Coordinate conventions](docs/coordinates.md) · [Comparison and FAQ](docs/comparison.md)
+
+## Benchmarks
+
+The recorded M4 Pro NCI run reached 486,000 overlays per second with color features, 18.7 times the throughput of pooled RDKit on 12 CPU cores including preparation. [Throughput report](benchmarks/results/2026-11-29-m4pro.md)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="benchmarks/figures/throughput-dark.svg">
+  <img src="benchmarks/figures/throughput-light.svg" alt="Median overlay throughput and min–max ranges for RDKit and metal-rocs">
+</picture>
+
+The Track D run at `f707217-dirty` covered eight DUD-E diverse targets. TanimotoCombo ROC-AUC agreed within 0.00055 and EF1% was identical. [Enrichment report](benchmarks/results/2026-11-29-track-d-dude-enrichment.md)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="benchmarks/figures/dude-parity-dark.svg">
+  <img src="benchmarks/figures/dude-parity-light.svg" alt="Paired ROC-AUC, BEDROC(20), and EF1% for eight DUD-E targets">
+</picture>
+
+[Benchmark methodology, results index, and reproduction commands](benchmarks/README.md)
 
 ## Development
 
-metal-rocs needs macOS on Apple Silicon, [uv](https://docs.astral.sh/uv/), and the Xcode command line tools. Run the tests from the repository root:
+Install [uv](https://docs.astral.sh/uv/) and the Xcode command line tools, then run the tests from the repository root on an Apple Silicon Mac.
 
 ```sh
-uv run pytest
+uv run --locked pytest
 ```
 
-`uv run` rebuilds the extension first when a file under `src/metalrocs/` that ends in `.mm` or `.metal` has changed, or when `pyproject.toml` or `CMakeLists.txt` has changed. The `cache-keys` list in `pyproject.toml` sets which files trigger the rebuild.
-
-Run the benchmark against RDKit:
-
-```sh
-uv run python benchmarks/run.py
-```
-
-It takes about 4 minutes on an M4 Pro and writes `benchmarks/results/<date>-<chip>.json` and `.md`, adding `-2`, `-3`, and so on to the name when those files exist. The tests and the benchmark need a real GPU, so they run locally, not on hosted CI.
-
-Compare virtual screening enrichment against RDKit on DUD-E diverse targets:
-
-```sh
-uv run python benchmarks/enrichment.py
-```
-
-### Wheels
-
-Build and verify `macosx_13_0_arm64` wheels for Python 3.11 to 3.14 and the source distribution into `dist/`:
+Build and verify macOS arm64 wheels for Python 3.11 through 3.14 and a source distribution in `dist/`.
 
 ```sh
 ./scripts/build-wheels.sh
 ```
 
-Pass specific Python versions as arguments to build a subset, such as `./scripts/build-wheels.sh 3.13`. The script checks archive contents and `otool -L` dependencies, rebuilds a wheel from the source distribution, and tests each wheel in fresh virtual environments with and without RDKit.
+Pass a Python version such as `3.13` to build a subset. The script checks archive contents and library dependencies, rebuilds from the source distribution, and verifies installation with and without RDKit.
 
-metal-rocs is MIT licensed. It ports the search from NCBI [pubchem-align3d](https://github.com/ncbi/pubchem-align3d), which is public domain. The atom radius table comes from RDKit `External/pubchem_shape/PubChemShape.cpp`, which is BSD-3 licensed.
+[Engineering design](docs/design.md) · [Roadmap](docs/roadmap.md)
+
+metal-rocs is MIT licensed. It ports the public-domain NCBI [pubchem-align3d](https://github.com/ncbi/pubchem-align3d) search. The atom radius table comes from RDKit's BSD-3-licensed `External/pubchem_shape/PubChemShape.cpp`.
