@@ -104,8 +104,9 @@ def test_extended_metrics_match_gaussian_oracle(opt_param):
                                0.65 * single.shape_tanimoto + 0.35 * single.color_tanimoto)
     assert single.best_per_molecule(database, w_shape=0).conf_index[0] == 0
     assert single.best_per_molecule(database, w_color=0).conf_index[0] == 1
-    with pytest.raises(ValueError, match="finite"):
-        single.weighted_combo(w_color=np.nan)
+    for weight in (np.nan, np.inf, 1e100, 3e38):
+        with pytest.raises(ValueError, match="finite absolute sum within float32 range"):
+            single.weighted_combo(w_shape=3e38, w_color=weight)
 
 
 def test_query_with_several_conformers_is_rejected(mols):

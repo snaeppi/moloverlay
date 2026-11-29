@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from math import isfinite
 from typing import Literal, get_args
 
 import numpy as np
@@ -37,12 +36,12 @@ class _Similarity:
         return self.shape_tanimoto + self.color_tanimoto
 
     def weighted_combo(self, w_shape: float = 1.0, w_color: float = 1.0) -> np.ndarray:
-        """Return the weighted sum of shape and color Tanimoto."""
+        """Return weighted Tanimoto. The weights' absolute sum must fit in float32."""
         shape, color = float(w_shape), float(w_color)
-        if not (isfinite(shape) and isfinite(color)):
-            raise ValueError("combo weights must be finite")
         if shape == color == 1.0:
             return self.combo
+        if not abs(shape) + abs(color) <= float(np.finfo(np.float32).max):
+            raise ValueError("combo weights must have a finite absolute sum within float32 range")
         return shape * self.shape_tanimoto + color * self.color_tanimoto
 
     def _volumes(self) -> _SelfOverlaps:
