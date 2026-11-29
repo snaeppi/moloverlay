@@ -68,6 +68,8 @@ The GPU copy of atoms, features, offsets, `ConformerMeta` structs (including ine
 
 `overlay(query, database, *, opt_param=1.0, scores_only=False)` returns a `Scores` object with one row per database conformer, and `overlay_batch(queries, database, *, opt_param=1.0, scores_only=False)` returns `(Q, N)` arrays (`(Q, N, 4, 4)` for `transform`) in a single GPU dispatch. `Scores.combo` computes `shape_tanimoto + color_tanimoto`, `Scores.best_per_molecule(database, by=...)` reduces conformers to `MoleculeScores` via C++ `argmax_by_group`, and `apply_transform` moves RDKit conformers by any returned `4 x 4` matrix. Passing `scores_only=True` on `score`, `score_batch`, `overlay`, or `overlay_batch` omits allocating and computing transforms.
 
+Each score array views a shared Metal output buffer after the dispatch completes. A NumPy owner retains the buffer for as long as the array is in use.
+
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `shape_tanimoto` | `float32[n]` | Shape Tanimoto at the best pose |

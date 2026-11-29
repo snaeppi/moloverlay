@@ -79,10 +79,11 @@ Turn `metal-rocs` into a practical end-to-end virtual screening engine that take
 Run on an idle GPU with repeatable thermals. Keep kernel micro-tuning behind clean A/B measurements against `benchmarks/run.py` and the accuracy gates in [design.md](design.md#verification).
 
 - **Float32 kernel and GPU optimization.**
-  - [ ] Establish an idle-GPU baseline for `overlay_batch`, fused Metal post-processing, `scores_only=True`, and `opt_param < 1.0` against the single-query baseline (`benchmarks/results/2026-11-26-m4pro.md`).
-  - [ ] Simplify inner-loop pair arithmetic: compute `inv_s = 1 / (a.w + b.w)` and `rsqrt(s)` once, reuse `gamma = a.w * b.w * inv_s` in `overlap_gradient`, and benchmark early `d2 >= kCutoff2` skipping and inner-loop unrolling.
-  - [ ] Replace `pose_of`, `after`, and `rigid_of` inside `climb` with direct quaternion composition to cut the 3.5 ns fixed overhead per evaluation (44% of small-conformer time).
-  - [ ] Benchmark sorting conformers by `(degenerate_axes, n_atoms)` to improve SIMD-group load balance across threadgroups.
+  - [x] Record an idle-GPU baseline for single-query and batched overlay with transforms, `scores_only=True`, and joint shape/color search. [M4 Pro Track D benchmark](../benchmarks/results/2026-11-29-track-d-m4pro.md)
+  - [x] Reuse the reciprocal alpha sum and Gaussian exponent coefficient in the overlap and gradient. Early cutoff branching increased batched wall time by 3.1%.
+  - [x] Compose the search step directly in quaternion space. Throughput rose 3.3% after the pair arithmetic change.
+  - [x] Benchmark sorting conformers by `(degenerate_axes, n_atoms)`. The resident sorted library showed no measurable throughput gain.
+  - [ ] Benchmark inner-loop unrolling.
   - [ ] Time the `half` 7-pose nudged start picker on a quiet GPU (already parity-verified in prototypes).
   - [ ] Overlap disk/shard I/O with GPU execution using async double-buffered Metal command buffers for sharded Track C screening.
 - **Precision modes (`full`, mixed precision, and fast `half2`).**
