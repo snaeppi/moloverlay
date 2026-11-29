@@ -636,4 +636,6 @@ def _checked_archive_array(
     out = np.ascontiguousarray(arr)
     if np.issubdtype(dtype, np.floating) and not np.isfinite(out).all():
         raise ValueError(f"archive field {name} contains non-finite values")
+    if dtype is np.bool_ and np.any(out.view(np.uint8) > 1):
+        raise ValueError(f"archive field {name} contains invalid boolean bytes")
     return out

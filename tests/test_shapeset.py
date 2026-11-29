@@ -342,6 +342,13 @@ def test_aligned_archive_rejects_invalid_directory_and_loads_legacy(mols, tmp_pa
     with pytest.raises(ValueError):
         ShapeSet.load(path)
 
+    broken = bytearray(data)
+    _, _, flags_offset, _ = struct.unpack_from("<IIQQ", data, 16 + 9 * 24)
+    broken[flags_offset] = 2
+    path.write_bytes(broken)
+    with pytest.raises(ValueError, match="invalid boolean bytes"):
+        ShapeSet.load(path)
+
     legacy = tmp_path / "legacy.npz"
     src.save(legacy)
     legacy.replace(path)
