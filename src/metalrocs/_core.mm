@@ -851,9 +851,12 @@ class Shapes {
 
 NB_MODULE(_core, m) {
   m.def("device_name", [] { return std::string(gpu().device.name.UTF8String); });
-  m.def("prepare_conformers", &prepare_conformers);
-  m.def("gather_rows", &gather_rows);
-  m.def("argmax_by_group", &argmax_by_group);
+  m.def("prepare_conformers", &prepare_conformers, nb::arg("atom_xyz"), nb::arg("atom_alpha"),
+        nb::arg("atom_offsets"), nb::arg("feature_xyz"), nb::arg("feature_types"),
+        nb::arg("feature_offsets"));
+  m.def("gather_rows", &gather_rows, nb::arg("rows"), nb::arg("offsets"), nb::arg("indices"));
+  m.def("argmax_by_group", &argmax_by_group, nb::arg("values"), nb::arg("groups"),
+        nb::arg("n_groups"));
   nb::class_<PendingOverlay>(m, "_PendingOverlay")
       .def("result", &PendingOverlay::result);
   nb::class_<Shapes>(m, "Shapes")

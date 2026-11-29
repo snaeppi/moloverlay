@@ -9,4 +9,13 @@ target_compile_features(_core PRIVATE cxx_std_20)
 target_compile_options(_core PRIVATE -fobjc-arc -Wno-c23-extensions)
 target_link_libraries(_core PRIVATE "-framework Metal" "-framework Foundation")
 
+nanobind_add_stub(_core_stub
+  MODULE _core
+  OUTPUT _core.pyi
+  PYTHON_PATH $<TARGET_FILE_DIR:_core>
+  DEPENDS _core
+  INCLUDE_PRIVATE
+)
+
 install(TARGETS _core LIBRARY DESTINATION metalrocs)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/_core.pyi DESTINATION metalrocs)
