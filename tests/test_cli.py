@@ -54,7 +54,7 @@ def test_prepare_shards_and_export_ranked_hits(tmp_path, mols):
 def test_prepare_3d_cxsmiles_and_write_parquet(tmp_path):
     parquet = pytest.importorskip("pyarrow.parquet")
     source = tmp_path / "input.cxsmiles"
-    archive = tmp_path / "database.mrocs"
+    archive = tmp_path / "database"
     table = tmp_path / "hits.parquet"
     source.write_text("CCC |(0,0,0;1.5,0,0;2,1,0.5)| propane\n", encoding="utf-8")
     assert main(["prepare", str(source), str(archive)]) == 0
@@ -89,6 +89,8 @@ def test_resident_http_server(tmp_path: Path, mols):
             assert hit["score"] == pytest.approx(hit["tanimoto_combo"])
             np.testing.assert_allclose(hit["transform"], np.eye(4), atol=1e-4)
             assert call("POST", "/screen", json.dumps({**request, "top_k": 0}))[0] == 400
+            assert call("POST", "/screen", json.dumps({**request, "opt_param": 10**400}))[0] == 400
+            assert call("POST", "/screen", "[" * 1500 + "]" * 1500)[0] == 400
             assert call("POST", "/screen", json.dumps({**request, "sdf": "malformed"}))[0] == 400
             assert call("GET", "/health") == (200, {"conformers": 2})
         finally:

@@ -336,7 +336,7 @@ def _check_opt_param(opt_param: float) -> float:
         raise ValueError(f"opt_param must be in [0.0, 1.0], got {opt_param!r}")
     try:
         value = float(opt_param)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError(f"opt_param must be in [0.0, 1.0], got {opt_param!r}") from exc
     if not (0.0 <= value <= 1.0):
         raise ValueError(f"opt_param must be in [0.0, 1.0], got {opt_param!r}")

@@ -19,6 +19,7 @@ from metalrocs._overlay import _RankingMetric
 from metalrocs._rdkit_io import _iter_sdf_blocks
 from metalrocs._screen import _Fusion
 from metalrocs._sdf import _AlignedConformer, _write_aligned_conformers
+from metalrocs._shapeset_io import _MAGIC
 
 _FIELDS = (
     "rank", "score", "query_index", "shard_index", "shard_path", "conf_index", "mol_index",
@@ -87,8 +88,11 @@ def _iter_cxsmiles(path: Path) -> Iterator:
 
 
 def _read_queries(path: Path, mmap: bool) -> ShapeSet:
-    if path.suffix.lower() in {".mrocs", ".npz"}:
-        return ShapeSet.load(path, mmap=mmap and path.suffix.lower() != ".npz")
+    suffix = path.suffix.lower()
+    with path.open("rb") as source:
+        binary = source.peek(len(_MAGIC)).startswith(_MAGIC)
+        if binary or suffix in {".mrocs", ".npz"}:
+            return ShapeSet._load_file(source, mmap=mmap and (binary or suffix != ".npz"))
     if _is_cxsmiles(path):
         return ShapeSet.from_rdkit(_iter_cxsmiles(path))
     return ShapeSet.from_sdf(path)

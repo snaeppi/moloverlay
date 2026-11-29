@@ -116,7 +116,10 @@ def screen(
               for block, scores in blocks)
 
     if fusion == "rrf":
-        hits = _rank_rrf(scored, per_molecule, top_k, rrf_k)
+        try:
+            hits = _rank_rrf(scored, per_molecule, top_k, rrf_k)
+        except sqlite3.Error as exc:
+            raise RuntimeError(f"could not compute reciprocal rank fusion: {exc}") from exc
     else:
         hits = _rank_scores(scored, fusion, len(queries), per_molecule, top_k)
     if transforms:

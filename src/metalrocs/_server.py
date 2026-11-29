@@ -49,7 +49,11 @@ class _Handler(BaseHTTPRequestHandler):
             body = self.rfile.read(size)
             if len(body) != size:
                 raise ValueError("incomplete request body")
-            sdf, options = _screen_request(json.loads(body))
+            try:
+                request = json.loads(body)
+            except RecursionError as exc:
+                raise ValueError("JSON request is nested too deeply") from exc
+            sdf, options = _screen_request(request)
             queries = _parse_queries(sdf)
             hits = screen(queries, self.server.database, **options)
             rows = []
@@ -65,7 +69,11 @@ class _Handler(BaseHTTPRequestHandler):
             self.log_error("screening failed: %s", exc)
             self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "screening failed"})
             return
-        self._json(HTTPStatus.OK, {"hits": rows})
+        try:
+            self._json(HTTPStatus.OK, {"hits": rows})
+        except (TypeError, ValueError) as exc:
+            self.log_error("could not encode hits: %s", exc)
+            self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "screening failed"})
 
     def _json(self, status: HTTPStatus, payload: dict) -> None:
         body = json.dumps(payload, allow_nan=False).encode("utf-8")
