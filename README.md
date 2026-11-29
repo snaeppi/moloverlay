@@ -49,6 +49,8 @@ aligned = apply_transform(
 
 [Cookbook](docs/cookbook.md) · [Coordinate conventions](docs/coordinates.md) · [Comparison and FAQ](docs/comparison.md)
 
+Use `screen` for ranked library hits, or run `metalrocs prepare`, `metalrocs screen`, and `metalrocs serve` from the command line. [Screening guide](docs/screening.md)
+
 ## Benchmarks
 
 The recorded M4 Pro NCI run reached 486,000 overlays per second with color features, 18.7 times the throughput of pooled RDKit on 12 CPU cores including preparation. [Throughput report](benchmarks/results/2026-11-29-m4pro.md)

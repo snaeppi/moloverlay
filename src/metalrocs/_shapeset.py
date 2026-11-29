@@ -5,6 +5,7 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
+from typing import BinaryIO
 
 import numpy as np
 
@@ -477,12 +478,18 @@ class ShapeSet:
 
     @classmethod
     def load(cls, path: str | os.PathLike[str], *, mmap: bool = False) -> ShapeSet:
-        """Load a ShapeSet and upload it to Metal.
+        """Load a ShapeSet and make its conformers available to Metal.
 
         With ``mmap=True``, host arrays in an aligned file are read-only views of
-        the file. Replace mapped files atomically instead of editing them in place.
+        the file. Metal can bind the mapped atom, feature, and offset sections
+        directly. Replace mapped files atomically.
         """
-        archive = load_archive(Path(path), mmap=mmap)
+        with Path(path).open("rb") as f:
+            return cls._load_file(f, mmap=mmap)
+
+    @classmethod
+    def _load_file(cls, f: BinaryIO, *, mmap: bool) -> ShapeSet:
+        archive, mapped_sections = load_archive(f, mmap=mmap)
         missing = REQUIRED_ARRAYS - archive.keys()
         if missing:
             raise ValueError(f"ShapeSet archive missing fields: {sorted(missing)}")
@@ -519,6 +526,11 @@ class ShapeSet:
         )
         names = decode_names(archive["molecule_names"]) if "molecule_names" in archive else {}
 
+        mapped_inputs = (
+            (f.fileno(), mapped_sections["atoms"], mapped_sections["offsets"],
+             mapped_sections["features"], mapped_sections["feature_offsets"])
+            if mapped_sections else None
+        )
         gpu = _core.Shapes(
             atoms,
             offsets,
@@ -528,6 +540,7 @@ class ShapeSet:
             degenerate_axes,
             self_overlap,
             self_color,
+            mapped_inputs,
         )
         return cls(
             atoms=atoms,
