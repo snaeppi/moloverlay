@@ -6,7 +6,7 @@ build-backend = "scikit_build_core.build"
 name = "metal-rocs"
 version = "0.1.0"
 description = "FastROCS-style shape overlay on the Apple Silicon GPU"
-readme = "README.md"
+readme = "docs/pypi.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
@@ -43,6 +43,7 @@ minimum-version = "build-system.requires"
 build-dir = "build/{wheel_tag}"
 wheel.packages = ["src/metalrocs"]
 wheel.exclude = ["*.mm", "*.metal"]
+sdist.include = ["docs/pypi.md"]
 sdist.exclude = [
   ".gitignore",
   ".python-version",

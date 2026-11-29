@@ -95,8 +95,8 @@ Make `metal-rocs` easy to understand, verify, reproduce, and install.
 - [x] **User documentation.** See [Getting started](getting-started.md), the [Cookbook](cookbook.md), [Coordinates and transforms](coordinates.md), and the [Comparison and FAQ](comparison.md).
 - [x] **Track B recipes.** Document pose refinement, fragment starts, custom force fields, consensus queries, exclusions, and fixed-pose electrostatic rescoring. [Cookbook](cookbook.md#refine-a-pose-or-align-a-fragment)
 - [x] **Large-library screening guide.** Document sharded preparation, ranking and fusion, similarity blocks, CLI exports, and the resident HTTP API. [Screening guide](screening.md)
-- [ ] **Desktop viewer macros.** Add PyMOL and ChimeraX clients for sending 3D queries to the resident server and loading aligned hits.
-- [ ] **Large-library measurements.** Record mapped startup, resident memory, and HTTP screening latency at several library sizes on an idle GPU.
+- [x] **Desktop viewer macros.** Send 3D SDF queries from PyMOL and ChimeraX and open the aligned hits returned by the resident server. [Viewer commands](screening.md#inspect-aligned-hits)
+- [ ] **Large-library measurements.** Record mapped startup, resident memory, and HTTP screening latency at several library sizes on an idle GPU. [Resident HTTP benchmark](../benchmarks/README.md#resident-http-screening)
 - **Expanded virtual screening validation**
   - [x] Run all eight DUD-E diverse targets with zero subsampling and ablate `opt_param` against default RDKit. [Eight-target report](../benchmarks/results/2026-11-29-dude-enrichment.md)
   - [ ] Benchmark LIT-PCBA.
@@ -104,8 +104,8 @@ Make `metal-rocs` easy to understand, verify, reproduce, and install.
   - [ ] Validate consensus queries and electrostatic rescoring on aligned screening hits. Compare exact Gaussian scoring with external engines where the settings match.
 - **Packaging and ecosystem**
   - [x] Generate `_core.pyi` using nanobind and verify that wheels include it (PR #17).
-  - [ ] Publish wheels and source distributions to PyPI.
-  - [ ] Add a conda-forge feedstock.
+  - [ ] Publish wheels and source distributions to PyPI. [Release guide](releasing.md#publish-to-pypi)
+  - [ ] Add a conda-forge feedstock. [Recipe requirements](releasing.md#submit-to-conda-forge)
 
 ## Deferred
 
