@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Iterable, Iterator, Sequence
-from dataclasses import dataclass
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 
 import numpy as np
 
@@ -17,7 +18,7 @@ from metalrocs._rdkit_io import (
     iter_sdf_packed,
 )
 
-from metalrocs._shapeset_io import REQUIRED_ARRAYS, load_archive, save_archive
+from metalrocs._shapeset_io import REQUIRED_ARRAYS, decode_names, encode_names, load_archive, save_archive
 
 _MAX_FEATURE_TYPE = 31
 
@@ -30,7 +31,8 @@ class ShapeSet:
     ``x, y, z, alpha`` in the conformer's inertial frame, and ``frame[k]`` maps
     that frame back to the input coordinates. It also owns color features
     ``features[feature_offsets[k]:feature_offsets[k + 1]]``, each a row of
-    ``x, y, z, type`` in the same frame.
+    ``x, y, z, type`` in the same frame. ``molecule_names`` maps named
+    molecules' ``mol_index`` values to names or identifiers.
     """
 
     atoms: np.ndarray
@@ -44,6 +46,7 @@ class ShapeSet:
     conf_id: np.ndarray
     degenerate_axes: np.ndarray
     _gpu: _core.Shapes
+    molecule_names: Mapping[int, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         for field_name in (
@@ -59,6 +62,23 @@ class ShapeSet:
             "degenerate_axes",
         ):
             getattr(self, field_name).flags.writeable = False
+
+        if not isinstance(self.molecule_names, Mapping):
+            raise TypeError("molecule_names must map mol_index values to strings")
+        names = {}
+        if self.molecule_names:
+            indices = set(np.unique(self.mol_index))
+            for index, name in self.molecule_names.items():
+                if (
+                    isinstance(index, (bool, np.bool_))
+                    or not isinstance(index, (int, np.integer))
+                    or index not in indices
+                ):
+                    raise ValueError(f"molecule_names contains unknown mol_index {index!r}")
+                if not isinstance(name, str):
+                    raise TypeError(f"molecule name for mol_index {index} must be a string")
+                names[int(index)] = name
+        object.__setattr__(self, "molecule_names", MappingProxyType(names))
 
     def __len__(self) -> int:
         return len(self.self_overlap)
@@ -128,6 +148,10 @@ class ShapeSet:
         degenerate = np.ascontiguousarray(self.degenerate_axes[sel])
         self_overlap = np.ascontiguousarray(self.self_overlap[sel])
         self_color = np.ascontiguousarray(self.self_color[sel])
+        mol_index = np.ascontiguousarray(self.mol_index[sel])
+        names = {}
+        if self.molecule_names:
+            names = {i: self.molecule_names[i] for i in np.unique(mol_index) if i in self.molecule_names}
         gpu = _core.Shapes(
             atoms,
             offsets,
@@ -146,10 +170,11 @@ class ShapeSet:
             feature_offsets=feature_offsets,
             self_color=self_color,
             frame=frame,
-            mol_index=np.ascontiguousarray(self.mol_index[sel]),
+            mol_index=mol_index,
             conf_id=np.ascontiguousarray(self.conf_id[sel]),
             degenerate_axes=degenerate,
             _gpu=gpu,
+            molecule_names=names,
         )
 
     @classmethod
@@ -178,12 +203,13 @@ class ShapeSet:
             np.uint32
         )
 
+        mol_shifts = [0] * len(set_list)
         if reindex_molecules:
             i32_min = np.iinfo(np.int32).min
             i32_max = np.iinfo(np.int32).max
             mol_parts = [set_list[0].mol_index]
             next_mol = int(set_list[0].mol_index.max()) + 1
-            for s in set_list[1:]:
+            for i, s in enumerate(set_list[1:], start=1):
                 s_min = int(s.mol_index.min())
                 s_max = int(s.mol_index.max())
                 delta = next_mol - s_min
@@ -191,10 +217,18 @@ class ShapeSet:
                     raise ValueError("reindexed mol_index exceeds int32 range")
                 shifted = (s.mol_index.astype(np.int64) + delta).astype(np.int32)
                 mol_parts.append(shifted)
+                mol_shifts[i] = delta
                 next_mol = s_max + delta + 1
             mol_index = np.concatenate(mol_parts)
         else:
             mol_index = np.concatenate([s.mol_index for s in set_list])
+
+        names = {}
+        for s, shift in zip(set_list, mol_shifts):
+            for index, name in s.molecule_names.items():
+                shifted_index = index + shift
+                if names.setdefault(shifted_index, name) != name:
+                    raise ValueError(f"conflicting names for mol_index {shifted_index}")
 
         self_overlap = np.concatenate([s.self_overlap for s in set_list])
         self_color = np.concatenate([s.self_color for s in set_list])
@@ -222,6 +256,7 @@ class ShapeSet:
             conf_id=np.concatenate([s.conf_id for s in set_list]),
             degenerate_axes=degenerate,
             _gpu=gpu,
+            molecule_names=names,
         )
 
     @classmethod
@@ -236,6 +271,7 @@ class ShapeSet:
         feature_offsets: np.ndarray | None = None,
         mol_index: np.ndarray | None = None,
         conf_id: np.ndarray | None = None,
+        molecule_names: Mapping[int, str] | None = None,
     ) -> ShapeSet:
         """Build a GPU-resident ShapeSet from raw coordinates, atom radii, and optional features."""
         coords_arr = _as_float64_array(coords, "coords", ndim=2, ncols=3)
@@ -332,6 +368,7 @@ class ShapeSet:
             conf_id=conf_id_arr,
             degenerate_axes=degenerate,
             _gpu=gpu,
+            molecule_names={} if molecule_names is None else molecule_names,
         )
 
     @classmethod
@@ -347,6 +384,7 @@ class ShapeSet:
             feat_offsets,
             mol_index,
             conf_id,
+            molecule_names,
         ) = packed
         return cls.from_arrays(
             all_coords,
@@ -357,6 +395,7 @@ class ShapeSet:
             feature_offsets=feat_offsets,
             mol_index=mol_index,
             conf_id=conf_id,
+            molecule_names=molecule_names,
         )
 
     @classmethod
@@ -374,7 +413,8 @@ class ShapeSet:
         ``conf_ids[i]`` is one conformer id or several for ``mols[i]``. With no
         ``conf_ids``, every conformer of every molecule is read. With
         ``color=False``, no color features are read, as with RDKit
-        ``ShapeInputOptions.useColors = False``.
+        ``ShapeInputOptions.useColors = False``. Nonempty RDKit ``_Name`` values
+        are stored in ``molecule_names``.
         """
         return cls._from_packed(
             extract_rdkit_packed(mols, conf_ids, color, workers, skip_invalid)
@@ -430,7 +470,10 @@ class ShapeSet:
 
     def save(self, path: str | os.PathLike[str]) -> None:
         """Write an aligned binary file atomically. Use a .npz suffix for the legacy archive."""
-        save_archive(Path(path), {name: getattr(self, name) for name in REQUIRED_ARRAYS})
+        arrays = {name: getattr(self, name) for name in REQUIRED_ARRAYS}
+        if self.molecule_names:
+            arrays["molecule_names"] = encode_names(self.molecule_names)
+        save_archive(Path(path), arrays)
 
     @classmethod
     def load(cls, path: str | os.PathLike[str], *, mmap: bool = False) -> ShapeSet:
@@ -474,6 +517,7 @@ class ShapeSet:
         degenerate_axes = _checked_archive_array(
             archive["degenerate_axes"], "degenerate_axes", np.bool_, length=n_confs
         )
+        names = decode_names(archive["molecule_names"]) if "molecule_names" in archive else {}
 
         if len(features):
             ftypes = features[:, 3]
@@ -505,6 +549,7 @@ class ShapeSet:
             conf_id=conf_id,
             degenerate_axes=degenerate_axes,
             _gpu=gpu,
+            molecule_names=names,
         )
 
 

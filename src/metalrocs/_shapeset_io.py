@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import json
 import os
 import struct
 import tempfile
 import zipfile
+from collections.abc import Mapping
 from math import prod
 from mmap import ACCESS_READ, mmap as map_file
 from pathlib import Path
@@ -29,6 +31,7 @@ _ARRAYS = {
     8: ("mol_index", np.dtype("<i4"), ()),
     9: ("conf_id", np.dtype("<i4"), ()),
     10: ("degenerate_axes", np.dtype("?"), ()),
+    _OPTIONAL | 1: ("molecule_names", np.dtype("u1"), ()),
 }
 REQUIRED_ARRAYS = frozenset(name for kind, (name, _, _) in _ARRAYS.items() if not kind & _OPTIONAL)
 
@@ -111,6 +114,31 @@ def load_archive(path: Path, *, mmap: bool) -> dict[str, np.ndarray]:
                 }
         except (zipfile.BadZipFile, EOFError) as exc:
             raise ValueError(f"corrupt ShapeSet archive: {path}") from exc
+
+
+def encode_names(names: Mapping[int, str]) -> np.ndarray:
+    payload = json.dumps(sorted(names.items()), separators=(",", ":")).encode("utf-8")
+    return np.frombuffer(payload, dtype=np.uint8)
+
+
+def decode_names(array: np.ndarray) -> dict[int, str]:
+    if array.dtype != np.uint8 or array.ndim != 1:
+        raise ValueError("molecule_names section must be a 1D byte array")
+    try:
+        entries = json.loads(array.tobytes().decode("utf-8"))
+        if not isinstance(entries, list):
+            raise ValueError("expected a list of molecule names")
+        names = {}
+        for entry in entries:
+            if not isinstance(entry, list) or len(entry) != 2:
+                raise ValueError("expected a [mol_index, name] pair")
+            index, name = entry
+            if type(index) is not int or index in names or not isinstance(name, str):
+                raise ValueError("invalid or duplicate molecule name entry")
+            names[index] = name
+        return names
+    except (ValueError, RecursionError) as exc:
+        raise ValueError("invalid molecule_names section") from exc
 
 
 def _read_binary(f: BinaryIO, *, mmap: bool) -> dict[str, np.ndarray]:

@@ -350,6 +350,48 @@ def test_aligned_archive_rejects_invalid_directory_and_loads_legacy(mols, tmp_pa
         ShapeSet.load(path, mmap=True)
 
 
+def test_molecule_names_follow_molecule_indices(mols, tmp_path):
+    first, last = (Chem.Mol(mol) for mol in mols[:2])
+    first.SetProp("_Name", "ZINC0001")
+    last.SetProp("_Name", "ChEMBL β")
+    src = ShapeSet.from_rdkit([first, None, last], workers=2, skip_invalid=True)
+    assert src.molecule_names == {0: "ZINC0001", 2: "ChEMBL β"}
+    with pytest.raises(TypeError):
+        src.molecule_names[0] = "changed"
+
+    subset = src[[len(src) - 1, 0, len(src) - 1]]
+    assert subset.molecule_names == src.molecule_names
+    assert src[-1].molecule_names == {2: "ChEMBL β"}
+    combined = ShapeSet.concat([src[-1], src[0], src[-1]])
+    assert combined.mol_index.tolist() == [2, 3, 4]
+    assert combined.molecule_names == {2: "ChEMBL β", 3: "ZINC0001", 4: "ChEMBL β"}
+    assert ShapeSet.concat([src, subset], reindex_molecules=False).molecule_names == src.molecule_names
+    conflicting = ShapeSet.from_rdkit([last])
+    with pytest.raises(ValueError, match="conflicting names"):
+        ShapeSet.concat([src, conflicting], reindex_molecules=False)
+
+    for suffix in (".mrocs", ".npz"):
+        path = tmp_path / f"named{suffix}"
+        combined.save(path)
+        restored = ShapeSet.load(path, mmap=suffix == ".mrocs")
+        assert restored.molecule_names == combined.molecule_names
+        np.testing.assert_array_equal(restored.mol_index, combined.mol_index)
+
+    path = tmp_path / "named.mrocs"
+    data = bytearray(path.read_bytes())
+    struct.pack_into("<I", data, 16 + 10 * 24, 0x80000002)
+    path.write_bytes(data)
+    assert ShapeSet.load(path).molecule_names == {}
+
+    path = tmp_path / "named.sdf"
+    with Chem.SDWriter(str(path)) as writer:
+        writer.write(first)
+        writer.write(last)
+    assert ShapeSet.from_sdf(path).molecule_names == {0: "ZINC0001", 1: "ChEMBL β"}
+    batches = list(ShapeSet.iter_sdf(path, batch_size=1, workers=2))
+    assert [batch.molecule_names for batch in batches] == [{0: "ZINC0001"}, {1: "ChEMBL β"}]
+
+
 def test_from_arrays_snapshots_caller_buffers_and_validates_ranges(tmp_path):
     coords = np.array(
         [[0.0, 0.0, 0.0], [1.5, 0.0, 0.0], [0.0, 1.4, 0.0]],
@@ -362,6 +404,7 @@ def test_from_arrays_snapshots_caller_buffers_and_validates_ranges(tmp_path):
     feature_offsets = np.array([0, 1, 2], dtype=np.uint32)
     mol_index = np.array([0, 1], dtype=np.int32)
     conf_id = np.array([10, 20], dtype=np.int32)
+    names = {np.int32(1): "CHEMBL10"}
 
     s = ShapeSet.from_arrays(
         coords,
@@ -372,16 +415,19 @@ def test_from_arrays_snapshots_caller_buffers_and_validates_ranges(tmp_path):
         feature_offsets=feature_offsets,
         mol_index=mol_index,
         conf_id=conf_id,
+        molecule_names=names,
     )
 
     offsets[1] = 2
     feature_offsets[1] = 2
     mol_index[0] = 99
     conf_id[1] = 99
+    names.clear()
     assert s.offsets.tolist() == [0, 1, 3]
     assert s.feature_offsets.tolist() == [0, 1, 2]
     assert s.mol_index.tolist() == [0, 1]
     assert s.conf_id.tolist() == [10, 20]
+    assert s.molecule_names == {1: "CHEMBL10"}
 
     with pytest.raises(ValueError):
         s.offsets[1] = 2
