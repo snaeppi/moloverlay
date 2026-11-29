@@ -19,7 +19,7 @@ _VERSION = 1
 _PAGE = 16 * 1024
 _HEADER = struct.Struct("<8sII")
 _SECTION = struct.Struct("<IIQQ")
-_OPTIONAL = 1 << 31
+_SKIPPABLE = 1 << 31
 _ARRAYS = {
     1: ("atoms", np.dtype("<f4"), (4,)),
     2: ("offsets", np.dtype("<u4"), ()),
@@ -31,9 +31,9 @@ _ARRAYS = {
     8: ("mol_index", np.dtype("<i4"), ()),
     9: ("conf_id", np.dtype("<i4"), ()),
     10: ("degenerate_axes", np.dtype("?"), ()),
-    _OPTIONAL | 1: ("molecule_names", np.dtype("u1"), ()),
+    _SKIPPABLE | 1: ("molecule_names", np.dtype("u1"), ()),
 }
-REQUIRED_ARRAYS = frozenset(name for kind, (name, _, _) in _ARRAYS.items() if not kind & _OPTIONAL)
+REQUIRED_ARRAYS = frozenset(_ARRAYS[kind][0] for kind in range(1, 11))
 
 
 def _align(size: int) -> int:
@@ -166,7 +166,7 @@ def _read_binary(f: BinaryIO, *, mmap: bool) -> dict[str, np.ndarray]:
         seen.add(kind)
         end = offset + _align(length)
         if kind not in _ARRAYS:
-            if kind & _OPTIONAL:
+            if kind & _SKIPPABLE:
                 continue
             raise ValueError(f"unknown required ShapeSet section {kind}")
         name, dtype, tail = _ARRAYS[kind]

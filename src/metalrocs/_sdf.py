@@ -23,9 +23,10 @@ def write_aligned_sdf(
 ) -> None:
     """Write aligned RDKit conformers and score properties to an SDF file atomically.
 
-    Index ``molecules`` by the database's ``mol_index`` values. Use a mapping
-    for custom indices. Pass ``query_index`` for batched results and pass
-    ``indices`` to select result rows in the desired output order.
+    Supply the source molecules with the same heavy-atom counts as the
+    database conformers, indexed by ``mol_index``. Use a mapping for custom
+    indices. Pass ``query_index`` for batched results and pass ``indices``
+    to select result rows in the desired output order.
     """
     if scores.transform is None:
         raise ValueError("write_aligned_sdf requires scores with transforms")
@@ -86,11 +87,12 @@ def write_aligned_sdf(
 
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
+    atom_counts = database.offsets[1:][db_rows] - database.offsets[:-1][db_rows]
     with tempfile.TemporaryDirectory(dir=target.parent, prefix=".metalrocs-") as tmp:
         staging = Path(tmp) / "aligned.sdf"
         with Chem.SDWriter(str(staging)) as writer:
-            for k, (mol_index, conf_id, transform) in enumerate(
-                zip(database.mol_index[db_rows], database.conf_id[db_rows], transforms)
+            for k, (mol_index, conf_id, atom_count, transform) in enumerate(
+                zip(database.mol_index[db_rows], database.conf_id[db_rows], atom_counts, transforms)
             ):
                 mol_index, conf_id = int(mol_index), int(conf_id)
                 try:
@@ -99,6 +101,8 @@ def write_aligned_sdf(
                     raise ValueError(f"missing molecule for mol_index {mol_index}") from exc
                 if mol is None:
                     raise ValueError(f"missing molecule for mol_index {mol_index}")
+                if mol.GetNumHeavyAtoms() != int(atom_count):
+                    raise ValueError(f"heavy-atom count for mol_index {mol_index} does not match database")
                 aligned = apply_transform(mol, transform, conf_id)
                 name = database.molecule_names.get(mol_index)
                 if name is not None:

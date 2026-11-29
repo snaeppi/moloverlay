@@ -320,26 +320,35 @@ def test_aligned_archive_and_read_only_mapping(mols, tmp_path, color):
     np.testing.assert_array_equal(overlay(src[0], mapped).combo, overlay(src[0], src).combo)
 
 
-def test_aligned_archive_rejects_invalid_directory_and_loads_legacy(mols, tmp_path):
+@pytest.mark.parametrize(
+    ("offset", "fmt", "value", "error"),
+    [
+        pytest.param(8, "<I", 99, "unsupported ShapeSet format version", id="version"),
+        pytest.param(12, "<I", 2**32 - 1, "exceeds header page", id="section-count"),
+        pytest.param(24, "<Q", 16385, "invalid ShapeSet section directory", id="unaligned-offset"),
+        pytest.param(32, "<Q", 2**64 - 1, "invalid ShapeSet section directory", id="payload-bounds"),
+        pytest.param(40, "<I", 1, "invalid ShapeSet section directory", id="duplicate-id"),
+        pytest.param(48, "<Q", 16384, "invalid ShapeSet section directory", id="overlapping-payload"),
+        pytest.param(16, "<I", 11, "unknown required ShapeSet section 11", id="unknown-required-id"),
+    ],
+)
+def test_aligned_archive_rejects_invalid_directory(mols, tmp_path, offset, fmt, value, error):
+    path = tmp_path / "db.mrocs"
+    ShapeSet.from_rdkit(mols[:1]).save(path)
+    data = bytearray(path.read_bytes())
+    struct.pack_into(fmt, data, offset, value)
+    path.write_bytes(data)
+    with pytest.raises(ValueError, match=error):
+        ShapeSet.load(path, mmap=True)
+
+
+def test_aligned_archive_rejects_invalid_payload(mols, tmp_path):
     src = ShapeSet.from_rdkit(mols[:1])
     path = tmp_path / "db.mrocs"
     src.save(path)
     data = path.read_bytes()
-    for offset, fmt, value in (
-        (8, "<I", 99),             # Version
-        (12, "<I", 2**32 - 1),    # Directory count
-        (24, "<Q", 16385),        # First payload offset
-        (32, "<Q", len(data)),    # First payload length
-        (40, "<I", 1),            # Duplicate section ID
-        (48, "<Q", 16384),        # Overlapping payload offset
-    ):
-        broken = bytearray(data)
-        struct.pack_into(fmt, broken, offset, value)
-        path.write_bytes(broken)
-        with pytest.raises(ValueError):
-            ShapeSet.load(path, mmap=True)
     path.write_bytes(data[:-1])
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="file size must be a multiple"):
         ShapeSet.load(path)
 
     broken = bytearray(data)
@@ -349,10 +358,30 @@ def test_aligned_archive_rejects_invalid_directory_and_loads_legacy(mols, tmp_pa
     with pytest.raises(ValueError, match="invalid boolean bytes"):
         ShapeSet.load(path)
 
-    legacy = tmp_path / "legacy.npz"
-    src.save(legacy)
-    legacy.replace(path)
-    np.testing.assert_array_equal(ShapeSet.load(path).atoms, src.atoms)
+
+def test_loads_pre_alignment_archive_by_signature(mols, tmp_path):
+    src = ShapeSet.from_rdkit(mols[:1])
+    arrays = {
+        "atoms": src.atoms,
+        "offsets": src.offsets,
+        "self_overlap": src.self_overlap,
+        "features": src.features,
+        "feature_offsets": src.feature_offsets,
+        "self_color": src.self_color,
+        "frame": src.frame,
+        "mol_index": src.mol_index,
+        "conf_id": src.conf_id,
+        "degenerate_axes": src.degenerate_axes,
+    }
+    path = tmp_path / "legacy.mrocs"
+    with path.open("wb") as f:
+        np.savez(
+            f, format_magic=np.frombuffer(b"MROCS001", dtype=np.uint8),
+            format_version=np.array([1], dtype=np.uint32), **arrays,
+        )
+    loaded = ShapeSet.load(path)
+    for name, values in arrays.items():
+        np.testing.assert_array_equal(getattr(loaded, name), values)
     with pytest.raises(ValueError, match="mmap requires"):
         ShapeSet.load(path, mmap=True)
 

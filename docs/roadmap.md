@@ -39,7 +39,7 @@ Items 1 to 7 are complete on `main` (`PR #1` to `PR #9`, `PR #13` to `PR #15`).
 
 Extend the `ShapeSet` storage format and scoring surface so large persisted databases are self-contained, zero-copy capable on Apple Silicon, and ready for richer color models.
 
-- [x] **Versioned, 16 KB-aligned `.mrocs` files.** Save aligned arrays, load read-only mapped host views, and read legacy `.npz` archives. The directory reserves optional section IDs for color force-field descriptors and per-atom and per-feature weights and radii. [ShapeSet file format](design.md#shapeset-file-format)
+- [x] **Versioned, 16 KB-aligned `.mrocs` files.** Save aligned arrays, load read-only mapped host views, and read legacy `.npz` archives. The directory reserves section IDs for color force-field descriptors and per-atom and per-feature weights and radii. [ShapeSet file format](design.md#shapeset-file-format)
 - [x] **Molecule metadata in `ShapeSet`.** Save optional names and identifiers in `molecule_names`, keyed by `mol_index`, and retain them when selecting or reindexing conformers.
 - [x] **Extended metrics and SDF export.** Expose `color_overlap`, the shape, color, and combo variants of RefTversky and FitTversky, ScaledColor, and weighted Tanimoto combos on both score result types. Export aligned conformers and score properties with `write_aligned_sdf`.
 

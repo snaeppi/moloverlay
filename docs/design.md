@@ -80,7 +80,7 @@ The GPU copy of atoms, features, offsets, `ConformerMeta` structs (including ine
 
 `scaled_color` divides color overlap by the query's self-color. A zero denominator gives a score of zero for all color ratios. Tversky and ScaledColor can exceed 1. `weighted_combo(w_shape, w_color)` weights the shape and color Tanimoto scores, and `best_per_molecule` accepts those weights when `by="combo"`. It also accepts the Tversky and ScaledColor property names as ranking metrics.
 
-`write_aligned_sdf(path, molecules, database, scores)` writes transformed copies of the source conformers. It uses `mol_index` to look up molecules and `conf_id` to select their conformers. The output includes the Tanimoto, overlap, Tversky, and ScaledColor values as SD properties.
+`write_aligned_sdf(path, molecules, database, scores)` writes transformed copies of the source conformers. It uses `mol_index` to look up molecules, checks their heavy-atom counts against the database, and uses `conf_id` to select their conformers. The output includes the Tanimoto, overlap, Tversky, and ScaledColor values as SD properties.
 
 RDKit stays at the Python boundary for molecule input, transforms, and SDF export. Canonicalization (`eigen_sym3` via Householder tridiagonalization and implicit Wilkinson QR matching Eigen3), `degenerate_axes`, `prepare_conformers`, `gather_rows`, and `argmax_by_group` run in GIL-free C++ inside `_core.mm`, while `self_overlap` and `self_color` compute on the Metal GPU when constructing `Shapes`. The C++ extension sees only NumPy arrays and never links RDKit.
 
@@ -92,7 +92,9 @@ Version 1 of the binary format uses little-endian fields and C-order array paylo
 
 Required section IDs 1 through 10 follow the array order in the ShapeSet table. Each array's row count follows from the payload size and the dtype and row dimensions in that table. Each boolean occupies one byte.
 
-Section IDs with the high bit set are optional. Readers skip optional IDs they do not recognize. ID `0x80000001` holds molecule names as UTF-8 JSON `[mol_index, name]` pairs. IDs `0x80000002` through `0x80000006` are reserved, in order, for a color force-field descriptor, atom weights, atom radii, feature weights, and feature radii.
+Readers skip unknown section IDs with the high bit set. ID `0x80000001` holds molecule names as UTF-8 JSON `[mol_index, name]` pairs.
+
+IDs 11 through 15 are reserved for a color force-field descriptor, atom weights, atom radii, feature weights, and feature radii, in that order. These sections can be absent. A reader must understand each section that is present because it can affect scores.
 
 ## GPU mapping
 

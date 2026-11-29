@@ -65,6 +65,8 @@ def test_aligned_sdf_preserves_destination_on_invalid_input(mols, tmp_path):
     scores = overlay(database[0], database)
     with pytest.raises(ValueError, match="missing molecule for mol_index 1"):
         write_aligned_sdf(path, {0: mols[0]}, database, scores)
+    with pytest.raises(ValueError, match="heavy-atom count for mol_index 0"):
+        write_aligned_sdf(path, mols[1::-1], database, scores.best_per_molecule(database))
     assert path.read_text() == "existing"
 
     write_aligned_sdf(path, {0: mols[0]}, database, scores, indices=[0])
