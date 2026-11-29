@@ -81,39 +81,38 @@ def _write_binary(f: BinaryIO, arrays: dict[str, np.ndarray]) -> None:
     f.truncate(pos)
 
 
-def load_archive(path: Path, *, mmap: bool) -> dict[str, np.ndarray]:
-    with path.open("rb") as f:
-        magic = f.read(len(_MAGIC))
-        f.seek(0)
-        if magic == _MAGIC:
-            return _read_binary(f, mmap=mmap)
-        if not zipfile.is_zipfile(f):
-            raise ValueError(f"corrupt ShapeSet archive: {path}")
-        if mmap:
-            raise ValueError("mmap requires an aligned .mrocs archive")
-        f.seek(0)
-        try:
-            with np.load(f, allow_pickle=False) as archive:
-                missing = {"format_magic", "format_version"} - set(archive.files)
-                if missing:
-                    raise ValueError(f"ShapeSet archive missing fields: {sorted(missing)}")
-                magic = archive["format_magic"]
-                if magic.dtype != np.uint8 or not np.array_equal(magic, _LEGACY_MAGIC):
-                    raise ValueError("invalid ShapeSet archive magic")
-                version = archive["format_version"]
-                if (
-                    version.shape != (1,)
-                    or not np.issubdtype(version.dtype, np.integer)
-                    or int(version[0]) != 1
-                ):
-                    raise ValueError(f"unsupported ShapeSet archive version: {version!r}")
-                return {
-                    name: archive[name]
-                    for name, _, _ in _ARRAYS.values()
-                    if name in archive.files
-                }
-        except (zipfile.BadZipFile, EOFError) as exc:
-            raise ValueError(f"corrupt ShapeSet archive: {path}") from exc
+def load_archive(f: BinaryIO, *, mmap: bool) -> tuple[dict[str, np.ndarray], dict[str, int]]:
+    magic = f.read(len(_MAGIC))
+    f.seek(0)
+    if magic == _MAGIC:
+        return _read_binary(f, mmap=mmap)
+    if not zipfile.is_zipfile(f):
+        raise ValueError(f"corrupt ShapeSet archive: {f.name}")
+    if mmap:
+        raise ValueError("mmap requires an aligned .mrocs archive")
+    f.seek(0)
+    try:
+        with np.load(f, allow_pickle=False) as archive:
+            missing = {"format_magic", "format_version"} - set(archive.files)
+            if missing:
+                raise ValueError(f"ShapeSet archive missing fields: {sorted(missing)}")
+            magic = archive["format_magic"]
+            if magic.dtype != np.uint8 or not np.array_equal(magic, _LEGACY_MAGIC):
+                raise ValueError("invalid ShapeSet archive magic")
+            version = archive["format_version"]
+            if (
+                version.shape != (1,)
+                or not np.issubdtype(version.dtype, np.integer)
+                or int(version[0]) != 1
+            ):
+                raise ValueError(f"unsupported ShapeSet archive version: {version!r}")
+            return {
+                name: archive[name]
+                for name, _, _ in _ARRAYS.values()
+                if name in archive.files
+            }, {}
+    except (zipfile.BadZipFile, EOFError) as exc:
+        raise ValueError(f"corrupt ShapeSet archive: {f.name}") from exc
 
 
 def encode_names(names: Mapping[int, str]) -> np.ndarray:
@@ -141,7 +140,7 @@ def decode_names(array: np.ndarray) -> dict[int, str]:
         raise ValueError("invalid molecule_names section") from exc
 
 
-def _read_binary(f: BinaryIO, *, mmap: bool) -> dict[str, np.ndarray]:
+def _read_binary(f: BinaryIO, *, mmap: bool) -> tuple[dict[str, np.ndarray], dict[str, int]]:
     header = f.read(_HEADER.size)
     if len(header) != _HEADER.size:
         raise ValueError("truncated ShapeSet header")
@@ -183,4 +182,5 @@ def _read_binary(f: BinaryIO, *, mmap: bool) -> dict[str, np.ndarray]:
         else:
             f.seek(offset)
             arrays[name] = np.fromfile(f, dtype=dtype, count=length // dtype.itemsize).reshape(shape)
-    return arrays
+    mapped_offsets = {name: offset for name, _, _, offset, _ in sections} if mmap else {}
+    return arrays, mapped_offsets
