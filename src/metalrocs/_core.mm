@@ -708,7 +708,7 @@ class Shapes {
     return arr;
   }
 
-  std::tuple<FloatArray, FloatArray, FloatArray> score(const Shapes &query) const {
+  std::tuple<FloatArray, FloatArray, FloatArray, FloatArray> score(const Shapes &query) const {
     size_t max_items = static_cast<size_t>(gpu().device.maxBufferLength) / sizeof(float);
     if (count_ > 0 && query.count_ > max_items / count_)
       throw std::invalid_argument("batch score buffer exceeds Metal maxBufferLength");
@@ -716,6 +716,7 @@ class Shapes {
     id<MTLBuffer> out_shape = buffer(total * sizeof(float));
     id<MTLBuffer> out_color = buffer(total * sizeof(float));
     id<MTLBuffer> out_overlap = buffer(total * sizeof(float));
+    id<MTLBuffer> out_color_overlap = buffer(total * sizeof(float));
     uint32_t n_db = static_cast<uint32_t>(count_);
     run(^(id<MTLComputeCommandEncoder> encoder) {
       [encoder setBuffer:query.atoms_ offset:0 atIndex:0];
@@ -732,16 +733,18 @@ class Shapes {
       [encoder setBuffer:out_color offset:0 atIndex:11];
       [encoder setBuffer:out_overlap offset:0 atIndex:12];
       [encoder setBytes:&n_db length:sizeof(n_db) atIndex:13];
+      [encoder setBuffer:out_color_overlap offset:0 atIndex:14];
       dispatch_simdgroups(encoder, gpu().score_pair, count_, query.count_);
     });
     return {to_numpy(out_shape, {query.count_, count_}),
             to_numpy(out_color, {query.count_, count_}),
-            to_numpy(out_overlap, {query.count_, count_})};
+            to_numpy(out_overlap, {query.count_, count_}),
+            to_numpy(out_color_overlap, {query.count_, count_})};
   }
 
-  std::tuple<FloatArray, FloatArray, FloatArray, nb::object, nb::object, nb::object> overlay(
-      const Shapes &query, float opt_param = 1.0f, bool scores_only = false,
-      bool collect_stats = false) const {
+  std::tuple<FloatArray, FloatArray, FloatArray, FloatArray, nb::object, nb::object, nb::object>
+  overlay(const Shapes &query, float opt_param = 1.0f, bool scores_only = false,
+          bool collect_stats = false) const {
     size_t item_bytes = scores_only ? sizeof(float) : sizeof(Pose3x4);
     size_t max_items = static_cast<size_t>(gpu().device.maxBufferLength) / item_bytes;
     if (count_ > 0 && query.count_ > max_items / count_)
@@ -754,6 +757,7 @@ class Shapes {
     id<MTLBuffer> out_shape = buffer(total * sizeof(float));
     id<MTLBuffer> out_color = buffer(total * sizeof(float));
     id<MTLBuffer> out_overlap = buffer(total * sizeof(float));
+    id<MTLBuffer> out_color_overlap = buffer(total * sizeof(float));
     id<MTLBuffer> out_pose = buffer(scores_only ? sizeof(Pose3x4) : total * sizeof(Pose3x4));
     id<MTLBuffer> out_evaluations =
         buffer(collect_stats ? total * sizeof(uint32_t) : sizeof(uint32_t));
@@ -780,6 +784,7 @@ class Shapes {
       [encoder setBuffer:out_evaluations offset:0 atIndex:14];
       [encoder setBuffer:out_steps offset:0 atIndex:15];
       [encoder setBytes:&params length:sizeof(params) atIndex:16];
+      [encoder setBuffer:out_color_overlap offset:0 atIndex:17];
       dispatch_simdgroups(encoder, gpu().overlay, count_, query.count_);
     });
 
@@ -799,6 +804,7 @@ class Shapes {
     return {to_numpy(out_shape, {query.count_, count_}),
             to_numpy(out_color, {query.count_, count_}),
             to_numpy(out_overlap, {query.count_, count_}),
+            to_numpy(out_color_overlap, {query.count_, count_}),
             std::move(tr_obj),
             std::move(eval_obj),
             std::move(step_obj)};

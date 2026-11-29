@@ -193,6 +193,7 @@ kernel void score_pair(device const float4 *query_atoms [[buffer(0)]],
                        device float *out_color [[buffer(11)]],
                        device float *out_overlap [[buffer(12)]],
                        constant uint &n_db [[buffer(13)]],
+                       device float *out_color_overlap [[buffer(14)]],
                        uint2 gid [[thread_position_in_grid]],
                        uint lane [[thread_index_in_simdgroup]]) {
   uint k = gid.x / 32, q = gid.y;
@@ -216,6 +217,7 @@ kernel void score_pair(device const float4 *query_atoms [[buffer(0)]],
     out_shape[idx] = clamped_tanimoto(ov, qm.self_overlap + dm.self_overlap);
     out_color[idx] = clamped_tanimoto(cv, qm.self_color + dm.self_color);
     out_overlap[idx] = ov;
+    out_color_overlap[idx] = cv;
   }
 }
 
@@ -465,6 +467,7 @@ kernel void overlay(device const float4 *query_atoms [[buffer(0)]],
                     device uint *out_evaluations [[buffer(14)]],
                     device uint *out_steps [[buffer(15)]],
                     constant OverlayParams &params [[buffer(16)]],
+                    device float *out_color_overlap [[buffer(17)]],
                     uint2 gid [[thread_position_in_grid]],
                     uint lane [[thread_index_in_simdgroup]],
                     uint group [[simdgroup_index_in_threadgroup]]) {
@@ -559,6 +562,7 @@ kernel void overlay(device const float4 *query_atoms [[buffer(0)]],
     out_shape[idx] = clamped_tanimoto(best.overlap, sum_self);
     out_color[idx] = clamped_tanimoto(best_color, sum_color);
     out_overlap[idx] = best.overlap;
+    out_color_overlap[idx] = best_color;
     if (params.write_transform != 0u) {
       out_pose[idx] = best_p;
     }

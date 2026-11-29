@@ -1,16 +1,106 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Literal
+from dataclasses import dataclass, field
+from math import isfinite
+from typing import Literal, get_args
 
 import numpy as np
 
 from metalrocs import _core
 from metalrocs._shapeset import ShapeSet, _as_float64_array
 
+_RankingMetric = Literal[
+    "combo", "shape", "color",
+    "ref_tversky", "ref_color_tversky", "ref_tversky_combo",
+    "fit_tversky", "fit_color_tversky", "fit_tversky_combo",
+    "scaled_color",
+]
+
 
 @dataclass(frozen=True)
-class MoleculeScores:
+class _SelfOverlaps:
+    ref_shape: np.ndarray
+    ref_color: np.ndarray
+    fit_shape: np.ndarray
+    fit_color: np.ndarray
+
+
+class _Similarity:
+    shape_tanimoto: np.ndarray
+    color_tanimoto: np.ndarray
+    overlap: np.ndarray
+    color_overlap: np.ndarray | None
+    _self_overlaps: _SelfOverlaps | None
+
+    @property
+    def combo(self) -> np.ndarray:
+        return self.shape_tanimoto + self.color_tanimoto
+
+    def weighted_combo(self, w_shape: float = 1.0, w_color: float = 1.0) -> np.ndarray:
+        """Return the weighted sum of shape and color Tanimoto."""
+        shape, color = float(w_shape), float(w_color)
+        if not (isfinite(shape) and isfinite(color)):
+            raise ValueError("combo weights must be finite")
+        if shape == color == 1.0:
+            return self.combo
+        return shape * self.shape_tanimoto + color * self.color_tanimoto
+
+    def _volumes(self) -> _SelfOverlaps:
+        if self._self_overlaps is None:
+            raise ValueError("Tversky and ScaledColor require scores from score or overlay")
+        return self._self_overlaps
+
+    def _shape_tversky(self, ref_weight: float, fit_weight: float) -> np.ndarray:
+        v = self._volumes()
+        return _divide_overlap(self.overlap, ref_weight * v.ref_shape + fit_weight * v.fit_shape)
+
+    def _color_tversky(self, ref_weight: float, fit_weight: float) -> np.ndarray:
+        v = self._volumes()
+        return self._color_ratio(ref_weight * v.ref_color + fit_weight * v.fit_color)
+
+    def _color_ratio(self, denominator: np.ndarray) -> np.ndarray:
+        if self.color_overlap is None:
+            raise ValueError("color overlap is unavailable")
+        return _divide_overlap(self.color_overlap, denominator)
+
+    @property
+    def ref_tversky(self) -> np.ndarray:
+        """Shape overlap weighted 0.95 toward the query's self-overlap."""
+        return self._shape_tversky(0.95, 0.05)
+
+    @property
+    def fit_tversky(self) -> np.ndarray:
+        """Shape overlap weighted 0.95 toward the fit's self-overlap."""
+        return self._shape_tversky(0.05, 0.95)
+
+    @property
+    def ref_color_tversky(self) -> np.ndarray:
+        return self._color_tversky(0.95, 0.05)
+
+    @property
+    def fit_color_tversky(self) -> np.ndarray:
+        return self._color_tversky(0.05, 0.95)
+
+    @property
+    def ref_tversky_combo(self) -> np.ndarray:
+        return self.ref_tversky + self.ref_color_tversky
+
+    @property
+    def fit_tversky_combo(self) -> np.ndarray:
+        return self.fit_tversky + self.fit_color_tversky
+
+    @property
+    def scaled_color(self) -> np.ndarray:
+        """Color overlap divided by the query's self-color, or zero without query features."""
+        return self._color_ratio(self._volumes().ref_color)
+
+
+def _divide_overlap(overlap: np.ndarray, denominator: np.ndarray) -> np.ndarray:
+    return np.divide(overlap, denominator, out=np.zeros_like(overlap), where=denominator > 0)
+
+
+@dataclass(frozen=True)
+class MoleculeScores(_Similarity):
     """Best-conformer scores per unique molecule in ``database.mol_index``."""
 
     mol_index: np.ndarray
@@ -20,22 +110,21 @@ class MoleculeScores:
     color_tanimoto: np.ndarray
     overlap: np.ndarray
     transform: np.ndarray | None
-
-    @property
-    def combo(self) -> np.ndarray:
-        return self.shape_tanimoto + self.color_tanimoto
+    color_overlap: np.ndarray | None = field(default=None, kw_only=True)
+    _self_overlaps: _SelfOverlaps | None = field(default=None, kw_only=True, repr=False)
 
 
 @dataclass(frozen=True)
-class Scores:
+class Scores(_Similarity):
     """Scored rows for a database against one query or a query batch.
 
     For single-query calls, arrays have leading shape ``(N,)``; for batch
     calls, arrays have leading shape ``(Q, N)``. ``transform`` maps each
     database conformer from its input coordinates onto the query's input
     coordinates at the scored pose, or is ``None`` when ``scores_only=True``.
-    ``color_tanimoto`` is the color Tanimoto at that pose, and 0 when the two
-    conformers share no feature type.
+    ``color_tanimoto`` and raw ``color_overlap`` are both zero when the two
+    conformers share no feature type. Tversky and ScaledColor use the raw
+    overlaps at the scored pose and can exceed 1.
     """
 
     shape_tanimoto: np.ndarray
@@ -43,26 +132,29 @@ class Scores:
     overlap: np.ndarray
     transform: np.ndarray | None
 
-    @property
-    def combo(self) -> np.ndarray:
-        return self.shape_tanimoto + self.color_tanimoto
+    color_overlap: np.ndarray | None = field(default=None, kw_only=True)
+    _self_overlaps: _SelfOverlaps | None = field(default=None, kw_only=True, repr=False)
 
     def best_per_molecule(
-        self, database: ShapeSet, *, by: Literal["combo", "shape", "color"] = "combo"
+        self,
+        database: ShapeSet,
+        *,
+        by: _RankingMetric = "combo",
+        w_shape: float = 1.0,
+        w_color: float = 1.0,
     ) -> MoleculeScores:
-        """Reduce conformer scores to the best conformer per molecule in ``database``."""
+        """Keep the best conformer per molecule. Weights apply when ``by="combo"``."""
         if len(database) != self.shape_tanimoto.shape[-1]:
             raise ValueError(
                 f"database length ({len(database)}) does not match scores length ({self.shape_tanimoto.shape[-1]})"
             )
-        metrics = {
-            "combo": self.combo,
-            "shape": self.shape_tanimoto,
-            "color": self.color_tanimoto,
-        }
-        if by not in metrics:
-            raise ValueError(f"by must be 'combo', 'shape', or 'color', got {by!r}")
-        metric = metrics[by]
+        if by not in get_args(_RankingMetric):
+            raise ValueError(f"unknown ranking metric {by!r}; expected one of {get_args(_RankingMetric)}")
+        if by == "combo":
+            metric = self.weighted_combo(w_shape, w_color)
+        else:
+            aliases = {"shape": "shape_tanimoto", "color": "color_tanimoto"}
+            metric = getattr(self, aliases.get(by, by))
         is_1d = self.shape_tanimoto.ndim == 1
         metric_2d = np.ascontiguousarray(metric[None, :] if is_1d else metric, dtype=np.float32)
         unique_mols, inv = np.unique(database.mol_index, return_inverse=True)
@@ -72,6 +164,11 @@ class Scores:
 
         conf_idx = best_conf_2d[0] if is_1d else best_conf_2d
         sel = conf_idx if is_1d else (np.arange(self.shape_tanimoto.shape[0])[:, None], conf_idx)
+        v = self._self_overlaps
+        volumes = (
+            None if v is None
+            else _SelfOverlaps(v.ref_shape, v.ref_color, v.fit_shape[conf_idx], v.fit_color[conf_idx])
+        )
         return MoleculeScores(
             mol_index=np.ascontiguousarray(unique_mols, dtype=np.int32),
             conf_index=conf_idx,
@@ -80,6 +177,8 @@ class Scores:
             color_tanimoto=self.color_tanimoto[sel],
             overlap=self.overlap[sel],
             transform=None if self.transform is None else self.transform[sel],
+            color_overlap=None if self.color_overlap is None else self.color_overlap[sel],
+            _self_overlaps=volumes,
         )
 
 
@@ -93,7 +192,7 @@ def score_batch(
     queries: ShapeSet, database: ShapeSet, *, scores_only: bool = False
 ) -> Scores:
     """Score every ``(query, database)`` conformer pair where each sits, returning shape ``(Q, N)``."""
-    shape, color, overlap = database._gpu.score(queries._gpu)
+    shape, color, overlap, color_overlap = database._gpu.score(queries._gpu)
     transform = (
         None
         if scores_only
@@ -106,6 +205,8 @@ def score_batch(
         color_tanimoto=color,
         overlap=overlap,
         transform=transform,
+        color_overlap=color_overlap,
+        _self_overlaps=_batch_self_overlaps(queries, database),
     )
 
 
@@ -138,7 +239,7 @@ def overlay_batch(
     Pass ``scores_only=True`` to omit allocating and computing ``(Q, N, 4, 4)`` transforms.
     """
     opt = _check_opt_param(opt_param)
-    shape, color, overlap, transform, _, _ = database._gpu.overlay(
+    shape, color, overlap, color_overlap, transform, _, _ = database._gpu.overlay(
         queries._gpu, opt, scores_only, False
     )
     return Scores(
@@ -146,6 +247,8 @@ def overlay_batch(
         color_tanimoto=color,
         overlap=overlap,
         transform=transform,
+        color_overlap=color_overlap,
+        _self_overlaps=_batch_self_overlaps(queries, database),
     )
 
 
@@ -156,7 +259,7 @@ def _search(query: ShapeSet, database: ShapeSet, *, opt_param: float = 1.0) -> t
 
 def _search_batch(queries: ShapeSet, database: ShapeSet, *, opt_param: float = 1.0) -> tuple:
     opt = _check_opt_param(opt_param)
-    _, color, overlap, transform, evaluations, steps = database._gpu.overlay(
+    _, color, overlap, _, transform, evaluations, steps = database._gpu.overlay(
         queries._gpu, opt, False, True
     )
     return overlap, color, transform, evaluations, steps
@@ -182,11 +285,21 @@ def _check_query(query: ShapeSet) -> None:
 
 
 def _first(scores: Scores) -> Scores:
+    v = scores._volumes()
     return Scores(
         shape_tanimoto=scores.shape_tanimoto[0],
         color_tanimoto=scores.color_tanimoto[0],
         overlap=scores.overlap[0],
         transform=None if scores.transform is None else scores.transform[0],
+        color_overlap=None if scores.color_overlap is None else scores.color_overlap[0],
+        _self_overlaps=_SelfOverlaps(v.ref_shape[0], v.ref_color[0], v.fit_shape, v.fit_color),
+    )
+
+
+def _batch_self_overlaps(queries: ShapeSet, database: ShapeSet) -> _SelfOverlaps:
+    return _SelfOverlaps(
+        queries.self_overlap[:, None], queries.self_color[:, None],
+        database.self_overlap, database.self_color,
     )
 
 
