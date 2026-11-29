@@ -500,12 +500,9 @@ id<MTLBuffer> upload(const void *data, size_t bytes) {
 
 template <typename T = float>
 Array<T> to_numpy(id<MTLBuffer> buffer, std::initializer_list<size_t> shape) {
-  size_t size = 1;
-  for (size_t s : shape) size *= s;
-  T *data = nullptr;
-  Array<T> out = alloc_array(shape, data);
-  std::memcpy(data, buffer.contents, size * sizeof(T));
-  return out;
+  nb::capsule owner((__bridge void *)buffer, [](void *p) noexcept { CFRelease(p); });
+  CFRetain((__bridge CFTypeRef)buffer);
+  return Array<T>(buffer.contents, shape, owner);
 }
 
 void dispatch_simdgroups(id<MTLComputeCommandEncoder> encoder, id<MTLComputePipelineState> state,
