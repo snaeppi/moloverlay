@@ -12,13 +12,16 @@ inline float pubchem_exp(float x) {
   return exp(x * (1.0f + x * (-1.0f / 2048.0f + x * (1.0f / 3145728.0f - x / 4294967296.0f))));
 }
 
+inline float pair_value(float d2, float s, float inv_s, float gamma) {
+  float v = (kP2 * M_PI_F * sqrt(M_PI_F)) * inv_s * rsqrt(s) * pubchem_exp(-gamma * d2);
+  return d2 < kCutoff2 ? v : 0.0f;
+}
+
 inline float pair_overlap(float4 a, float4 b) {
   float3 d = a.xyz - b.xyz;
-  float d2 = dot(d, d);
   float s = a.w + b.w;
-  float c = M_PI_F / s;
-  float v = kP2 * c * sqrt(c) * pubchem_exp(-a.w * b.w / s * d2);
-  return d2 < kCutoff2 ? v : 0.0f;
+  float inv_s = 1.0f / s;
+  return pair_value(dot(d, d), s, inv_s, a.w * b.w * inv_s);
 }
 
 // Color features carry their type in w and overlap only features of the same type.
@@ -301,9 +304,13 @@ inline Overlap overlap_gradient(device const float4 *query, uint n_query,
     float3 pull = 0.0f;
     for (uint j = g; j < n_query; j += lanes.groups) {
       float4 b = query[j];
-      float v = pair_overlap(a, b);
+      float3 d = a.xyz - b.xyz;
+      float s = a.w + b.w;
+      float inv_s = 1.0f / s;
+      float gamma = a.w * b.w * inv_s;
+      float v = pair_value(dot(d, d), s, inv_s, gamma);
       value += v;
-      pull += (b.xyz - a.xyz) * (-2.0f * a.w * b.w / (a.w + b.w) * v);
+      pull += d * (2.0f * gamma * v);
     }
     dq += 2.0f * cross(a.xyz, pull);
     dt += pull;
