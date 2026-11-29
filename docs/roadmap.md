@@ -96,21 +96,18 @@ Run on an idle GPU with repeatable thermals. Keep kernel micro-tuning behind cle
 
 Make `metal-rocs` easy to understand, verify, reproduce, and install.
 
-- **Benchmarks guide (`benchmarks/README.md`).** Document every script (`run.py`, `enrichment.py`, `conformers.py`, `peak_fp32.swift`, `data/select_nci.py`), fairness and methodology choices (interleaved runs, `PrepareConformer` accounting, quiet-GPU requirements, caching, tie-safe enrichment), a results changelog/index mapping `benchmarks/results/*` to commits and chips, and a copy-paste workflow for contributing benchmarks from other Apple Silicon chips (M1 to M4/M5 Base/Pro/Max/Ultra).
-- **Reproducible benchmark plots (`benchmarks/plot.py`).** Generate SVG/PNG figures directly from the JSON reports (supporting GitHub light and dark themes):
-  - Throughput comparison (RDKit 1-core, RDKit multi-core end-to-end and align-only estimate, `metal-rocs` standard and 1M tiled, with min-max range markers).
-  - DUD-E enrichment parity (paired ROC-AUC, BEDROC(20), and EF1% against RDKit) and pairwise score parity / residual histogram.
-  - GPU size-scaling and bottleneck breakdown (`overlays/s` and lane utilization by heavy-atom bucket; `ns/evaluation` vs `pair steps/evaluation` linear fit).
-  - Optimization progression across commits and Apple Silicon tiers.
-- **README polish.** Add a 3D molecular overlay hero graphic (crystal query + aligned hit with pharmacophore spheres), embed the throughput and DUD-E parity plots, and add an Install section, API-at-a-glance table, and a concise `apply_transform` snippet.
-- **User-facing documentation (`docs/`).** Keep [design.md](design.md) as the architecture and algorithm engineering reference, and add user guides:
-  - Getting Started and Cookbook (SDF screening, per-molecule aggregation, multi-query batching, scoring docked poses, aligned SDF export, Jupyter `py3Dmol` visualization).
-  - Coordinate and `4x4` transform convention reference (including `SO(3)` proper-rotation chirality preservation and how `frame` relates to `transform`).
-  - Comparison and FAQ covering RDKit `rdShapeAlign`, OpenEye FastROCS, ROSHAMBO / ROSHAMBO2, and Shape-It.
-- **Expanded virtual screening validation.** All 8 DUD-E diverse targets now run with zero subsampling, and `benchmarks/enrichment.py --opt-params` ablates `opt_param` against default RDKit. See the [8-target report](../benchmarks/results/2026-11-29-dude-enrichment.md). Remaining:
-  - [ ] LIT-PCBA benchmarks.
-  - [ ] Ablate Mills-Dean color features and exclusion volumes once Track B lands them.
-- **Packaging and ecosystem.** Generate `_core.pyi` type stubs via nanobind, publish wheels and sdists to PyPI, and add a `conda-forge` feedstock for conda/mamba/pixi users.
+- [x] **Benchmark guide and results index.** The [guide](../benchmarks/README.md) covers the scripts, measurement methodology, commit and chip provenance, and how to contribute results from another Apple Silicon Mac.
+- [x] **Reproducible benchmark figures.** The [figure generator](../benchmarks/plot.py) uses JSON reports to render throughput, DUD-E enrichment and residuals, GPU size scaling and evaluation cost, and progression by commit and chip in light and dark SVG or PNG.
+- [x] **README.** The [project overview](../README.md) shows an aligned molecular overlay, benchmark plots, installation, and the public Python API.
+- [x] **User documentation.** See [Getting started](getting-started.md), the [Cookbook](cookbook.md), [Coordinates and transforms](coordinates.md), and the [Comparison and FAQ](comparison.md).
+- **Expanded virtual screening validation**
+  - [x] Run all eight DUD-E diverse targets with zero subsampling and ablate `opt_param` against default RDKit. [Eight-target report](../benchmarks/results/2026-11-29-dude-enrichment.md)
+  - [ ] Benchmark LIT-PCBA.
+  - [ ] Ablate Mills-Dean color features and exclusion volumes after Track B lands them.
+- **Packaging and ecosystem**
+  - [x] Generate `_core.pyi` using nanobind and verify that wheels include it (PR #17).
+  - [ ] Publish wheels and source distributions to PyPI.
+  - [ ] Add a conda-forge feedstock.
 
 ## Deferred
 
