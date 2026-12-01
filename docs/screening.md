@@ -27,7 +27,7 @@ metalrocs screen query.sdf shards/*.mrocs --top-k 25 --csv hits.csv
 
 Use one `--source` for shards prepared from the same library. For shards from separate inputs, repeat `--source` in archive order. Pass `--group-by _Name` or `--group-by PROPERTY` on SDF inputs to group conformers under one molecule index. In single-archive preparation all matching records share an index; with `--shard-size`, matching retained records must be consecutive to stay in one molecule index and shard (with `--skip-invalid`, skipped records do not split a group). Use `--no-mmap` to include legacy `.npz` archives.
 
-`metalrocs prepare` uses the default PubChem Gaussian and color settings and supports `--group-by` for SDF inputs. `metalrocs screen` reads `ShapeSet` queries using the same defaults for SDF or CXSMILES input. For `ShapeQuery`, custom force fields, receptor exclusions, or exact Gaussian mode, use `overlay` or `overlay_shards` in Python; CLI and `screen` integration are tracked in [Stage 1 of the roadmap](roadmap.md#stage-1-track-b-and-track-c-integration-and-screening-ergonomics).
+`metalrocs prepare` accepts `--force-field mills-dean` or a custom JSON file path, `--gaussian exact`, and `--group-by`. `metalrocs screen` loads `.sq` `ShapeQuery` files directly, automatically matches the database `force_field` and `gaussian` mode when preparing SDF or CXSMILES queries, and exposes `--starts`, `--clash-weight`, `--w-shape`, `--w-color`, `--rrf-k`, `--max-preiters`, and `--max-postiters`. When the query carries pocket exclusions, `clash_overlap` is written to the CSV, Parquet, and aligned SDF outputs.
 
 ## Rank and compare conformers in Python
 
@@ -62,20 +62,20 @@ for query_rows, neighbors, scores in knn(database, 10, by="shape"):
 
 ## Query a resident library over HTTP
 
-Start the server with one prepared archive. It loads the library once and handles one request at a time. It listens on loopback by default. Use `--host` to specify a LAN address.
+Start the server with one prepared archive or multiple shards. It serves requests concurrently while serializing GPU work so `GET /health` responds without waiting for active screens. It listens on loopback by default. Use `--host` to specify a LAN address.
 
 ```sh
 metalrocs serve library.mrocs --port 8765
 ```
 
-Send SDF contents in a JSON request. The server accepts up to 32 query records and a 1 MiB request body. Set `top_k` from 1 to 1,000.
+Send SDF contents or a base64-encoded `.sq` query in a JSON request. The server accepts up to 32 SDF query records and a 1 MiB request body. Set `top_k` from 1 to 1,000.
 
 ```sh
 python -c 'import json; from pathlib import Path; print(json.dumps({"sdf": Path("query.sdf").read_text(), "top_k": 10}))' \
 	| curl --json @- http://127.0.0.1:8765/screen
 ```
 
-The response has a `hits` array in rank order. Use `by`, `fusion`, `opt_param`, and `per_molecule` as in Python. Request `"transforms": true` for the 4×4 transform on each hit. `GET /health` returns the resident conformer count.
+The response has a `hits` array in rank order. Use `by`, `fusion`, `rrf_k`, `opt_param`, `w_shape`, `w_color`, `starts`, `clash_weight`, `max_preiters`, `max_postiters`, and `per_molecule` as in Python. Pass `exclusions` as a JSON list of `[x, y, z, radius, weight]` rows with a single SDF query; `exclusions` cannot be combined with `sq`. Request `"transforms": true` for the 4×4 transform on each hit. `GET /health` returns the total conformer count.
 
 ## Inspect aligned hits
 

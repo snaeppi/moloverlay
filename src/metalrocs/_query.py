@@ -5,6 +5,7 @@ from dataclasses import dataclass, field, replace
 from operator import index
 from os import PathLike
 from pathlib import Path
+from typing import BinaryIO
 
 import numpy as np
 
@@ -188,11 +189,21 @@ class ShapeQuery:
     def load(cls, path: str | PathLike[str], *, mmap: bool = False) -> ShapeQuery:
         """Load a query saved by ``ShapeQuery.save``."""
         with Path(path).open("rb") as f:
-            arrays, mapped_sections = load_archive(f, mmap=mmap)
-            if "exclusions" not in arrays:
-                raise ValueError("archive holds a ShapeSet. Load it with ShapeSet.load")
-            exclusions = _checked_archive_array(arrays.pop("exclusions"), "exclusions", np.float64, (5,))
-            shape = ShapeSet._from_archive(arrays, f, mapped_sections)
+            return cls._load_file(f, mmap=mmap)
+
+    @classmethod
+    def _load_file(cls, f: BinaryIO, *, mmap: bool = False) -> ShapeQuery:
+        arrays, mapped_sections = load_archive(f, mmap=mmap)
+        return cls._from_archive(arrays, f, mapped_sections)
+
+    @classmethod
+    def _from_archive(
+        cls, arrays: dict[str, np.ndarray], f: BinaryIO, mapped_sections: dict[str, int],
+    ) -> ShapeQuery:
+        if "exclusions" not in arrays:
+            raise ValueError("archive holds a ShapeSet. Load it with ShapeSet.load")
+        exclusions = _checked_archive_array(arrays.pop("exclusions"), "exclusions", np.float64, (5,))
+        shape = ShapeSet._from_archive(arrays, f, mapped_sections)
         return cls(shape, exclusions if len(exclusions) else None)
 
 
