@@ -45,6 +45,8 @@ wheel.packages = ["src/metalrocs"]
 wheel.exclude = ["*.mm", "*.metal"]
 sdist.include = ["docs/pypi.md"]
 sdist.exclude = [
+  ".agents/**",
+  ".claude/**",
   ".gitignore",
   ".python-version",
   "assets/**",

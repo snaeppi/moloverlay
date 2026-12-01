@@ -31,7 +31,7 @@ echo "Verifying sdist contents and self-contained build..."
 tar -tzf "$SDIST" | grep -q "CMakeLists.txt"
 tar -tzf "$SDIST" | grep -q "src/metalrocs/kernels.metal"
 tar -tzf "$SDIST" | grep -q "src/metalrocs/py.typed"
-if tar -tzf "$SDIST" | grep -qE '(^|/)(tests|benchmarks|\.venv)/'; then
+if tar -tzf "$SDIST" | grep -qE '(^|/)(tests|benchmarks|\.venv|\.agents|\.claude)/'; then
   echo "ERROR: sdist contains excluded directory" >&2
   exit 1
 fi

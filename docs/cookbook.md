@@ -176,10 +176,10 @@ query = next(iter(Chem.SDMolSupplier("query.sdf", removeHs=False)))
 hit = next(iter(Chem.SDMolSupplier("hits.sdf", removeHs=False)))
 
 view = py3Dmol.view(width=640, height=420)
-view.addModel(Chem.MolToMolBlock(query), "mol")
-view.addModel(Chem.MolToMolBlock(hit), "mol")
+view.addModel(Chem.MolToMolBlock(query), "sdf")
+view.addModel(Chem.MolToMolBlock(hit), "sdf")
 view.setStyle({"model": 0}, {"stick": {"color": "#468bdb"}})
-view.setStyle({"model": 1}, {"stick": {"color": "#df7235"}})
+view.setStyle({"model": 1}, {"sphere": {"color": "#df7235", "scale": 0.24}})
 view.zoomTo()
 view.show()
 ```
