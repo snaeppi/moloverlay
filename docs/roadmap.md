@@ -2,15 +2,68 @@
 
 metal-rocs aims to be a full-featured, open-source alternative to OpenEye FastROCS on Apple Silicon.
 
-Work is organized into five parallel tracks rather than a strictly linear sequence. Hardware micro-optimization requires an idle GPU and repeatable thermals, so performance tuning (Track D) is decoupled from feature, algorithm, tooling, and documentation work (Tracks A, B, C, and E). New algorithms can land at baseline performance with oracle parity tests first and be tuned later on a quiet machine.
+Work is organized into five tracks and executed in stages separated by whether work requires an idle GPU. Hardware micro-optimization, regression checks, and published performance plots need an idle machine and repeatable thermals, so they are decoupled from feature, integration, scientific validation, tooling, and packaging work. New kernels and kernel refactors can land at baseline performance with oracle parity tests while the GPU is busy, then be A/B timed and tuned later on a quiet machine.
 
 | Track | Focus | Needs quiet GPU? | Main dependencies |
 | --- | --- | --- | --- |
-| [Track A](#track-a-data-format-metadata-and-scoring-metrics) | 16 KB-aligned `.mrocs` + `mmap`, molecule metadata, Tversky & `ScaledColor` | No | Provides optional schema fields for Track B weights and color models, plus Track C `mmap` |
-| [Track B](#track-b-search-algorithms-and-scientific-features) | `ShapeQuery`, color force fields, exclusion volumes, subshape, custom starts, electrostatics | No (baseline perf) | Complete major kernel-level changes before final Track D tuning |
-| [Track C](#track-c-large-scale-screening-cli-and-fastrocs-server) | Chunked `top_k`, `all_vs_all`, sharded `mmap`, CLI, persistent HTTP server | No | Builds on `scores_only` and Track A `.mrocs` format |
-| [Track D](#track-d-kernel-optimization-and-precision-modes) | Idle-GPU baselines, float32 kernel tuning, mixed precision, `half2`, async streaming | **Yes** | Runs opportunistically on an idle machine |
-| [Track E](#track-e-documentation-benchmarks-visuals-and-distribution) | `benchmarks/README.md`, plots, user docs, validation studies, PyPI/conda-forge | No | None; advances continuously alongside other tracks |
+| [Track A](#track-a-data-format-metadata-and-scoring-metrics) | 16 KB-aligned `.mrocs` + `mmap`, molecule metadata, Tversky & `ScaledColor` | No | Complete; provides schema fields for Track B and Track C `mmap` |
+| [Track B](#track-b-search-algorithms-and-scientific-features) | `ShapeQuery`, color force fields, exclusion volumes, subshape, custom starts, electrostatics | No (baseline perf) | Core features complete; follow-up helpers and optional color-gradient climb |
+| [Track C](#track-c-large-scale-screening-cli-and-fastrocs-server) | Chunked `top_k`, `all_vs_all`, sharded `mmap`, CLI, persistent HTTP server | No | Core features complete; follow-up Track B wiring and scale fixes |
+| [Track D](#track-d-kernel-optimization-and-precision-modes) | Idle-GPU baselines, float32 kernel tuning, function constants, precision decisions, async streaming | **Yes** (timing & tuning) | Runs opportunistically on an idle machine after major kernel changes |
+| [Track E](#track-e-documentation-benchmarks-visuals-and-distribution) | `benchmarks/README.md`, plots, user docs, validation studies, PyPI/conda-forge, CPU CI | Mixed (**Yes** for final timing runs & perf plots; No for validation & packaging) | Advances continuously alongside other tracks |
+
+## Planned order of work
+
+| Stage | Focus | Needs idle GPU? | Main deliverables |
+| --- | --- | --- | --- |
+| [Stage 1](#stage-1-track-b-and-track-c-integration-and-screening-ergonomics) | Track B and Track C integration & ergonomics | No | Wire `ShapeQuery`/Track B into `screen`, CLI, and `serve`; multi-conformer SDF grouping; `O(K)` aligned-SDF export; lift chunk clamp & speed up RRF |
+| [Stage 2](#stage-2-scientific-validation-kernel-prototypes-and-benchmark-tooling) | Scientific validation, new kernels & plot tooling | No | LIT-PCBA, Mills-Dean/exclusions/consensus/ESP ablations; correctness-tested kernel refactors & optional color-gradient climb; extended benchmark/plot scripts |
+| [Stage 3](#stage-3-idle-gpu-performance-audit-kernel-tuning-and-final-plots) | Idle-GPU perf audit, tuning & final docs plots | **Yes** | Post-Track B regression check, A/B tune function constants & exclusion lane split, `serve.py` scaling runs, clean headline reports & regenerated SVGs |
+| [Stage 4](#stage-4-packaging-hardening-pypi-conda-forge-and-cpu-ci) | Packaging portability, PyPI, conda-forge & CPU CI | No | Replace `#embed` via CMake, CPU-only GitHub Actions CI, publish wheels/sdist to PyPI, update repo install docs, submit conda-forge feedstock |
+| [Stage 5](#stage-5-multi-chip-profiling-and-architecture-tuning) | Multi-chip profiling & `kSimdGroups` tuning | **Yes** (+ M1–M3 hardware) | Collect M1/M2/M3 and M4 Max/Ultra `run.py` reports; parameterize `kSimdGroups` if profiling warrants it |
+
+### Stage 1: Track B and Track C integration and screening ergonomics
+
+*Not blocked on an idle GPU.* Track B (`PR #22`) and Track C (`PR #21`) landed in parallel, so unifying them first makes the Python, CLI, and server surfaces coherent before scientific validation and PyPI publication.
+
+- Wire `ShapeQuery`, `starts`, `clash_weight`, `max_preiters`, `max_postiters`, and `clash_overlap` into `screen`, `ScreenHit`, and `_core.Shapes._submit_overlay_range`.
+- Expose Track B options in `metalrocs` (`prepare` `--force-field`, `--gaussian`, `--group-by`; `screen` `.sq` query loading, automatic matching of database `force_field`/`gaussian` for SDF/CXSMILES queries, `--starts`, `--clash-weight`, `--w-shape`/`--w-color`, `--rrf-k`, iteration limits) and `serve` (multi-shard libraries, Track B query parameters, threaded HTTP handling with a GPU lock so `/health` does not block).
+- Add multi-conformer SDF grouping (`group_by="_Name"` or an SD property) in `ShapeSet.from_sdf`, `ShapeSet.iter_sdf`, and `metalrocs prepare` so multi-record SDFs keep each molecule's conformers under one `mol_index` and in the same shard.
+- Add RDKit-boundary workflow helpers: `ShapeQuery.with_receptor`, an RDKit partial-charge wrapper for `electrostatic_score`, and public `ColorForceField` JSON serialization.
+- Remove large-library CPU/dispatch bottlenecks: lift the 65,536-pair `_PAIR_BUDGET` clamp in `screen`, use `np.argpartition` in `_rank_scores` and `knn`, double-buffer `all_vs_all`, replace the linear `--source` scan on aligned-SDF export with an `O(K)` byte-offset index, and accelerate exact RRF beyond per-row Python/SQLite inserts.
+
+### Stage 2: Scientific validation, kernel prototypes, and benchmark tooling
+
+*Not blocked on an idle GPU.* Enrichment metrics and oracle parity checks are deterministic and do not depend on quiet GPU timings.
+
+- Run deterministic virtual screening studies (Track E): LIT-PCBA, Mills-Dean and receptor exclusion-volume ablations on DUD-E and LIT-PCBA, consensus query and electrostatic rescoring validation on aligned hits, and `gaussian="exact"` comparison against external engines.
+- Implement and oracle-test kernel work at baseline performance (Track B / Track D): split receptor exclusions across `lanes.groups` in `overlap_gradient`, add Metal `MTLFunctionConstantValues` pipeline specialization for `overlay` and `score_pair`, move per-fit transforms into `esp_score`, chunk or parallelize large `starts="atoms"|"features"` dispatches for GPU watchdog safety, and optionally prototype opt-in joint shape+color gradient optimization.
+- Prepare measurement and plotting scripts for Stage 3: add Track B and `screen` chunk-size cases to `benchmarks/track_d.py`, and extend `benchmarks/reports.py`, `benchmarks/index.py`, and `benchmarks/plot.py` to index and render resident HTTP scaling, Track B mode throughput, and LIT-PCBA/ablation figures (rendering the Stage 2 scientific figures immediately).
+
+### Stage 3: Idle-GPU performance audit, kernel tuning, and final plots
+
+*Blocked on an idle GPU.* Run opportunistically on a quiet machine with repeatable thermals.
+
+- Compare current `main` against pre-Track B `f707217` via `benchmarks/track_d.py` to check for default-search regressions and record baselines for weighted color, fragment starts, receptor exclusions, exact Gaussian, and `electrostatic_score`.
+- A/B test Stage 2 kernel optimizations (Metal function constants, exclusion-loop lane splitting, `screen` chunk sizes, and `MTLBinaryArchive` startup caching if shader compile time is material) and keep only verified wins.
+- Run `benchmarks/serve.py` across multiple library sizes (for example 100k, 1M, and 5M+ conformers) to record mapped startup, resident memory, and cold/warm HTTP screening latency.
+- Run clean post-Track B/C `benchmarks/run.py` (and DUD-E enrichment if kernels change) so `README.md` no longer cites pre-Track B `f707217` or `-dirty`, then regenerate `benchmarks/README.md` and all light/dark SVG figures.
+
+### Stage 4: Packaging hardening, PyPI, conda-forge, and CPU CI
+
+*Not blocked on an idle GPU.* If an idle-GPU window is not immediately available, PyPI publication for `0.1.0` can run right after Stage 1, with Stages 2 and 3 shipping in `0.2.0`.
+
+- Replace C23 `#embed "kernels.metal"` in `_core.mm` with a CMake-generated header to remove the Clang 19+ / Xcode 16.3+ build floor for source distributions and conda-forge `osx-arm64`.
+- Extend `scripts/build-wheels.sh` to verify `docs/pypi.md` in the sdist and run `twine check --strict`, and add a CPU-only GitHub Actions workflow (`benchmarks/index.py --check`, `benchmarks/enrichment.py --self-test`, `benchmarks/plot.py` determinism, and `_core.pyi` type checks).
+- Build Python 3.11–3.14 wheels and the source distribution, publish to PyPI following [docs/releasing.md](releasing.md), and update install commands in `README.md`, `docs/getting-started.md`, and `docs/screening.md` from GitHub URLs to PyPI.
+- Submit the conda-forge staged-recipes pull request targeting the published PyPI source distribution.
+
+### Stage 5: Multi-chip profiling and architecture tuning
+
+*Blocked on an idle GPU and additional Apple Silicon hardware.*
+
+- Collect `benchmarks/run.py` reports across M1, M2, M3, and M4 Max/Ultra machines.
+- Parameterize `kSimdGroups` via a Metal function constant if M1–M3 (`Apple7`/`Apple8`) profiling shows a different optimum from M4 Pro (`Apple9`).
 
 ## Completed milestones
 
@@ -53,6 +106,8 @@ Expand from RDKit `rdShapeAlign` parity to a full ROCS feature set. Implement ea
 - [x] **Custom and fragment starts.** Refine the input pose or user-supplied transforms. Seed additional starts at query atoms, features, or ring centers.
 - [x] **Exact Gaussian mode.** `gaussian="exact"` uses the full-range exponential for shape and color. The default uses the RDKit-compatible PubChem approximation and cutoff.
 - [x] **3D electrostatic rescoring.** `electrostatic_score` computes the signed ESP-Sim Gaussian Tanimoto for fixed poses using supplied partial charges.
+- [ ] **Workflow helpers (Stage 1 / Stage 2).** Add `ShapeQuery.with_receptor` for pocket extraction at the RDKit boundary, an RDKit partial-charge helper and GPU-side pose transforms for `electrostatic_score`, and public JSON serialization on `ColorForceField`.
+- [ ] **Joint shape and color gradient climb (Stage 2).** Add an opt-in search mode that includes the analytic color Gaussian gradient inside the line search, beyond RDKit's shape-gradient-only climb.
 
 [Track B recipes](cookbook.md#refine-a-pose-or-align-a-fragment) · [Scoring and search design](design.md#scoring-model)
 
@@ -65,10 +120,13 @@ Turn `metal-rocs` into a practical end-to-end virtual screening engine that take
 - [x] **Zero-copy `mmap` and sharded out-of-core libraries.** Bind the aligned atom, feature, and offset sections as Metal buffers when supported. Sharded screening overlaps submission and result collection using the same pipeline as `overlay_shards`.
 - [x] **CLI (`metalrocs`).** `prepare` converts 3D SDF and CXSMILES inputs into archives. `screen` writes CSV or Parquet score tables and aligned SDF hits.
 - [x] **Persistent HTTP server (`metalrocs serve`).** Keep one prepared library resident for local or LAN queries. View aligned hits in Jupyter with the cookbook recipe. Viewer macros and latency measurements are tracked in Track E. [Screening guide](screening.md)
+- [ ] **Track B integration in `screen`, CLI, and `serve` (Stage 1).** Support `ShapeQuery`, `starts`, `clash_weight`, `max_preiters`, `max_postiters`, and `clash_overlap` in `screen` and `_submit_overlay_range`; add `--force-field`, `--gaussian`, `.sq` queries, auto-matched query preparation, and Track B search flags to `metalrocs`; add sharded serving, Track B query parameters, and non-blocking `/health` (`ThreadingHTTPServer` with a GPU lock) to `metalrocs serve`.
+- [ ] **Multi-conformer SDF grouping (Stage 1).** Support `group_by` (`_Name` or an SD property) in `ShapeSet.from_sdf`, `ShapeSet.iter_sdf`, and `metalrocs prepare` so multi-record SDFs keep all conformers of a molecule under one `mol_index` and within the same shard.
+- [ ] **Large-library screening and export scalability (Stage 1).** Lift the 65,536-pair `_PAIR_BUDGET` clamp in `screen`, switch full `argsort` to `argpartition` in `_rank_scores` and `knn`, double-buffer `all_vs_all`, speed up exact RRF beyond per-row Python/SQLite inserts, and add an `O(K)` byte-offset index for `--source` aligned-SDF export.
 
 ## Track D: Kernel optimization and precision modes
 
-Run on an idle GPU with repeatable thermals. Keep kernel micro-tuning behind clean A/B measurements against `benchmarks/run.py` and the accuracy gates in [design.md](design.md#verification).
+Run timing comparisons and tuning on an idle GPU with repeatable thermals (Stage 3 / Stage 5); kernel implementations and oracle parity tests can be drafted beforehand (Stage 2). Keep kernel micro-tuning behind clean A/B measurements against `benchmarks/run.py` and the accuracy gates in [design.md](design.md#verification).
 
 - **Float32 kernel and GPU optimization.**
   - [x] Record an idle-GPU baseline for single-query and batched overlay with transforms, `scores_only=True`, and joint shape/color search. [M4 Pro Track D benchmark](../benchmarks/results/2026-11-29-track-d-m4pro.md)
@@ -78,7 +136,10 @@ Run on an idle GPU with repeatable thermals. Keep kernel micro-tuning behind cle
   - [x] Benchmark inner-loop unrolling. Four-way unrolling cut resident batch wall time by 0.9% with identical scores.
   - [x] Time the `half` 7-pose nudged start picker. The prototype saved less than 0.5% and increased the number of NCI score differences. The picker uses `float32`.
   - [x] Overlap shard loading and upload with GPU execution. `overlay_shards` uses two pending Metal command buffers and returns the same scores and transforms as resident overlay.
-  - [ ] Measure default search after the Track B kernel changes and record baselines for weighted color, fragment starts, and receptor exclusions.
+  - [ ] Measure default search after the Track B kernel changes against `f707217` and record baselines for weighted color, fragment starts, receptor exclusions, exact Gaussian, and `electrostatic_score` (Stage 2 harness; Stage 3 idle-GPU run).
+  - [ ] Specialize `overlay` and `score_pair` with Metal function constants (`MTLFunctionConstantValues`) so the default fast path skips Track B inner-loop branches (Stage 2 implementation; Stage 3 A/B timing).
+  - [ ] Split receptor exclusions across `lanes.groups` in `overlap_gradient` (instead of running only on `g == 0`) and chunk or parallelize large `starts="atoms"|"features"` dispatches for GPU watchdog safety (Stage 2 implementation; Stage 3 A/B timing).
+  - [ ] Tune `screen` chunk sizing on multi-query workloads and evaluate `MTLBinaryArchive` shader caching if cold-start Metal compilation is material for CLI/`serve` startup (Stage 3).
 - **Precision mode experiments.**
   - [x] Evaluate mixed precision for Cycle 0 with `float32` polishing, and half-precision gradient products with a `float32` objective. Both prototypes slowed the search and missed the RDKit accuracy bars. Search uses `float32`.
   - [x] Evaluate packed `half2` search on a quiet GPU and against DUD-E enrichment. The faster prototypes changed EF1% on two targets each, so the release keeps a single precision mode.
@@ -96,21 +157,23 @@ Make `metal-rocs` easy to understand, verify, reproduce, and install.
 - [x] **Track B recipes.** Document pose refinement, fragment starts, custom force fields, consensus queries, exclusions, and fixed-pose electrostatic rescoring. [Cookbook](cookbook.md#refine-a-pose-or-align-a-fragment)
 - [x] **Large-library screening guide.** Document sharded preparation, ranking and fusion, similarity blocks, CLI exports, and the resident HTTP API. [Screening guide](screening.md)
 - [x] **Desktop viewer macros.** Send 3D SDF queries from PyMOL and ChimeraX and open the aligned hits returned by the resident server. [Viewer commands](screening.md#inspect-aligned-hits)
-- [ ] **Large-library measurements.** Record mapped startup, resident memory, and HTTP screening latency at several library sizes on an idle GPU. [Resident HTTP benchmark](../benchmarks/README.md#resident-http-screening)
-- **Expanded virtual screening validation**
+- [ ] **Large-library measurements and new plots (Stage 2 tooling; Stage 3 idle-GPU runs).** Record mapped startup, resident memory, and HTTP screening latency at several library sizes on an idle GPU ([Resident HTTP benchmark](../benchmarks/README.md#resident-http-screening)), and extend `benchmarks/reports.py`, `index.py`, and `plot.py` to index and plot resident HTTP scaling, Track B throughput, and scientific ablations.
+- [ ] **Clean post-Track B/C headline reports (Stage 3).** Re-run `benchmarks/run.py` (and DUD-E enrichment if kernels change) on a clean commit and regenerate README figures so published results no longer cite pre-Track B `f707217` or `-dirty`.
+- **Expanded virtual screening validation (Stage 2; no idle GPU needed)**
   - [x] Run all eight DUD-E diverse targets with zero subsampling and ablate `opt_param` against default RDKit. [Eight-target report](../benchmarks/results/2026-11-29-dude-enrichment.md)
   - [ ] Benchmark LIT-PCBA.
   - [ ] Ablate Mills-Dean color features and exclusion volumes in virtual screening.
   - [ ] Validate consensus queries and electrostatic rescoring on aligned screening hits. Compare exact Gaussian scoring with external engines where the settings match.
-- **Packaging and ecosystem**
+- **Packaging and ecosystem (Stage 4; no idle GPU needed)**
   - [x] Generate `_core.pyi` using nanobind and verify that wheels include it (PR #17).
-  - [ ] Publish wheels and source distributions to PyPI. [Release guide](releasing.md#publish-to-pypi)
+  - [ ] Replace C23 `#embed` with a CMake-generated header for broader macOS/conda-forge Clang compatibility, verify `docs/pypi.md` and `twine check --strict` in `scripts/build-wheels.sh`, and add a CPU-only GitHub Actions workflow (`index.py --check`, `enrichment.py --self-test`, `plot.py` determinism, `_core.pyi` type checks).
+  - [ ] Publish wheels and source distributions to PyPI and update repo install docs from GitHub URLs to PyPI. [Release guide](releasing.md#publish-to-pypi)
   - [ ] Add a conda-forge feedstock. [Recipe requirements](releasing.md#submit-to-conda-forge)
 
 ## Deferred
 
-- **Hosted CI:** deferred because running the test and benchmark suites requires a Metal GPU runner; verification runs locally via `uv run pytest` and `scripts/build-wheels.sh`.
-- **Per-family `kSimdGroups` tuning (`Apple7`/`Apple8` vs. `Apple9`):** current kernels use baseline `Apple7` Metal with no M4-only features; parameterizing `kSimdGroups` via a Metal function constant waits until M1 to M3 profiling data is available.
+- **Hosted GPU CI:** deferred because running the Metal test and benchmark suites requires an Apple Silicon GPU runner; GPU verification runs locally via `uv run pytest` and `scripts/build-wheels.sh`, while non-GPU checks are tracked under Track E (Stage 4).
+- **Per-family `kSimdGroups` tuning (`Apple7`/`Apple8` vs. `Apple9`, Stage 5):** current kernels use baseline `Apple7` Metal with no M4-only features; parameterizing `kSimdGroups` via a Metal function constant waits until M1 to M3 profiling data is available.
 
 ## Scope boundaries
 

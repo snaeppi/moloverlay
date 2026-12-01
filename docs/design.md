@@ -191,4 +191,4 @@ Each check uses a real oracle, never a value the code under test computed.
 
 ## Roadmap
 
-Completed milestones, active development tracks, deferred items, and scope boundaries live in [roadmap.md](roadmap.md).
+Completed milestones, staged work split by idle-GPU requirements, active development tracks, deferred items, and scope boundaries live in [roadmap.md](roadmap.md).

@@ -27,6 +27,8 @@ metalrocs screen query.sdf shards/*.mrocs --top-k 25 --csv hits.csv
 
 Use one `--source` for shards prepared from the same library. For shards from separate inputs, repeat `--source` in archive order. Keep all conformers of a molecule in the same shard to rank that molecule once. Use `--no-mmap` to include legacy `.npz` archives.
 
+`metalrocs prepare` uses the default PubChem Gaussian and color settings and assigns each SDF record its own molecule index. `metalrocs screen` reads `ShapeSet` queries using the same defaults for SDF or CXSMILES input. For `ShapeQuery`, custom force fields, receptor exclusions, or exact Gaussian mode, use `overlay` or `overlay_shards` in Python; CLI and `screen` integration and multi-conformer SDF grouping are tracked in [Stage 1 of the roadmap](roadmap.md#stage-1-track-b-and-track-c-integration-and-screening-ergonomics).
+
 ## Rank and compare conformers in Python
 
 Pass a resident `ShapeSet` or an iterable of archive paths to `screen`.
