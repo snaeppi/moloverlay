@@ -71,3 +71,40 @@ def test_aligned_sdf_preserves_destination_on_invalid_input(mols, tmp_path):
 
     write_aligned_sdf(path, {0: mols[0]}, database, scores, indices=[0])
     assert len(Chem.SDMolSupplier(str(path))) == 1
+
+
+def test_write_aligned_sdf_supports_grouped_sdf_and_concat(mols, tmp_path):
+    sdf_path = tmp_path / "grouped.sdf"
+    displaced = Chem.Mol(mols[0], confId=1)
+    conf = displaced.GetConformer(1)
+    for idx, xyz in enumerate(conf.GetPositions() + [5.0, -3.0, 2.0]):
+        conf.SetAtomPosition(idx, xyz)
+    with Chem.SDWriter(str(sdf_path)) as writer:
+        for mol, cid, name in (
+            (mols[1], 0, "other"),
+            (mols[0], 0, "target"),
+            (displaced, 1, "target"),
+            (mols[1], 0, "tail"),
+        ):
+            rec = Chem.Mol(mol, confId=cid)
+            rec.SetProp("_Name", name)
+            writer.write(rec, confId=cid)
+
+    flat_records = list(Chem.SDMolSupplier(str(sdf_path), removeHs=False))
+    query = ShapeSet.from_rdkit([displaced], conf_ids=[1])
+    grouped_full = ShapeSet.from_sdf(sdf_path, group_by="_Name")
+    grouped_concat = ShapeSet.concat(list(ShapeSet.iter_sdf(sdf_path, batch_size=2, group_by="_Name")))
+
+    for idx_pos, db in enumerate((grouped_full, grouped_concat)):
+        scores = overlay(query, db)
+        out = tmp_path / f"grouped_{idx_pos}.sdf"
+        write_aligned_sdf(out, flat_records, db, scores, indices=[2])
+        [exported] = list(Chem.SDMolSupplier(str(out), removeHs=False))
+        assert exported.GetProp("_Name") == "target"
+        assert exported.GetIntProp("mol_index") == int(db.mol_index[2])
+        assert exported.GetIntProp("conf_id") == 1
+        np.testing.assert_allclose(
+            exported.GetConformer().GetPositions(),
+            displaced.GetConformer(1).GetPositions(),
+            atol=2e-4,
+        )

@@ -119,6 +119,52 @@ class ShapeQuery:
         w = np.ones(len(xyz)) if weights is None else _as_float64_array(weights, "weights", shape=(len(xyz),))
         return replace(self, exclusions=np.column_stack([xyz, r, w]))
 
+    def with_receptor(
+        self,
+        receptor,
+        *,
+        cutoff: float | None = 6.0,
+        weight: float = 1.0,
+        conf_id: int = -1,
+    ) -> ShapeQuery:
+        """Replace pocket exclusions with heavy atoms from an RDKit receptor molecule."""
+        from metalrocs._rdkit_io import extract_receptor_exclusions
+
+        if isinstance(weight, (bool, np.bool_)):
+            raise ValueError("weight must be nonnegative and fit in float32")
+        checked_weight = float(_checked_weight(weight))
+        if cutoff is None:
+            effective_cutoff: float | None = None
+        else:
+            if isinstance(cutoff, (bool, np.bool_)):
+                raise ValueError("cutoff must be a positive finite number or None")
+            try:
+                cutoff_val = float(cutoff)
+            except OverflowError as exc:
+                raise ValueError("cutoff must be a positive finite number or None") from exc
+            if not np.isfinite(cutoff_val) or cutoff_val <= 0.0:
+                raise ValueError("cutoff must be a positive finite number or None")
+            if self.shape._input_coords is not None:
+                effective_cutoff = cutoff_val
+            else:
+                with np.errstate(over="ignore"):
+                    effective_cutoff = cutoff_val + _reconstruction_tolerance(self.shape)
+                if not np.isfinite(effective_cutoff):
+                    effective_cutoff = float(np.finfo(np.float64).max)
+        query_coords = (
+            self.shape._input_coords
+            if self.shape._input_coords is not None
+            else _input_points(self.shape.atoms, self.shape)
+        )
+        coords, radii = extract_receptor_exclusions(
+            receptor, query_coords, cutoff=effective_cutoff, conf_id=conf_id
+        )
+        if len(coords) == 0:
+            return replace(self, exclusions=None)
+        return self.with_exclusions(
+            coords, radii, weights=np.full(len(coords), checked_weight, dtype=np.float64)
+        )
+
     def _with_features(self, features: np.ndarray, weights: np.ndarray, radii: np.ndarray | None) -> ShapeQuery:
         shape = self.shape
         offsets = np.array([0, len(features)], dtype=np.uint32)
@@ -160,6 +206,24 @@ def _inertial_points(points: np.ndarray, shape: ShapeSet) -> np.ndarray:
     return (points - frame[:3, 3]) @ frame[:3, :3]
 
 
+def _f32_half_ulp(values: np.ndarray) -> np.ndarray:
+    mag = np.abs(values)
+    _, exp = np.frexp(mag)
+    ulp = np.ldexp(1.0, np.maximum(exp.astype(np.int32) - 24, -149))
+    return np.where(mag > 0, 0.5 * ulp, 0.0)
+
+
+def _reconstruction_tolerance(shape: ShapeSet) -> float:
+    atoms = shape.atoms[:, :3]
+    rot = shape.frame[0, :3, :3]
+    trans = shape.frame[0, :3, 3]
+    da = np.linalg.norm(_f32_half_ulp(atoms), axis=1)
+    drot = _f32_half_ulp(rot)
+    dra = np.linalg.norm(np.abs(atoms.astype(np.float64)) @ drot.T, axis=1)
+    dt = float(np.linalg.norm(_f32_half_ulp(trans)))
+    return float(np.max(da + dra) + dt) * 1.05
+
+
 def _default_feature_names() -> tuple[str, ...]:
     from metalrocs._rdkit_io import FEATURE_SMARTS
 
@@ -179,6 +243,6 @@ def _weights(values: np.ndarray | None, n: int) -> np.ndarray:
 
 
 def _checked_weight(value: float) -> np.float32:
-    if not 0 <= value <= np.finfo(np.float32).max:
+    if not 0 <= value <= float(np.finfo(np.float32).max):
         raise ValueError("weight must be nonnegative and fit in float32")
     return np.float32(value)

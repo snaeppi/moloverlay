@@ -38,6 +38,7 @@ def _parser() -> argparse.ArgumentParser:
     prepare.add_argument("--shard-size", type=_positive, help="Target conformer count per shard.")
     prepare.add_argument("--workers", type=_positive, default=1)
     prepare.add_argument("--shape-only", action="store_true", help="Skip color features.")
+    prepare.add_argument("--group-by", help="Group SDF conformers by '_Name' or an SD property name.")
     prepare.add_argument("--skip-invalid", action="store_true")
 
     search = commands.add_parser("screen", help="Rank prepared conformers against one or more queries.")
@@ -104,11 +105,14 @@ def _prepare(args: argparse.Namespace) -> None:
         raise ValueError("prepare needs a separate output path")
     options = dict(color=not args.shape_only, workers=args.workers, skip_invalid=args.skip_invalid)
     cxsmiles = _is_cxsmiles(args.input)
+    if cxsmiles and args.group_by is not None:
+        raise ValueError("--group-by is only supported for SDF inputs")
+    sdf_options = dict(options, group_by=args.group_by)
     if args.shard_size is None:
         if cxsmiles:
             library = ShapeSet.from_rdkit(_iter_cxsmiles(args.input), **options)
         else:
-            library = ShapeSet.from_sdf(args.input, **options)
+            library = ShapeSet.from_sdf(args.input, **sdf_options)
         library.save(args.output)
         return
 
@@ -117,7 +121,7 @@ def _prepare(args: argparse.Namespace) -> None:
     if cxsmiles:
         batches = ShapeSet.iter_rdkit(_iter_cxsmiles(args.input), batch_size=args.shard_size, **options)
     else:
-        batches = ShapeSet.iter_sdf(args.input, batch_size=args.shard_size, **options)
+        batches = ShapeSet.iter_sdf(args.input, batch_size=args.shard_size, **sdf_options)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=args.output.parent, prefix=".metalrocs-") as temp:
         staging = Path(temp) / "shards"
@@ -188,7 +192,8 @@ def _read_source(path: Path, wanted: set[int]) -> dict[int, object]:
         if cxsmiles:
             molecule = record
         else:
-            sdf = BytesIO((record.rstrip("\r\n") + "\n$$$$\n").encode("utf-8"))
+            text = record if record.endswith(("\n", "\r")) else record + "\n"
+            sdf = BytesIO((text + "$$$$\n").encode("utf-8"))
             molecule = next(Chem.ForwardSDMolSupplier(sdf, removeHs=False), None)
         molecules[index] = molecule
         remaining.remove(index)
@@ -197,17 +202,33 @@ def _read_source(path: Path, wanted: set[int]) -> dict[int, object]:
     raise ValueError(f"missing molecule records in {path}: {sorted(remaining)}")
 
 
+def _hit_record_index(hit: ScreenHit) -> int:
+    if hit._record_index is not None:
+        if hit._record_index < 0:
+            raise ValueError(
+                "cannot export aligned conformers from concatenated grouped sources; "
+                "screen shards separately or use transforms=True"
+            )
+        return hit._record_index
+    if hit.conf_id != 0:
+        raise ValueError(
+            f"cannot export grouped conformer (mol_index={hit.mol_index}, conf_id={hit.conf_id}) without source record indices"
+        )
+    return hit.mol_index
+
+
 def _aligned_hits(hits: list[ScreenHit], sources: Sequence[Path]) -> Iterator[_AlignedConformer]:
     requested = defaultdict(set)
     for hit in hits:
-        requested[sources[hit.shard_index]].add(hit.mol_index)
+        requested[sources[hit.shard_index]].add(_hit_record_index(hit))
     inputs = {source: _read_source(source, indices) for source, indices in requested.items()}
 
     for rank, hit in enumerate(hits, start=1):
         source = sources[hit.shard_index]
         assert hit.transform is not None
+        record_index = _hit_record_index(hit)
         yield _AlignedConformer(
-            inputs[source][hit.mol_index], hit.mol_index, hit.conf_id, hit.atom_count, hit.name,
+            inputs[source][record_index], hit.mol_index, hit.conf_id, hit.atom_count, hit.name,
             hit.transform, {
                 "rank": float(rank),
                 "score": hit.score,
@@ -217,6 +238,7 @@ def _aligned_hits(hits: list[ScreenHit], sources: Sequence[Path]) -> Iterator[_A
                 "color_tanimoto": hit.color_tanimoto,
                 "tanimoto_combo": hit.combo,
             },
+            source_conf_id=-1,
         )
 
 

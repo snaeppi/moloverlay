@@ -4,7 +4,7 @@ These recipes assume you installed the RDKit extra and have files with 3D coordi
 
 ## Screen an SDF library
 
-Use `ShapeSet.from_sdf` to read `.sdf` or `.sdf.gz`. Each SDF record has its own molecule index. Choose `scores_only=True` if you need just a ranking.
+Use `ShapeSet.from_sdf` to read `.sdf` or `.sdf.gz`. Each SDF record has its own molecule index unless you pass `group_by="_Name"` or an SD property name to keep consecutive or matching conformer records under one molecule index. Choose `scores_only=True` if you need just a ranking.
 
 ```python
 from metalrocs import ShapeSet, overlay
@@ -18,7 +18,7 @@ for row in scores.combo.argsort()[::-1][:10]:
 	print(mol_index, database.molecule_names.get(mol_index), float(scores.combo[row]))
 ```
 
-Reuse `database` for multiple calls or save it with `database.save("library.mrocs")`. If the input exceeds the memory available on your Mac, use `ShapeSet.iter_sdf` to process batches. To reuse those batches, save each one to a separate `.mrocs` file and pass the paths to `overlay_shards`.
+Reuse `database` for multiple calls or save it with `database.save("library.mrocs")`. If the input exceeds the memory available on your Mac, use `ShapeSet.iter_sdf` (or `metalrocs prepare --shard-size` with `--group-by`) to process batches cleanly. When streaming with `group_by`, consecutive conformer records sharing the same key are merged into one molecule; group a compound's conformers contiguously in the input SDF before streaming so they stay under one `mol_index` and inside the same shard. To reuse those batches, save each one to a separate `.mrocs` file and pass the paths to `overlay_shards`.
 
 ## Keep the best conformer per molecule
 
@@ -98,7 +98,7 @@ database = ShapeSet.from_sdf("library.sdf", force_field=field)
 scores = overlay(query, database, opt_param=0.5)
 ```
 
-For your own field, pass a mapping of type names to SMARTS. Each match places a feature at the mean of its atoms. Pass per-type `radii` in ångströms and a symmetric `interactions` matrix in the mapping's insertion order. Use `field.type_id(name)` when supplying numeric types to `ShapeSet.from_arrays`. To tune individual points, pass `feature_weights` or `feature_radii` to `from_arrays`.
+For your own field, pass a mapping of type names to SMARTS. Each match places a feature at the mean of its atoms. Pass per-type `radii` in ångströms and a symmetric `interactions` matrix in the mapping's insertion order. Use `field.type_id(name)` when supplying numeric types to `ShapeSet.from_arrays`, and use `field.save("field.json")` and `ColorForceField.load("field.json")` (or `to_json` and `from_json`) to serialize custom fields as JSON. To tune individual points, pass `feature_weights` or `feature_radii` to `from_arrays`.
 
 To use RDKit's `atomSubset`, `notColorAtoms`, `customFeatures`, or `atomRadii`, pass a `ShapeInputOptions` object as `shape_options` to `ShapeSet.from_rdkit`. You can also pass one options object per molecule. Custom feature positions are in the conformer's input coordinate system. RDKit's fixed-pose `ScoreMol` shifts custom feature positions by the selected atoms' centroid, so its color scores can differ. For full-molecule SDF export after fitting on an atom subset, apply the returned transform to the original molecule with `apply_transform`.
 
@@ -123,7 +123,7 @@ scores = overlay(query, database)
 
 Wrap a single conformer with `ShapeQuery(shape)` to edit its pharmacophore. `with_feature_weight(index, weight)` returns an edited query. Use zero to disable a feature. `add_feature(position, "donor", weight=2.0)` adds a feature at an input-frame position.
 
-Pass receptor atom coordinates and radii in that same frame to `query.with_exclusions(pocket_coords, pocket_radii)`. Both `score` and `overlay` report the positive overlap as `scores.clash_overlap`. To penalize clashes while searching, pass `clash_weight` to `overlay`. The returned shape and color similarities describe the pose the search selected. The clash overlap is also available in `best_per_molecule` and the exported SDF.
+Pass receptor atom coordinates and radii in that same frame to `query.with_exclusions(pocket_coords, pocket_radii)`, or pass an RDKit receptor molecule to `query.with_receptor(receptor, cutoff=6.0)` to extract heavy atoms within the cutoff distance. Both `score` and `overlay` report the positive overlap as `scores.clash_overlap`. To penalize clashes while searching, pass `clash_weight` to `overlay`. The returned shape and color similarities describe the pose the search selected. The clash overlap is also available in `best_per_molecule` and the exported SDF.
 
 ## Rescore an aligned pose by electrostatics
 
@@ -140,7 +140,7 @@ esp = electrostatic_score(
 print(float(esp[0]))
 ```
 
-Omit `transform` if both poses already share a coordinate system. For multiple fits, concatenate their atom rows and pass `fit_offsets` plus their `(N, 4, 4)` transforms. The returned array contains one signed ESP Tanimoto per fit. The score uses the ESP-Sim Gaussian approximation. [ESP-Sim](https://github.com/hesther/espsim)
+Omit `transform` if both poses already share a coordinate system. For multiple fits, concatenate their atom rows and pass `fit_offsets` plus their `(N, 4, 4)` transforms. You can also call `electrostatic_score_rdkit(query_mol, fit_mols, charges="gasteiger", transform=scores.transform)` to compute Gasteiger or MMFF94 partial charges with explicit hydrogens on copies of RDKit molecules, or pass `charge_prop` to read precomputed atomic charges. The returned array contains one signed ESP Tanimoto per fit. The score uses the ESP-Sim Gaussian approximation. [ESP-Sim](https://github.com/hesther/espsim)
 
 ## Export aligned hits with scores
 

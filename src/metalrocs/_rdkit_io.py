@@ -3,12 +3,20 @@ from __future__ import annotations
 import concurrent.futures
 import functools
 import gzip
+import hashlib
+import io
+import math
 import multiprocessing
 import os
+import stat
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
+from fractions import Fraction
+from io import BytesIO
+from operator import index
 from pathlib import Path
+from typing import BinaryIO
 
 import numpy as np
 
@@ -58,6 +66,7 @@ _ExtractedMol = tuple[
     list[int],
     str | None,
     np.ndarray | None,
+    list[int] | None,
 ]
 
 
@@ -220,19 +229,21 @@ def _extract_mol(
 
     if not coords:
         return None
-    return coords, radii, sizes, feat_coords, feat_types, feat_sizes, mol_indices, conf_ids, name, custom_radii
+    return coords, radii, sizes, feat_coords, feat_types, feat_sizes, mol_indices, conf_ids, name, custom_radii, None
 
 
 def _pack_extracted(records: Sequence[_ExtractedMol], force_field: ColorForceField | None) -> tuple | None:
     coords, radii, sizes, feat_coords, feat_types, feat_sizes = [], [], [], [], [], []
     mol_indices, conf_ids = [], []
+    record_indices: list[int] = []
     molecule_names = {}
     feature_radii = []
-    has_custom_radii = any(record[-1] is not None for record in records)
+    has_custom_radii = any(record[9] is not None for record in records)
+    has_record_indices = any(record[10] is not None for record in records)
     if has_custom_radii:
         default_radii = np.array([0.0, *(force_field.radii if force_field else [COLOR_RADIUS] * MAX_FEATURE_TYPE)])
     for rec in records:
-        c, r, s, fc, ft, fs, mi, ci, name, custom_radii = rec
+        c, r, s, fc, ft, fs, mi, ci, name, custom_radii, ri = rec
         coords.extend(c)
         radii.extend(r)
         sizes.extend(s)
@@ -246,8 +257,12 @@ def _pack_extracted(records: Sequence[_ExtractedMol], force_field: ColorForceFie
         feat_sizes.extend(fs)
         mol_indices.extend(mi)
         conf_ids.extend(ci)
+        if has_record_indices:
+            if ri is None:
+                raise ValueError("cannot mix grouped and ungrouped records in a ShapeSet")
+            record_indices.extend(ri)
         if name is not None:
-            molecule_names[mi[0]] = name
+            molecule_names.setdefault(mi[0], name)
     if not coords:
         return None
     all_coords = np.concatenate(coords)
@@ -276,6 +291,7 @@ def _pack_extracted(records: Sequence[_ExtractedMol], force_field: ColorForceFie
         np.array(conf_ids, dtype=np.int32),
         molecule_names,
         np.concatenate(feature_radii) if feature_radii else None,
+        np.array(record_indices, dtype=np.int64) if has_record_indices else None,
     )
 
 
@@ -294,42 +310,97 @@ def _extract_mol_binaries_chunk(
     return out
 
 
-def _extract_sdf_blocks_chunk(
-    args: tuple,
-) -> list[_ExtractedMol]:
+def _parse_sdf_block(block: str, sanitize: bool, remove_hs: bool, need_props: bool):
     from rdkit import Chem
 
-    items, color, sanitize, remove_hs, skip_invalid, force_field, options = args
-    out: list[_ExtractedMol] = []
+    if not need_props:
+        return Chem.MolFromMolBlock(block, sanitize=sanitize, removeHs=remove_hs)
+    text = block if block.endswith(("\n", "\r")) else block + "\n"
+    sdf = BytesIO((text + "$$$$\n").encode("utf-8"))
+    return next(Chem.ForwardSDMolSupplier(sdf, sanitize=sanitize, removeHs=remove_hs), None)
+
+
+def _extract_sdf_record(
+    mol,
+    mol_idx: int,
+    color: bool,
+    skip_invalid: bool,
+    force_field: ColorForceField | None,
+    options: _ShapeOptions,
+    group_by: str | None,
+) -> tuple[_ExtractedMol, str | None] | None:
+    key: str | None = None
+    if mol is not None and group_by is not None:
+        raw_key = mol.GetProp(group_by) if mol.HasProp(group_by) else ""
+        if not raw_key or not raw_key.strip():
+            if skip_invalid:
+                return None
+            raise ValueError(f"molecule {mol_idx} is missing group_by property {group_by!r}")
+        key = raw_key
+        name = _molecule_name(mol) or next((line.strip() for line in raw_key.splitlines() if line.strip()), None)
+    else:
+        name = _molecule_name(mol)
+    rec = _extract_mol(mol, mol_idx, None, color, skip_invalid, name, force_field, options)
+    if rec is None:
+        return None
+    return rec, key
+
+
+def _extract_sdf_blocks_chunk(
+    args: tuple,
+) -> list[tuple[_ExtractedMol, str | None]]:
+    items, color, sanitize, remove_hs, skip_invalid, force_field, options, group_by = args
+    need_props = group_by is not None and group_by != "_Name"
+    out: list[tuple[_ExtractedMol, str | None]] = []
     for mol_idx, block in items:
-        mol = Chem.MolFromMolBlock(block, sanitize=sanitize, removeHs=remove_hs)
-        rec = _extract_mol(mol, mol_idx, None, color, skip_invalid, _molecule_name(mol), force_field, options)
-        if rec is not None:
-            out.append(rec)
+        mol = _parse_sdf_block(block, sanitize, remove_hs, need_props)
+        item = _extract_sdf_record(mol, mol_idx, color, skip_invalid, force_field, options, group_by)
+        if item is not None:
+            out.append(item)
     return out
 
 
-def _iter_sdf_blocks(path: str | os.PathLike[str]) -> Iterator[tuple[int, str]]:
+def _sdf_source_token_file(fh: BinaryIO) -> tuple[str, bytes]:
+    try:
+        st = os.fstat(fh.fileno())
+    except (AttributeError, OSError, ValueError):
+        return ("sdf", os.urandom(16))
+    if not stat.S_ISREG(st.st_mode) or st.st_nlink == 0:
+        return ("sdf", os.urandom(16))
+    h = hashlib.blake2b(digest_size=16)
+    h.update(f"{st.st_dev}:{st.st_ino}:{st.st_size}:{st.st_mtime_ns}".encode("ascii"))
+    fh.seek(0)
+    h.update(fh.read(4096))
+    fh.seek(max(0, (st.st_size - 4096) // 2))
+    h.update(fh.read(4096))
+    fh.seek(max(0, st.st_size - 4096))
+    h.update(fh.read(4096))
+    fh.seek(0)
+    return ("sdf", h.digest())
+
+
+def _iter_sdf_blocks(
+    path: str | os.PathLike[str],
+    source_info: dict[str, object] | None = None,
+) -> Iterator[tuple[int, str]]:
     target = Path(path)
-    with target.open("rb") as probe:
-        is_gz = probe.read(2) == b"\x1f\x8b"
-    opener = (
-        gzip.open(target, "rt", encoding="utf-8", errors="replace")
-        if is_gz
-        else target.open("rt", encoding="utf-8", errors="replace")
-    )
-    with opener as fh:
-        buf: list[str] = []
-        idx = 0
-        for line in fh:
-            if line.strip() == "$$$$":
+    with target.open("rb") as raw_fh:
+        if source_info is not None:
+            source_info["token"] = _sdf_source_token_file(raw_fh)
+        is_gz = raw_fh.peek(2)[:2] == b"\x1f\x8b"
+        stream: BinaryIO = gzip.GzipFile(fileobj=raw_fh, mode="rb") if is_gz else raw_fh
+        with stream, io.TextIOWrapper(stream, encoding="utf-8", errors="replace") as fh:
+            buf: list[str] = []
+            idx = 0
+            for line in fh:
+                if line.strip() == "$$$$":
+                    yield idx, "".join(buf)
+                    idx += 1
+                    buf.clear()
+                else:
+                    buf.append(line)
+            if buf and "".join(buf).strip():
                 yield idx, "".join(buf)
-                idx += 1
-                buf.clear()
-            else:
-                buf.append(line)
-        if buf and "".join(buf).strip():
-            yield idx, "".join(buf)
 
 
 def _check_positive_int(value: int, name: str) -> int:
@@ -436,21 +507,111 @@ def _iter_sdf_records(
     chunk_size: int,
     force_field: ColorForceField | None,
     options: _ShapeOptions,
-) -> Iterator[_ExtractedMol]:
+    group_by: str | None = None,
+    source_info: dict[str, object] | None = None,
+) -> Iterator[tuple[_ExtractedMol, str | None]]:
+    blocks = _iter_sdf_blocks(path, source_info=source_info)
     if workers == 1:
-        from rdkit import Chem
-
-        for idx, block in _iter_sdf_blocks(path):
-            mol = Chem.MolFromMolBlock(block, sanitize=sanitize, removeHs=remove_hs)
-            rec = _extract_mol(mol, idx, None, color, skip_invalid, _molecule_name(mol), force_field, options)
-            if rec is not None:
-                yield rec
+        need_props = group_by is not None and group_by != "_Name"
+        for idx, block in blocks:
+            mol = _parse_sdf_block(block, sanitize, remove_hs, need_props)
+            item = _extract_sdf_record(mol, idx, color, skip_invalid, force_field, options, group_by)
+            if item is not None:
+                yield item
         return
 
     tasks = _chunk_tasks(
-        _iter_sdf_blocks(path), chunk_size, color, sanitize, remove_hs, skip_invalid, force_field, options
+        blocks, chunk_size, color, sanitize, remove_hs, skip_invalid, force_field, options, group_by
     )
     yield from _iter_parallel_chunks(_extract_sdf_blocks_chunk, tasks, workers)
+
+
+def _check_group_by(group_by: str | None) -> str | None:
+    if group_by is None:
+        return None
+    if not isinstance(group_by, str) or not group_by:
+        raise ValueError("group_by must be a nonempty string")
+    return group_by
+
+
+def _coalesce_grouped_records(
+    records: Iterator[tuple[_ExtractedMol, str | None]],
+    group_by: str | None,
+) -> Iterator[_ExtractedMol]:
+    if group_by is None:
+        for rec, _ in records:
+            yield rec
+        return
+
+    current_key: str | None = None
+    seen_keys: set[str] = set()
+    current_rec: _ExtractedMol | None = None
+    first_idx = 0
+    next_conf = 0
+    for rec, key in records:
+        assert key is not None
+        c, r, s, fc, ft, fs, mi, _, name, custom_radii, _ = rec
+        orig_idx = mi[0]
+        if key != current_key:
+            if key in seen_keys:
+                raise ValueError(
+                    f"nonconsecutive group_by key {key!r} in streaming SDF; sort or group conformers consecutively before sharding"
+                )
+            seen_keys.add(key)
+            if current_rec is not None:
+                yield current_rec
+            current_key = key
+            first_idx = orig_idx
+            next_conf = len(mi)
+            current_rec = (
+                list(c), list(r), list(s), list(fc), list(ft), list(fs),
+                [first_idx] * len(mi), list(range(len(mi))), name, custom_radii, [orig_idx] * len(mi),
+            )
+        else:
+            assert current_rec is not None
+            cur_c, cur_r, cur_s, cur_fc, cur_ft, cur_fs, cur_mi, cur_ci, _, _, cur_ri = current_rec
+            assert cur_ri is not None
+            cur_c.extend(c)
+            cur_r.extend(r)
+            cur_s.extend(s)
+            cur_fc.extend(fc)
+            cur_ft.extend(ft)
+            cur_fs.extend(fs)
+            cur_mi.extend([first_idx] * len(mi))
+            cur_ci.extend(range(next_conf, next_conf + len(mi)))
+            cur_ri.extend([orig_idx] * len(mi))
+            next_conf += len(mi)
+    if current_rec is not None:
+        yield current_rec
+
+
+def _assign_group_indices(
+    records: Iterator[tuple[_ExtractedMol, str | None]],
+    group_by: str | None,
+) -> Iterator[_ExtractedMol]:
+    if group_by is None:
+        for rec, _ in records:
+            yield rec
+        return
+
+    group_state: dict[str, list[int]] = {}
+    for rec, key in records:
+        assert key is not None
+        c, r, s, fc, ft, fs, mi, _, name, custom_radii, _ = rec
+        orig_idx = mi[0]
+        state = group_state.get(key)
+        if state is None:
+            first_idx = orig_idx
+            next_conf = 0
+            group_state[key] = [first_idx, len(mi)]
+        else:
+            first_idx, next_conf = state[0], state[1]
+            state[1] += len(mi)
+        yield (
+            c, r, s, fc, ft, fs,
+            [first_idx] * len(mi), list(range(next_conf, next_conf + len(mi))),
+            name, custom_radii, [orig_idx] * len(mi),
+        )
 
 
 def extract_rdkit_packed(
@@ -511,12 +672,19 @@ def iter_sdf_packed(
     workers: int,
     force_field: ColorForceField | None,
     shape_options,
+    group_by: str | None = None,
+    source_info: dict[str, object] | None = None,
 ) -> Iterator[tuple]:
     batch_size = _check_positive_int(batch_size, "batch_size")
     workers = _check_positive_int(workers, "workers")
+    group_by = _check_group_by(group_by)
     chunk_size = max(16, min(256, batch_size))
+    records = _iter_sdf_records(
+        path, color, sanitize, remove_hs, skip_invalid, workers, chunk_size,
+        force_field, _shape_options(shape_options), group_by, source_info=source_info,
+    )
     yield from _batch_records(
-        _iter_sdf_records(path, color, sanitize, remove_hs, skip_invalid, workers, chunk_size, force_field, _shape_options(shape_options)),
+        _coalesce_grouped_records(records, group_by),
         batch_size, force_field,
     )
 
@@ -530,9 +698,115 @@ def extract_sdf_packed(
     workers: int,
     force_field: ColorForceField | None,
     shape_options,
+    group_by: str | None = None,
+    source_info: dict[str, object] | None = None,
 ) -> tuple | None:
     workers = _check_positive_int(workers, "workers")
+    group_by = _check_group_by(group_by)
+    records = _iter_sdf_records(
+        path, color, sanitize, remove_hs, skip_invalid, workers, 256,
+        force_field, _shape_options(shape_options), group_by, source_info=source_info,
+    )
     return _pack_extracted(
-        list(_iter_sdf_records(path, color, sanitize, remove_hs, skip_invalid, workers, 256, force_field, _shape_options(shape_options))),
+        list(_assign_group_indices(records, group_by)),
         force_field,
     )
+
+
+def extract_receptor_exclusions(
+    receptor,
+    query_coords: np.ndarray,
+    *,
+    cutoff: float | None = 6.0,
+    conf_id: int = -1,
+) -> tuple[np.ndarray, np.ndarray]:
+    from rdkit import Chem
+
+    if cutoff is not None:
+        if isinstance(cutoff, (bool, np.bool_)):
+            raise ValueError("cutoff must be a positive finite number or None")
+        cutoff = float(cutoff)
+        if not np.isfinite(cutoff) or cutoff <= 0.0:
+            raise ValueError("cutoff must be a positive finite number or None")
+    if isinstance(conf_id, (bool, np.bool_)):
+        raise ValueError("conf_id must be an integer")
+    if not isinstance(receptor, Chem.Mol):
+        raise TypeError("receptor must be an RDKit Mol")
+    if not receptor.GetNumConformers():
+        raise ValueError("receptor has no conformers")
+    conf = receptor.GetConformer(index(conf_id))
+    if not conf.Is3D():
+        raise ValueError("receptor conformer is not 3D")
+
+    pt = Chem.GetPeriodicTable()
+    indices: list[int] = []
+    radii: list[float] = []
+    for atom in receptor.GetAtoms():
+        z = atom.GetAtomicNum()
+        if z <= 1:
+            continue
+        radius = BONDI_RADII.get(z)
+        if radius is None:
+            vdw = float(pt.GetRvdw(z))
+            if not (np.isfinite(vdw) and vdw > 0.0):
+                raise ValueError(f"no radius for element {atom.GetSymbol()}")
+            radius = vdw
+        indices.append(atom.GetIdx())
+        radii.append(radius)
+    if not indices:
+        raise ValueError("receptor has no heavy atoms")
+
+    pos = np.asarray(conf.GetPositions(), dtype=np.float64)[indices]
+    rad = np.asarray(radii, dtype=np.float64)
+    if not np.isfinite(pos).all():
+        raise ValueError("receptor coordinates must be finite")
+    q_coords = np.asarray(query_coords, dtype=np.float64)
+    if q_coords.ndim != 2 or q_coords.shape[1] != 3 or len(q_coords) == 0 or not np.isfinite(q_coords).all():
+        raise ValueError("query coordinates must be finite")
+    if cutoff is None:
+        return pos, rad
+
+    with np.errstate(over="ignore", under="ignore"):
+        q_min = np.nextafter(q_coords.min(axis=0) - cutoff, -np.inf)
+        q_max = np.nextafter(q_coords.max(axis=0) + cutoff, np.inf)
+    in_box = np.all((pos >= q_min) & (pos <= q_max), axis=1)
+    if not np.any(in_box):
+        return np.empty((0, 3), dtype=np.float64), np.empty((0,), dtype=np.float64)
+    cand_pos = pos[in_box]
+    cand_rad = rad[in_box]
+    keep = np.zeros(len(cand_pos), dtype=bool)
+    _, exp = math.frexp(cutoff)
+    sc = math.ldexp(cutoff, -exp)
+    sc2 = sc * sc
+    lo = sc2 * (1.0 - 1e-12)
+    hi = sc2 * (1.0 + 1e-12)
+    cutoff_q2: Fraction | None = None
+    q_frac: list[tuple[Fraction, Fraction, Fraction]] | None = None
+    with np.errstate(over="ignore", under="ignore"):
+        scaled_q = np.ldexp(q_coords, -exp) if exp > 0 else None
+        for start in range(0, len(cand_pos), 4096):
+            chunk = cand_pos[start : start + 4096]
+            if scaled_q is not None:
+                delta = np.ldexp(chunk, -exp)[:, None, :] - scaled_q[None, :, :]
+            else:
+                delta = np.ldexp(chunk[:, None, :] - q_coords[None, :, :], -exp)
+            dist_sq = delta[..., 0] * delta[..., 0] + delta[..., 1] * delta[..., 1] + delta[..., 2] * delta[..., 2]
+            min_d2 = dist_sq.min(axis=1)
+            definite = min_d2 < lo
+            keep[start : start + len(chunk)] = definite
+            ambig = np.flatnonzero((~definite) & (min_d2 <= hi))
+            if len(ambig):
+                if cutoff_q2 is None or q_frac is None:
+                    cutoff_q2 = Fraction(cutoff) ** 2
+                    q_frac = [(Fraction(float(q[0])), Fraction(float(q[1])), Fraction(float(q[2]))) for q in q_coords]
+                for row_i in ambig:
+                    px = Fraction(float(chunk[row_i, 0]))
+                    py = Fraction(float(chunk[row_i, 1]))
+                    pz = Fraction(float(chunk[row_i, 2]))
+                    for col_j in np.flatnonzero(dist_sq[row_i] <= hi):
+                        qx, qy, qz = q_frac[int(col_j)]
+                        dx, dy, dz = px - qx, py - qy, pz - qz
+                        if dx * dx + dy * dy + dz * dz <= cutoff_q2:
+                            keep[start + row_i] = True
+                            break
+    return cand_pos[keep], cand_rad[keep]

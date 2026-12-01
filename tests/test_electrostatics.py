@@ -1,7 +1,10 @@
 import numpy as np
 import pytest
+from rdkit import Chem
+from rdkit.Chem import AllChem
 
-from metalrocs import electrostatic_score
+from conftest import embed
+from metalrocs import ShapeSet, electrostatic_score, electrostatic_score_rdkit, overlay
 
 
 def _esp_oracle(query, query_charges, fit, fit_charges):
@@ -59,3 +62,95 @@ def test_nearly_canceling_fields_keep_their_similarity():
     charges = np.array([1.0, -1.0])
     expected = _esp_oracle(query, charges, fit, charges)
     np.testing.assert_allclose(electrostatic_score(query, charges, fit, charges), expected, atol=2e-6)
+
+
+def test_electrostatic_score_rdkit_charges_add_hs_transforms_and_validation():
+    acid_h = embed("CC(=O)O", 2, seed=11)
+    amide_h = embed("CC(=O)N", 2, seed=17)
+    acid_no_h = Chem.RemoveHs(acid_h)
+    amide_no_h = Chem.RemoveHs(amide_h)
+
+    n_acid_before = acid_no_h.GetNumAtoms()
+    n_amide_before = amide_no_h.GetNumAtoms()
+    scores = electrostatic_score_rdkit(acid_no_h, [acid_no_h, amide_no_h], fit_conf_ids=[0, [0, 1]])
+    assert acid_no_h.GetNumAtoms() == n_acid_before
+    assert amide_no_h.GetNumAtoms() == n_amide_before
+    assert not any(a.HasProp("_GasteigerCharge") for a in acid_no_h.GetAtoms())
+    assert scores.shape == (3,)
+    assert scores[0] == pytest.approx(1.0, abs=1e-6)
+
+    q_work = Chem.AddHs(Chem.Mol(acid_no_h, confId=0), addCoords=True)
+    AllChem.ComputeGasteigerCharges(q_work)
+    q_charges = [float(a.GetProp("_GasteigerCharge")) for a in q_work.GetAtoms()]
+    f_work = Chem.AddHs(Chem.Mol(amide_no_h), addCoords=True)
+    AllChem.ComputeGasteigerCharges(f_work)
+    f_charges = [float(a.GetProp("_GasteigerCharge")) for a in f_work.GetAtoms()]
+    manual = electrostatic_score(
+        q_work.GetConformer().GetPositions(),
+        q_charges,
+        f_work.GetConformer(1).GetPositions(),
+        f_charges,
+    )
+    np.testing.assert_allclose(scores[2], manual[0], atol=1e-6)
+
+    mmff_scores = electrostatic_score_rdkit(acid_h, amide_h, charges="mmff")
+    q_mmff = AllChem.MMFFGetMoleculeProperties(acid_h)
+    f_mmff = AllChem.MMFFGetMoleculeProperties(amide_h)
+    q_mmff_charges = [q_mmff.GetMMFFPartialCharge(i) for i in range(acid_h.GetNumAtoms())]
+    f_mmff_charges = [f_mmff.GetMMFFPartialCharge(i) for i in range(amide_h.GetNumAtoms())]
+    expected_mmff = electrostatic_score(
+        acid_h.GetConformer().GetPositions(),
+        q_mmff_charges,
+        np.concatenate([amide_h.GetConformer(0).GetPositions(), amide_h.GetConformer(1).GetPositions()]),
+        f_mmff_charges + f_mmff_charges,
+        fit_offsets=[0, amide_h.GetNumAtoms(), 2 * amide_h.GetNumAtoms()],
+    )
+    np.testing.assert_allclose(mmff_scores, expected_mmff, atol=1e-6)
+
+    for idx, atom in enumerate(acid_h.GetAtoms()):
+        atom.SetDoubleProp("custom_q", (-1.0) ** idx * 0.1)
+    for idx, atom in enumerate(amide_h.GetAtoms()):
+        atom.SetDoubleProp("custom_q", (-1.0) ** idx * 0.2)
+    aligned = overlay(ShapeSet.from_rdkit([acid_h], conf_ids=[0]), ShapeSet.from_rdkit([amide_h], conf_ids=[0]))
+    prop_scores = electrostatic_score_rdkit(
+        acid_h, amide_h, query_conf_id=0, fit_conf_ids=0, charge_prop="custom_q", transform=aligned.transform,
+    )
+    manual_prop = electrostatic_score(
+        acid_h.GetConformer(0).GetPositions(),
+        [float(a.GetProp("custom_q")) for a in acid_h.GetAtoms()],
+        amide_h.GetConformer(0).GetPositions(),
+        [float(a.GetProp("custom_q")) for a in amide_h.GetAtoms()],
+        transform=aligned.transform,
+    )
+    np.testing.assert_allclose(prop_scores, manual_prop, atol=1e-6)
+
+    with pytest.raises(ValueError, match="charges"):
+        electrostatic_score_rdkit(acid_h, amide_h, **{"charges": "am1bcc"})
+    with pytest.raises(ValueError, match="add_hs"):
+        electrostatic_score_rdkit(acid_h, amide_h, charge_prop="custom_q", add_hs=True)
+    with pytest.raises(ValueError, match="missing charge property"):
+        electrostatic_score_rdkit(acid_h, amide_h, charge_prop="missing_q")
+
+    nh4 = Chem.MolFromSmiles("[NH4+]")
+    AllChem.EmbedMolecule(nh4, randomSeed=5)
+    nh4_h = Chem.AddHs(nh4, addCoords=True)
+    assert electrostatic_score_rdkit(nh4, nh4_h)[0] == pytest.approx(1.0, abs=1e-6)
+
+    bool_mol = Chem.Mol(acid_h)
+    for atom in bool_mol.GetAtoms():
+        atom.SetBoolProp("bool_q", True)
+    with pytest.raises(ValueError, match="invalid charge property"):
+        electrostatic_score_rdkit(bool_mol, amide_h, charge_prop="bool_q", add_hs=False)
+
+    cu_atom = Chem.MolFromSmiles("[Cu+2]")
+    cu_conf = Chem.Conformer(1)
+    cu_conf.SetAtomPosition(0, (3.0, 0.0, 0.0))
+    cu_conf.Set3D(True)
+    cu_atom.AddConformer(cu_conf, assignId=True)
+    cu_mol = Chem.CombineMols(Chem.AddHs(embed("CCO", 1), addCoords=True), cu_atom)
+    with pytest.raises(ValueError, match="Gasteiger"):
+        electrostatic_score_rdkit(acid_h, cu_mol, add_hs=False)
+    for idx, atom in enumerate(cu_mol.GetAtoms()):
+        atom.SetDoubleProp("custom_q", 2.0 if atom.GetAtomicNum() == 29 else (-0.1 if idx % 2 else 0.1))
+    cu_scores = electrostatic_score_rdkit(acid_h, cu_mol, charge_prop="custom_q")
+    assert np.isfinite(cu_scores).all()

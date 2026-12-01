@@ -26,7 +26,7 @@ The `rdkit` extra enables SDF and RDKit molecule I/O. Omit `[rdkit]` if you alre
 | `ShapeSet.save`, `ShapeSet.load` | Reuse prepared libraries from disk |
 | `ColorForceField` | Set color types, SMARTS, radii, and interactions |
 | `ShapeQuery` | Combine aligned ligands, edit pharmacophores, and score receptor clashes |
-| `electrostatic_score` | Rescore aligned poses from atomic partial charges |
+| `electrostatic_score`, `electrostatic_score_rdkit` | Rescore aligned poses from atomic partial charges |
 | `overlay`, `overlay_batch` | Align each conformer to one or more queries |
 | `score`, `score_batch` | Score existing poses in a common coordinate system |
 | `overlay_shards` | Load and score a library one archive at a time |
