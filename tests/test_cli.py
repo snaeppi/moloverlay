@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import struct
 from threading import Event, Thread
+import time
 import zipfile
 
 import numpy as np
@@ -16,10 +17,19 @@ import pytest
 from rdkit import Chem
 
 from metalrocs import ColorForceField, ShapeQuery, ShapeSet, screen
-from metalrocs._cli import _aligned_hits, main
+from metalrocs._cli import _SourceReader, _aligned_hits, main
+from metalrocs._rdkit_io import _iter_byte_lines
+from metalrocs._screen import _archive_id
 from metalrocs._sdf import _write_aligned_conformers
 from metalrocs._server import _ScreenServer
-from metalrocs._shapeset_io import inspect_archive_metadata, read_binary_directory
+from metalrocs._shapeset_io import (
+    _SOURCE_SPANS_ID,
+    inspect_archive_metadata,
+    read_binary_directory,
+    read_source_spans,
+    read_source_spans_file,
+    source_fingerprint,
+)
 
 
 def _write_sdf(path, molecules):
@@ -1010,3 +1020,866 @@ def test_oversized_metal_buffer_mrocs_rejected_and_noncontig_prepare_fails(tmp_p
         main(["prepare", str(noncontig_sdf), str(shards_out), "--shard-size", "2", "--group-by", "mol_id"])
     assert exc_info.value.code == 2
     assert not shards_out.exists()
+
+
+def test_source_spans_index_and_export_fallbacks(tmp_path, mols):
+    sdf_source = tmp_path / "library.sdf"
+    gz_source = tmp_path / "library.sdf.gz"
+    cx_source = tmp_path / "library.cxsmiles"
+    query_sdf = tmp_path / "query.sdf"
+
+    displaced = Chem.Mol(mols[0], confId=1)
+    displaced.GetConformer(1).SetId(0)
+    conf = displaced.GetConformer(0)
+    for idx, xyz in enumerate(conf.GetPositions() + [6.0, -2.0, 3.0]):
+        conf.SetAtomPosition(idx, xyz)
+    with Chem.SDWriter(str(sdf_source)) as writer:
+        for mol, cid, name in ((mols[1], 0, "other"), (mols[0], 0, "target"), (displaced, 0, "target")):
+            rec = Chem.Mol(mol, confId=cid)
+            rec.SetProp("_Name", name)
+            writer.write(rec, confId=cid)
+    import gzip
+    gz_source.write_bytes(gzip.compress(sdf_source.read_bytes()))
+    cx_source.write_text(
+        "# header\nCCC |(0,0,0;1.5,0,0;2,1,0.5)| propane\nCC |(0,0,0;1.5,0,0.5)| ethane\n",
+        encoding="utf-8",
+    )
+    _write_sdf(query_sdf, [("query", displaced)])
+
+    archive = tmp_path / "grouped.mrocs"
+    shards_dir = tmp_path / "shards"
+    cx_archive = tmp_path / "cx.mrocs"
+    legacy_archive = tmp_path / "legacy.mrocs"
+
+    assert main(["prepare", str(sdf_source), str(archive), "--group-by", "_Name"]) == 0
+    assert main(["prepare", str(sdf_source), str(shards_dir), "--shard-size", "1", "--group-by", "_Name"]) == 0
+    assert main(["prepare", str(cx_source), str(cx_archive)]) == 0
+    ShapeSet.load(archive).save(legacy_archive)
+
+    spans = read_source_spans(archive, [0, 2], sdf_source)
+    assert spans is not None and len(spans) == 2
+    assert read_source_spans(legacy_archive, [0], sdf_source) is None
+    shard_paths = sorted(shards_dir.glob("*.mrocs"))
+    assert read_source_spans(shard_paths[1], [0, 1], sdf_source) is not None
+    assert read_source_spans(cx_archive, [0, 1], cx_source) is not None
+
+    out_fast = tmp_path / "out_fast.sdf"
+    out_legacy = tmp_path / "out_legacy.sdf"
+    out_gz = tmp_path / "out_gz.sdf"
+    out_cx = tmp_path / "out_cx.sdf"
+    out_cx_legacy = tmp_path / "out_cx_legacy.sdf"
+    cx_legacy = tmp_path / "cx_legacy.mrocs"
+    ShapeSet.load(cx_archive).save(cx_legacy)
+    assert main(["screen", str(query_sdf), *map(str, shard_paths), "--top-k", "1", "--per-conformer", "--sdf", str(out_fast), "--source", str(sdf_source)]) == 0
+    assert main(["screen", str(query_sdf), str(legacy_archive), "--top-k", "1", "--per-conformer", "--sdf", str(out_legacy), "--source", str(sdf_source)]) == 0
+    assert main(["screen", str(query_sdf), str(archive), "--top-k", "1", "--per-conformer", "--sdf", str(out_gz), "--source", str(gz_source)]) == 0
+    assert main(["screen", str(cx_archive), str(cx_archive), "--by", "shape", "--top-k", "1", "--sdf", str(out_cx), "--source", str(cx_source)]) == 0
+    assert main(["screen", str(cx_legacy), str(cx_legacy), "--by", "shape", "--top-k", "1", "--sdf", str(out_cx_legacy), "--source", str(cx_source)]) == 0
+
+    for sdf_out in (out_fast, out_legacy, out_gz):
+        [mol_out] = list(Chem.SDMolSupplier(str(sdf_out), removeHs=False))
+        assert mol_out.GetProp("_Name") == "target"
+        assert mol_out.GetIntProp("conf_id") == 1
+        np.testing.assert_allclose(mol_out.GetConformer().GetPositions(), displaced.GetConformer(0).GetPositions(), atol=2e-4)
+
+    for cx_out in (out_cx, out_cx_legacy):
+        [cx_mol] = list(Chem.SDMolSupplier(str(cx_out), removeHs=False))
+        assert cx_mol.GetProp("_Name") == "propane"
+
+    with _ScreenServer(
+        ("127.0.0.1", 0), ShapeSet.load(archive), sdf_source,
+        shard_paths=[archive],
+    ) as server:
+        thread = Thread(target=server.serve_forever)
+        thread.start()
+        conn = HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+        try:
+            req = json.dumps({"sdf": query_sdf.read_text(), "top_k": 1, "per_molecule": False, "aligned_sdf": True})
+            conn.request("POST", "/screen", req, {"Content-Type": "application/json"})
+            resp = conn.getresponse()
+            assert resp.status == 200
+            data = json.load(resp)
+            [hit_mol] = list(Chem.ForwardSDMolSupplier(BytesIO(data["aligned_sdf"].encode()), removeHs=False))
+            assert hit_mol.GetIntProp("conf_id") == 1
+
+            with sdf_source.open("a", encoding="utf-8") as append_fh:
+                append_fh.write("\n")
+                rec = Chem.Mol(mols[2], confId=0)
+                rec.SetProp("_Name", "extra")
+                append_fh.write(Chem.MolToMolBlock(rec) + "$$$$\n")
+            assert read_source_spans(archive, [2], sdf_source) is None
+            conn.request("POST", "/screen", req, {"Content-Type": "application/json"})
+            resp2 = conn.getresponse()
+            assert resp2.status == 200
+            data2 = json.load(resp2)
+            [hit_mol2] = list(Chem.ForwardSDMolSupplier(BytesIO(data2["aligned_sdf"].encode()), removeHs=False))
+            assert hit_mol2.GetIntProp("conf_id") == 1
+        finally:
+            conn.close()
+            server.shutdown()
+            thread.join(timeout=5)
+
+
+def test_prepare_grouped_with_skip_invalid_and_interleaved_groups_exports_exact_records(tmp_path, mols):
+    from rdkit.Chem import AllChem
+
+    displaced = Chem.Mol(mols[2], confId=0)
+    conf = displaced.GetConformer(0)
+    for atom_idx in range(displaced.GetNumAtoms()):
+        pos = conf.GetAtomPosition(atom_idx)
+        conf.SetAtomPosition(atom_idx, (pos.x + 50.0, pos.y, pos.z))
+
+    bad_2d = Chem.MolFromSmiles("CCO")
+    assert bad_2d is not None
+    AllChem.Compute2DCoords(bad_2d)
+
+    sdf_source = tmp_path / "interleaved.sdf"
+    with Chem.SDWriter(str(sdf_source)) as writer:
+        for mol, cid, name in (
+            (mols[1], 0, "target"),
+            (mols[0], 0, "other"),
+            (bad_2d, 0, "invalid"),
+            (displaced, 0, "target"),
+        ):
+            rec = Chem.Mol(mol, confId=cid)
+            rec.SetProp("_Name", name)
+            writer.write(rec, confId=cid)
+
+    query_sdf = tmp_path / "query.sdf"
+    _write_sdf(query_sdf, [("query", displaced)])
+    archive = tmp_path / "grouped.mrocs"
+    out_sdf = tmp_path / "out.sdf"
+
+    assert main(["prepare", str(sdf_source), str(archive), "--group-by", "_Name", "--skip-invalid"]) == 0
+    spans = read_source_spans(archive, [2], sdf_source)
+    assert spans is not None and 2 in spans
+    assert sdf_source.read_bytes()[spans[2][0] : spans[2][1]].lstrip().startswith(b"target")
+
+    assert main(["screen", str(query_sdf), str(archive), "--top-k", "1", "--per-conformer", "--sdf", str(out_sdf), "--source", str(sdf_source)]) == 0
+    [hit] = list(Chem.SDMolSupplier(str(out_sdf), removeHs=False))
+    assert hit.GetProp("_Name") == "target"
+    assert hit.GetIntProp("conf_id") == 1
+    np.testing.assert_allclose(hit.GetConformer().GetPositions(), displaced.GetConformer(0).GetPositions(), atol=2e-4)
+
+
+def test_stale_cxsmiles_span_falls_back_when_fingerprint_collides(tmp_path):
+    cx_source = tmp_path / "colliding.cxsmiles"
+    archive = tmp_path / "colliding.mrocs"
+    out_sdf = tmp_path / "out.sdf"
+
+    head_pad = ("# " + "a" * 126 + "\n") * 36
+    rec1 = "CCC |(0,0,0;1.5,0,0;3.0,0.1,0.5)| propane  \n"
+    rec2 = "CCO |(0,0,0;1.2,1.1,0;0.1,2.2,0.5)| ethanol\n"
+    comment_line = "# " + "c" * (len(rec1) - 3) + "\n"
+    assert len(rec1.encode()) == len(rec2.encode()) == len(comment_line.encode())
+    tail_pad = ("# " + "b" * 126 + "\n") * 96
+    cx_source.write_text(head_pad + rec1 + rec2 + comment_line + tail_pad, encoding="utf-8")
+
+    assert main(["prepare", str(cx_source), str(archive)]) == 0
+    fp_before = source_fingerprint(cx_source)
+
+    cx_source.write_text(head_pad + comment_line + rec1 + rec2 + tail_pad, encoding="utf-8")
+    assert source_fingerprint(cx_source) == fp_before
+
+    query_eth = tmp_path / "ethanol.mrocs"
+    ShapeSet.load(archive)[1].save(query_eth)
+    assert main(["screen", str(query_eth), str(archive), "--by", "shape", "--top-k", "1", "--sdf", str(out_sdf), "--source", str(cx_source)]) == 0
+    [hit] = list(Chem.SDMolSupplier(str(out_sdf), removeHs=False))
+    assert hit.GetProp("_Name") == "ethanol"
+    assert Chem.MolToSmiles(Chem.RemoveHs(hit)) == "CCO"
+    assert any(atom.GetAtomicNum() == 8 for atom in hit.GetAtoms())
+
+
+def test_cxsmiles_nbsp_comment_and_atomic_midread_replacement(tmp_path, mols, monkeypatch):
+    import metalrocs._cli as cli_mod
+
+    nbsp_cx = tmp_path / "nbsp.cxsmiles"
+    nbsp_cx.write_text(
+        "\u00a0# nbsp comment\nCCC |(0,0,0;1.5,0,0;2,1,0.5)| propane\nCC |(0,0,0;1.5,0,0.5)| ethane\n",
+        encoding="utf-8",
+    )
+    arc = tmp_path / "nbsp.mrocs"
+    legacy = tmp_path / "nbsp_legacy.mrocs"
+    out_nbsp = tmp_path / "nbsp.sdf"
+    assert main(["prepare", str(nbsp_cx), str(arc)]) == 0
+    spans = read_source_spans(arc, [0, 1], nbsp_cx)
+    assert spans is not None and len(spans) == 2
+    ShapeSet.load(arc).save(legacy)
+    assert main(["screen", str(arc), str(legacy), "--by", "shape", "--top-k", "1", "--sdf", str(out_nbsp), "--source", str(nbsp_cx)]) == 0
+    [hit] = list(Chem.SDMolSupplier(str(out_nbsp), removeHs=False))
+    assert hit.GetProp("_Name") == "propane"
+    assert Chem.MolToSmiles(Chem.RemoveHs(hit)) == "CCC"
+
+    src = tmp_path / "atomic.sdf"
+    new_src = tmp_path / "atomic_new.sdf"
+    sdf_arc = tmp_path / "atomic.mrocs"
+    sdf_legacy = tmp_path / "atomic_legacy.mrocs"
+    _write_sdf(src, [("first", mols[0]), ("second", mols[1])])
+    _write_sdf(new_src, [("prepended", mols[2]), ("first", mols[0]), ("second", mols[1])])
+    assert main(["prepare", str(src), str(sdf_arc)]) == 0
+    ShapeSet.load(sdf_arc).save(sdf_legacy)
+
+    orig_scan = cli_mod._scan_source_spans_file
+    swapped = False
+
+    def swap_on_scan(f, *, is_cxsmiles, wanted=None):
+        nonlocal swapped
+        if not swapped:
+            swapped = True
+            os.replace(new_src, src)
+        return orig_scan(f, is_cxsmiles=is_cxsmiles, wanted=wanted)
+
+    monkeypatch.setattr(cli_mod, "_scan_source_spans_file", swap_on_scan)
+    reader = _SourceReader(cache_offsets=False)
+    got1 = reader.read(src, [(sdf_legacy, None, 1, 1)], expected_atoms={1: mols[1].GetNumHeavyAtoms()})
+    assert swapped
+    assert got1[1].GetProp("_Name") == "second"
+    got2 = reader.read(src, [(sdf_legacy, None, 0, 0)], expected_atoms={0: mols[2].GetNumHeavyAtoms()})
+    assert got2[0].GetProp("_Name") == "prepended"
+
+    trunc_src = tmp_path / "inplace_trunc.sdf"
+    trunc_arc = tmp_path / "inplace_trunc.mrocs"
+    trunc_legacy = tmp_path / "inplace_trunc_legacy.mrocs"
+    _write_sdf(trunc_src, [("first", mols[0]), ("second", mols[1])])
+    assert main(["prepare", str(trunc_src), str(trunc_arc)]) == 0
+    ShapeSet.load(trunc_arc).save(trunc_legacy)
+    truncated = False
+
+    def truncate_on_scan(f, *, is_cxsmiles, wanted=None):
+        nonlocal truncated
+        spans_result = orig_scan(f, is_cxsmiles=is_cxsmiles, wanted=wanted)
+        if not truncated:
+            truncated = True
+            with trunc_src.open("r+b") as tf:
+                tf.truncate(0)
+        return spans_result
+
+    monkeypatch.setattr(cli_mod, "_scan_source_spans_file", truncate_on_scan)
+    trunc_reader = _SourceReader(cache_offsets=True)
+    with pytest.raises(ValueError, match="truncated molecule record|missing molecule records"):
+        trunc_reader.read(trunc_src, [(trunc_legacy, None, 1, 1)], expected_atoms={1: mols[1].GetNumHeavyAtoms()})
+    assert truncated
+
+
+def test_cr_only_sdf_and_cxsmiles_prepare_and_export(tmp_path, mols):
+    shifted = Chem.Mol(mols[2], confId=0)
+    conf = shifted.GetConformer(0)
+    for atom_idx in range(shifted.GetNumAtoms()):
+        pos = conf.GetAtomPosition(atom_idx)
+        conf.SetAtomPosition(atom_idx, (pos.x + 40.0, pos.y, pos.z))
+
+    lf_sdf = tmp_path / "lf.sdf"
+    _write_sdf(lf_sdf, [("other", mols[1]), ("best", shifted)])
+    cr_sdf = tmp_path / "cr.sdf"
+    cr_sdf.write_bytes(lf_sdf.read_text(encoding="utf-8").replace("\r\n", "\n").replace("\n", "\r").encode("utf-8"))
+    assert b"\n" not in cr_sdf.read_bytes()
+
+    query_sdf = tmp_path / "query.sdf"
+    _write_sdf(query_sdf, [("query", shifted)])
+    assert len(ShapeSet.from_sdf(cr_sdf)) == 2
+
+    sdf_arc = tmp_path / "cr_sdf.mrocs"
+    sdf_legacy = tmp_path / "cr_sdf_legacy.mrocs"
+    assert main(["prepare", str(cr_sdf), str(sdf_arc)]) == 0
+    sdf_spans = read_source_spans(sdf_arc, [0, 1], cr_sdf)
+    assert sdf_spans is not None and len(sdf_spans) == 2
+    ShapeSet.load(sdf_arc).save(sdf_legacy)
+
+    for idx, arc in enumerate((sdf_arc, sdf_legacy)):
+        out = tmp_path / f"cr_sdf_out_{idx}.sdf"
+        assert main(["screen", str(query_sdf), str(arc), "--top-k", "1", "--sdf", str(out), "--source", str(cr_sdf)]) == 0
+        [hit] = list(Chem.SDMolSupplier(str(out), removeHs=False))
+        assert hit.GetProp("_Name") == "best"
+        np.testing.assert_allclose(hit.GetConformer().GetPositions(), shifted.GetConformer(0).GetPositions(), atol=2e-4)
+
+    cr_cx = tmp_path / "cr.cxsmiles"
+    cr_cx.write_bytes(b"# cr header\rCCC |(0,0,0;1.5,0,0;2,1,0.5)| propane\rCC |(0,0,0;1.5,0,0.5)| ethane\r")
+    assert b"\n" not in cr_cx.read_bytes()
+
+    cx_arc = tmp_path / "cr_cx.mrocs"
+    cx_legacy = tmp_path / "cr_cx_legacy.mrocs"
+    assert main(["prepare", str(cr_cx), str(cx_arc)]) == 0
+    cx_spans = read_source_spans(cx_arc, [0, 1], cr_cx)
+    assert cx_spans is not None and len(cx_spans) == 2
+    ShapeSet.load(cx_arc).save(cx_legacy)
+
+    for idx, arc in enumerate((cx_arc, cx_legacy)):
+        out = tmp_path / f"cr_cx_out_{idx}.sdf"
+        assert main(["screen", str(cx_arc), str(arc), "--by", "shape", "--top-k", "1", "--sdf", str(out), "--source", str(cr_cx)]) == 0
+        [hit] = list(Chem.SDMolSupplier(str(out), removeHs=False))
+        assert hit.GetProp("_Name") == "propane"
+
+
+def test_source_reader_evicts_cached_offsets_on_source_replacement(tmp_path, mols):
+    src = tmp_path / "src.sdf"
+    tmp_src = tmp_path / "src.tmp.sdf"
+    archive = tmp_path / "lib.mrocs"
+    legacy = tmp_path / "legacy.mrocs"
+    _write_sdf(src, [("first", mols[0]), ("second", mols[1])])
+    assert main(["prepare", str(src), str(archive)]) == 0
+    ShapeSet.load(archive).save(legacy)
+
+    reader = _SourceReader(cache_offsets=True)
+    first_read = reader.read(src, [(legacy, None, 1, 1)], expected_atoms={1: mols[1].GetNumHeavyAtoms()})
+    assert first_read[1].GetProp("_Name") == "second"
+    assert len(reader._offset_cache) == 1
+
+    _write_sdf(tmp_src, [("first", mols[0]), ("replaced", mols[2])])
+    os.replace(tmp_src, src)
+    second_read = reader.read(src, [(legacy, None, 1, 1)], expected_atoms={1: mols[2].GetNumHeavyAtoms()})
+    assert second_read[1].GetProp("_Name") == "replaced"
+    assert len(reader._offset_cache) == 1
+
+
+def test_sdf_formfeed_and_nbsp_delimiters_and_deleted_resident_archive(tmp_path, mols):
+    shifted = Chem.Mol(mols[2], confId=0)
+    conf = shifted.GetConformer(0)
+    for atom_idx in range(shifted.GetNumAtoms()):
+        pos = conf.GetAtomPosition(atom_idx)
+        conf.SetAtomPosition(atom_idx, (pos.x + 35.0, pos.y, pos.z))
+
+    base_sdf = tmp_path / "base.sdf"
+    _write_sdf(base_sdf, [("first", mols[1]), ("target", shifted)])
+    base_bytes = base_sdf.read_bytes()
+    delim = b"\n$$$$\n" if b"\r\n" not in base_bytes else b"\r\n$$$$\r\n"
+    nl = b"\r\n" if b"\r\n" in base_bytes else b"\n"
+
+    query_sdf = tmp_path / "query.sdf"
+    _write_sdf(query_sdf, [("query", shifted)])
+    expected_smiles = Chem.MolToSmiles(Chem.RemoveHs(shifted))
+
+    for tag, prefix in (("ff", b"\x0c"), ("nbsp", "\u00a0".encode("utf-8"))):
+        sdf_file = tmp_path / f"{tag}.sdf"
+        sdf_file.write_bytes(base_bytes.replace(delim, nl + prefix + b"$$$$" + nl))
+        arc = tmp_path / f"{tag}.mrocs"
+        legacy = tmp_path / f"{tag}_legacy.mrocs"
+        assert main(["prepare", str(sdf_file), str(arc)]) == 0
+        spans = read_source_spans(arc, [0, 1], sdf_file)
+        assert spans is not None and len(spans) == 2
+        ShapeSet.load(arc).save(legacy)
+
+        for idx, db_path in enumerate((arc, legacy)):
+            out_sdf = tmp_path / f"{tag}_out_{idx}.sdf"
+            assert main(["screen", str(query_sdf), str(db_path), "--top-k", "1", "--sdf", str(out_sdf), "--source", str(sdf_file)]) == 0
+            [hit] = list(Chem.SDMolSupplier(str(out_sdf), removeHs=False))
+            assert hit.GetProp("_Name") == "target"
+            assert Chem.MolToSmiles(Chem.RemoveHs(hit)) == expected_smiles
+            np.testing.assert_allclose(hit.GetConformer().GetPositions(), shifted.GetConformer(0).GetPositions(), atol=2e-4)
+
+    res_src = tmp_path / "resident.sdf"
+    res_arc = tmp_path / "resident.mrocs"
+    _write_sdf(res_src, [("first", mols[1]), ("target", shifted)])
+    assert main(["prepare", str(res_src), str(res_arc)]) == 0
+    with res_arc.open("rb") as af:
+        res_id = _archive_id(af.fileno())
+        resident_db = ShapeSet._load_file(af, mmap=False)
+    res_arc.unlink()
+
+    with _ScreenServer(
+        ("127.0.0.1", 0),
+        resident_db,
+        res_src,
+        mmap=False,
+        shard_paths=[res_arc],
+        shard_archive_ids=[res_id],
+    ) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        conn = HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+        try:
+            conn.request(
+                "POST",
+                "/screen",
+                json.dumps({"sdf": query_sdf.read_text(), "top_k": 1, "aligned_sdf": True}),
+                {"Content-Type": "application/json"},
+            )
+            resp = conn.getresponse()
+            assert resp.status == 200
+            data = json.load(resp)
+            [hit] = list(Chem.ForwardSDMolSupplier(BytesIO(data["aligned_sdf"].encode()), removeHs=False))
+            assert hit.GetProp("_Name") == "target"
+            assert Chem.MolToSmiles(Chem.RemoveHs(hit)) == expected_smiles
+        finally:
+            conn.close()
+            server.shutdown()
+            thread.join(timeout=5)
+
+
+def test_truncated_archive_span_fallback_and_linear_byte_lines(tmp_path, mols, monkeypatch):
+    from metalrocs import _shapeset_io as shapeset_io
+
+    src = tmp_path / "src.sdf"
+    arc = tmp_path / "lib.mrocs"
+    _write_sdf(src, [("first", mols[0]), ("second", mols[1])])
+    assert main(["prepare", str(src), str(arc)]) == 0
+    fp = source_fingerprint(src)
+
+    full_bytes = arc.read_bytes()
+    with arc.open("rb") as f:
+        real_entries = shapeset_io.read_binary_directory(f, include_unknown_skippable=True)
+    meta_off, meta_len = real_entries[shapeset_io._SOURCE_META_ID]
+    spans_off, _ = real_entries[_SOURCE_SPANS_ID]
+    span_size = shapeset_io._SPAN_ENTRY.size
+    state = {"meta_read": False, "span_short_read": False}
+
+    class _ShortSpanHandle:
+        def __init__(self, data: bytes):
+            self._inner = BytesIO(data)
+            self._pos = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def seek(self, pos: int) -> int:
+            self._pos = pos
+            return self._inner.seek(pos)
+
+        def read(self, n: int = -1) -> bytes:
+            start = self._pos
+            data = self._inner.read(n)
+            self._pos = self._inner.tell()
+            if start == meta_off and len(data) == meta_len:
+                state["meta_read"] = True
+            if start >= spans_off and n == span_size:
+                state["span_short_read"] = True
+                return data[:12]
+            return data
+
+    monkeypatch.setattr(
+        shapeset_io,
+        "read_binary_directory",
+        lambda f, include_unknown_skippable=False: real_entries,
+    )
+    assert read_source_spans_file(_ShortSpanHandle(full_bytes[:meta_off + 4]), [1], fp) is None
+    assert not state["meta_read"]
+
+    assert read_source_spans_file(_ShortSpanHandle(full_bytes), [1], fp) is None
+    assert state["meta_read"] and state["span_short_read"]
+
+    state["meta_read"] = False
+    state["span_short_read"] = False
+    orig_open = Path.open
+
+    def open_short_arc(self, *args, **kwargs):
+        if self == arc:
+            return _ShortSpanHandle(full_bytes)
+        return orig_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", open_short_arc)
+    out_mols = _SourceReader().read(src, [(arc, None, 1, 1)], expected_atoms={1: mols[1].GetNumHeavyAtoms()})
+    assert state["meta_read"] and state["span_short_read"]
+    assert out_mols[1].GetProp("_Name") == "second"
+
+    oversize_entries = dict(real_entries)
+    oversize_entries[shapeset_io._SOURCE_META_ID] = (meta_off, 4 * 1024**3)
+
+    class _NoLargeReadHandle:
+        def __init__(self, data: bytes):
+            self._inner = BytesIO(data)
+            self._pos = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def seek(self, pos: int) -> int:
+            self._pos = pos
+            return self._inner.seek(pos)
+
+        def read(self, n: int = -1) -> bytes:
+            start = self._pos
+            if n > 4096 or start == meta_off:
+                raise AssertionError(f"unexpected read at {start} of length {n}")
+            data = self._inner.read(n)
+            self._pos = self._inner.tell()
+            return data
+
+    monkeypatch.setattr(
+        shapeset_io,
+        "read_binary_directory",
+        lambda f, include_unknown_skippable=False: oversize_entries,
+    )
+    assert read_source_spans_file(_NoLargeReadHandle(full_bytes), [1], fp) is None
+    monkeypatch.setattr(
+        Path,
+        "open",
+        lambda self, *args, **kwargs: _NoLargeReadHandle(full_bytes) if self == arc else orig_open(self, *args, **kwargs),
+    )
+    out_mols_oversize = _SourceReader().read(src, [(arc, None, 1, 1)], expected_atoms={1: mols[1].GetNumHeavyAtoms()})
+    assert out_mols_oversize[1].GetProp("_Name") == "second"
+    monkeypatch.undo()
+
+    sample = b"ab\r\ncd\ref\x0c$$$$\r\ngh\n"
+    expected_sample = [
+        (b"ab\r\n", 0, 4),
+        (b"cd\r", 4, 7),
+        (b"ef\x0c$$$$\r\n", 7, 16),
+        (b"gh\n", 16, 19),
+    ]
+    for cs in (1, 2, 3, 5, 7, 64):
+        assert list(_iter_byte_lines(BytesIO(sample), chunk_size=cs)) == expected_sample
+
+    big_line = b"a" * (16 * 1024 * 1024) + b"\n"
+    t_line0 = time.perf_counter()
+    long_res = list(_iter_byte_lines(BytesIO(big_line), chunk_size=65536))
+    t_line1 = time.perf_counter()
+    assert len(long_res) == 1 and long_res[0][1] == 0 and long_res[0][2] == len(big_line)
+    assert (t_line1 - t_line0) < 1.0
+
+    line = b"  1.0000  2.0000  3.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n"
+    big = (line * 16 + b"$$$$\n") * 4000
+    t0 = time.perf_counter()
+    count = sum(1 for _ in _iter_byte_lines(BytesIO(big), chunk_size=1_048_576))
+    elapsed = time.perf_counter() - t0
+    assert count == 4000 * 17
+    assert elapsed < 1.0
+
+
+def test_fifo_source_export_and_bounded_prepare_spans(tmp_path, mols):
+    import gzip
+    from metalrocs._cli import _iter_cxsmiles_with_spans
+    from metalrocs._rdkit_io import iter_rdkit_spans_packed, iter_sdf_packed
+
+    plain_sdf = tmp_path / "plain.sdf"
+    _write_sdf(plain_sdf, [("first", mols[0]), ("second", mols[1])])
+    plain_bytes = plain_sdf.read_bytes()
+    gz_buf = BytesIO()
+    with gzip.GzipFile(fileobj=gz_buf, mode="wb") as gz_out:
+        gz_out.write(plain_bytes)
+    gz_bytes = gz_buf.getvalue()
+
+    arc = tmp_path / "plain.mrocs"
+    assert main(["prepare", str(plain_sdf), str(arc)]) == 0
+
+    plain_cx = tmp_path / "plain.cxsmiles"
+    plain_cx.write_text(
+        "CCC |(0,0,0;1.5,0,0;2,1,0.5)| propane\nCC |(0,0,0;1.5,0,0.5)| ethane\n",
+        encoding="utf-8",
+    )
+    plain_cx_bytes = plain_cx.read_bytes()
+    cx_gz_buf = BytesIO()
+    with gzip.GzipFile(fileobj=cx_gz_buf, mode="wb") as cx_gz_out:
+        cx_gz_out.write(plain_cx_bytes)
+    cx_gz_bytes = cx_gz_buf.getvalue()
+
+    cx_arc = tmp_path / "plain_cx.mrocs"
+    assert main(["prepare", str(plain_cx), str(cx_arc)]) == 0
+
+    for suffix, payload, split_header in (
+        (".sdf", plain_bytes, False),
+        (".sdf.gz", gz_bytes, True),
+    ):
+        fifo = tmp_path / f"stream{suffix}"
+        os.mkfifo(fifo)
+
+        def _feed(target=fifo, data=payload, split=split_header):
+            with target.open("wb", buffering=0) as pipe:
+                if split:
+                    pipe.write(data[:1])
+                    time.sleep(0.02)
+                    pipe.write(data[1:2])
+                    time.sleep(0.02)
+                    pipe.write(data[2:])
+                else:
+                    pipe.write(data)
+
+        writer = Thread(target=_feed, daemon=True)
+        writer.start()
+        try:
+            read_back = _SourceReader().read(fifo, [(arc, None, 1, 1)], expected_atoms={1: mols[1].GetNumHeavyAtoms()})
+            assert read_back[1].GetProp("_Name") == "second"
+        finally:
+            writer.join(timeout=5)
+
+    cx_fifo = tmp_path / "split_stream.cxsmiles.gz"
+    os.mkfifo(cx_fifo)
+
+    def _feed_cx_split():
+        with cx_fifo.open("wb", buffering=0) as pipe:
+            pipe.write(cx_gz_bytes[:1])
+            time.sleep(0.02)
+            pipe.write(cx_gz_bytes[1:2])
+            time.sleep(0.02)
+            pipe.write(cx_gz_bytes[2:])
+
+    cx_split_writer = Thread(target=_feed_cx_split, daemon=True)
+    cx_split_writer.start()
+    try:
+        got_cx_gz = _SourceReader().read(cx_fifo, [(cx_arc, None, 1, 1)], expected_atoms={1: 2})
+        assert got_cx_gz[1].GetProp("_Name") == "ethane"
+    finally:
+        cx_split_writer.join(timeout=5)
+
+    blocks = plain_bytes.split(b"$$$$\n")
+    for tag, open_fifo, first_payload, arc_path, expected_name, expected_heavy, split in (
+        ("sdf", tmp_path / "open_writer.sdf", blocks[0] + b"$$$$\n", arc, "first", mols[0].GetNumHeavyAtoms(), False),
+        ("cx", tmp_path / "open_writer.cxsmiles", b"CCC |(0,0,0;1.5,0,0;2,1,0.5)| propane\n", cx_arc, "propane", 3, False),
+        (
+            "sdf_gz",
+            tmp_path / "open_writer.sdf.gz",
+            gzip.compress(blocks[0] + b"$$$$\n"),
+            arc,
+            "first",
+            mols[0].GetNumHeavyAtoms(),
+            True,
+        ),
+        (
+            "cx_gz",
+            tmp_path / "open_writer.cxsmiles.gz",
+            gzip.compress(b"CCC |(0,0,0;1.5,0,0;2,1,0.5)| propane\n"),
+            cx_arc,
+            "propane",
+            3,
+            True,
+        ),
+    ):
+        os.mkfifo(open_fifo)
+        done = Event()
+        state: dict[str, bool] = {}
+
+        def _feed_until_done(target=open_fifo, data=first_payload, do_split=split, ev=done, out=state):
+            with target.open("wb", buffering=0) as pipe:
+                if do_split:
+                    pipe.write(data[:1])
+                    time.sleep(0.02)
+                    pipe.write(data[1:])
+                else:
+                    pipe.write(data)
+                out["waited"] = ev.wait(timeout=5.0)
+
+        open_writer = Thread(target=_feed_until_done, daemon=True)
+        open_writer.start()
+        try:
+            read_early = _SourceReader().read(open_fifo, [(arc_path, None, 0, 0)], expected_atoms={0: expected_heavy})
+            assert open_writer.is_alive(), f"{tag} FIFO waited for EOF"
+            assert read_early[0].GetProp("_Name") == expected_name
+        finally:
+            done.set()
+            open_writer.join(timeout=5)
+        assert state.get("waited") is True
+
+    prep_fifo = tmp_path / "prep.sdf"
+    os.mkfifo(prep_fifo)
+    fifo_spans: dict[int, tuple[int, int, int]] = {}
+    fifo_info: dict[str, object] = {}
+
+    def _feed_prep():
+        with prep_fifo.open("wb") as pipe:
+            pipe.write(plain_bytes)
+
+    prep_writer = Thread(target=_feed_prep, daemon=True)
+    prep_writer.start()
+    try:
+        batches = list(
+            iter_sdf_packed(
+                prep_fifo, 1, True, True, False, False, 1, None, None,
+                record_spans=fifo_spans, source_info=fifo_info,
+            )
+        )
+        assert len(batches) == 2
+        assert fifo_spans == {}
+        assert "fingerprint" not in fifo_info
+    finally:
+        prep_writer.join(timeout=5)
+
+    skip_sdf = tmp_path / "skip_invalid.sdf"
+    invalid_block = b"\n\n\n  0  0  0  0  0  0  0  0  0  0999 V2000\nM  END\n"
+    skip_sdf.write_bytes(blocks[0] + b"$$$$\n" + invalid_block + b"$$$$\n" + blocks[1] + b"$$$$\n")
+    for w in (1, 2):
+        skip_spans: dict[int, tuple[int, int, int]] = {}
+        packed_batches = list(
+            iter_sdf_packed(
+                skip_sdf, 10, True, True, False, True, w, None, None,
+                record_spans=skip_spans,
+            )
+        )
+        assert len(packed_batches) == 1
+        assert sorted(skip_spans) == [0, 2]
+
+    cx_skip = tmp_path / "skip_planar.cxsmiles"
+    planar_line = "CCC |(0,0,0;1.5,0,0;3,0,0)| planar\n"
+    valid_line = "CCC |(0,0,0;1.5,0,0;2,1,0.5)| valid3d\n"
+    cx_skip.write_text(planar_line * 500 + valid_line, encoding="utf-8")
+    for w in (1, 2):
+        cx_spans: dict[int, tuple[int, int, int]] = {}
+        cx_batches = list(
+            iter_rdkit_spans_packed(
+                _iter_cxsmiles_with_spans(cx_skip, True),
+                10, True, True, w, None, cx_spans,
+            )
+        )
+        assert len(cx_batches) == 1
+        assert sorted(cx_spans) == [500]
+    cx_shards = tmp_path / "cx_skip_shards"
+    cx_out_sdf = tmp_path / "cx_skip_out.sdf"
+    assert main(["prepare", str(cx_skip), str(cx_shards), "--shard-size", "10", "--skip-invalid"]) == 0
+    [cx_shard_arc] = sorted(cx_shards.glob("*.mrocs"))
+    assert main(["screen", str(cx_shard_arc), str(cx_shard_arc), "--by", "shape", "--top-k", "1", "--sdf", str(cx_out_sdf), "--source", str(cx_skip)]) == 0
+    [cx_hit] = list(Chem.SDMolSupplier(str(cx_out_sdf), removeHs=False))
+    assert cx_hit.GetProp("_Name") == "valid3d"
+
+
+def test_source_reader_single_flight_oversize_span_and_digest_gating(tmp_path, mols, monkeypatch):
+    import gzip
+    import threading
+    import metalrocs._cli as cli_mod
+    import metalrocs._rdkit_io as rdkit_io_mod
+    from metalrocs._rdkit_io import record_digest
+
+    src_legacy = tmp_path / "legacy.sdf"
+    _write_sdf(src_legacy, [("first", mols[0]), ("second", mols[1])])
+    arc_legacy = tmp_path / "legacy.mrocs"
+    ShapeSet.from_sdf(src_legacy).save(arc_legacy)
+
+    reader = _SourceReader(cache_offsets=True)
+    orig_scan = cli_mod._scan_source_spans_file
+    scan_lock = threading.Lock()
+    scan_calls = 0
+
+    def _wrapped_scan(f, *, is_cxsmiles: bool, wanted=None):
+        nonlocal scan_calls
+        with scan_lock:
+            scan_calls += 1
+        time.sleep(0.05)
+        return orig_scan(f, is_cxsmiles=is_cxsmiles, wanted=wanted)
+
+    monkeypatch.setattr(cli_mod, "_scan_source_spans_file", _wrapped_scan)
+    barrier = threading.Barrier(6)
+    results = [""] * 6
+    errors = []
+
+    def _worker(slot: int) -> None:
+        try:
+            barrier.wait(timeout=5.0)
+            out = reader.read(
+                src_legacy,
+                [(arc_legacy, None, 1, 1)],
+                expected_atoms={1: mols[1].GetNumHeavyAtoms()},
+            )
+            results[slot] = out[1].GetProp("_Name")
+        except BaseException as exc:
+            errors.append(exc)
+
+    threads = [Thread(target=_worker, args=(i,)) for i in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=10)
+    assert not errors
+    assert results == ["second"] * 6
+    assert scan_calls == 1
+    cached_id, cached_arr = reader._offset_cache[src_legacy.resolve()]
+    assert isinstance(cached_id, str)
+    assert cached_arr.dtype == np.uint64
+    assert cached_arr.flags.writeable is False
+    monkeypatch.undo()
+
+    first_blk, second_blk, _ = src_legacy.read_bytes().split(b"$$$$\n")
+    big_pad = first_blk + b">  <PAD>\n" + (b"x" * 180_000) + b"\n\n"
+    zero_digest_src = tmp_path / "zero_digest.sdf"
+    zero_digest_src.write_bytes(big_pad + b"$$$$\n" + second_blk + b"$$$$\n")
+    zero_digest_arc = tmp_path / "zero_digest.mrocs"
+    assert main(["prepare", str(zero_digest_src), str(zero_digest_arc)]) == 0
+
+    forged_src = tmp_path / "forged.sdf"
+    forged_bytes = (
+        second_blk.replace(b"second", b"wrong_")
+        + b"$$$$"
+        + (b" " * 300)
+        + b"\n"
+        + big_pad
+        + b"$$$$\n"
+        + second_blk
+        + b"$$$$\n"
+    )
+    forged_src.write_bytes(forged_bytes)
+    forged_arc = tmp_path / "forged.mrocs"
+    assert main(["prepare", str(forged_src), str(forged_arc)]) == 0
+
+    read_sizes: list[int] = []
+    orig_open = Path.open
+
+    def _tracking_open(self, mode="r", *args, **kwargs):
+        fh = orig_open(self, mode, *args, **kwargs)
+        if self in (zero_digest_src, forged_src) and "b" in mode and "r" in mode:
+            orig_read = fh.read
+
+            def _wrapped_read(size=-1):
+                if size is not None and size > 0:
+                    read_sizes.append(size)
+                return orig_read(size)
+
+            fh.read = _wrapped_read
+        return fh
+
+    monkeypatch.setattr(Path, "open", _tracking_open)
+    monkeypatch.setattr(
+        cli_mod,
+        "read_source_spans_file",
+        lambda af, idxs, expected_fingerprint: {idx: (0, len(big_pad), 0) for idx in idxs},
+    )
+    out_zero = _SourceReader().read(zero_digest_src, [(zero_digest_arc, None, 1, 1)])
+    assert out_zero[1].GetProp("_Name") == "second"
+    assert read_sizes and max(read_sizes) <= 65_536
+
+    read_sizes.clear()
+    forged_digest = record_digest(forged_bytes)
+    monkeypatch.setattr(
+        cli_mod,
+        "read_source_spans_file",
+        lambda af, idxs, expected_fingerprint: {idx: (0, len(forged_bytes), forged_digest) for idx in idxs},
+    )
+    out_forged = _SourceReader().read(forged_src, [(forged_arc, None, 2, 2)])
+    assert out_forged[2].GetProp("_Name") == "second"
+    assert read_sizes and max(read_sizes) <= 65_536
+    monkeypatch.undo()
+
+    digest_calls = 0
+    orig_rdkit_digest = rdkit_io_mod.record_digest
+    orig_cli_digest = cli_mod.record_digest
+
+    def _spy_rdkit_digest(raw: bytes) -> int:
+        nonlocal digest_calls
+        digest_calls += 1
+        return orig_rdkit_digest(raw)
+
+    def _spy_cli_digest(raw: bytes) -> int:
+        nonlocal digest_calls
+        digest_calls += 1
+        return orig_cli_digest(raw)
+
+    monkeypatch.setattr(rdkit_io_mod, "record_digest", _spy_rdkit_digest)
+    monkeypatch.setattr(cli_mod, "record_digest", _spy_cli_digest)
+
+    gz_src = tmp_path / "src.sdf.gz"
+    gz_src.write_bytes(gzip.compress(src_legacy.read_bytes()))
+    ShapeSet.from_sdf(src_legacy)
+    assert digest_calls == 0
+    assert main(["prepare", str(src_legacy), str(tmp_path / "out.npz")]) == 0
+    assert digest_calls == 0
+    assert main(["prepare", str(gz_src), str(tmp_path / "gz.mrocs")]) == 0
+    assert digest_calls == 0
+
+    fifo = tmp_path / "digest_fifo.sdf"
+    os.mkfifo(fifo)
+
+    def _feed_fifo():
+        with fifo.open("wb") as pipe:
+            pipe.write(src_legacy.read_bytes())
+
+    writer = Thread(target=_feed_fifo, daemon=True)
+    writer.start()
+    try:
+        out_fifo = _SourceReader().read(fifo, [(arc_legacy, None, 1, 1)])
+        assert out_fifo[1].GetProp("_Name") == "second"
+    finally:
+        writer.join(timeout=5)
+    assert digest_calls == 0
+
+    assert main(["prepare", str(src_legacy), str(tmp_path / "reg.mrocs")]) == 0
+    assert digest_calls > 0

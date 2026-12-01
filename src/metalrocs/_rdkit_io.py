@@ -4,7 +4,6 @@ import concurrent.futures
 import functools
 import gzip
 import hashlib
-import io
 import math
 import multiprocessing
 import os
@@ -13,7 +12,7 @@ from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
-from io import BytesIO
+from io import BufferedIOBase, BytesIO
 from operator import index
 from pathlib import Path
 from typing import BinaryIO
@@ -21,6 +20,7 @@ from typing import BinaryIO
 import numpy as np
 
 from metalrocs._color import COLOR_RADIUS, MAX_FEATURE_TYPE, ColorForceField, _alphas
+from metalrocs._shapeset_io import record_digest, source_fingerprint_file
 
 # Bondi radii from RDKit External/pubchem_shape/PubChemShape.cpp, keyed by atomic number.
 BONDI_RADII = {
@@ -313,9 +313,11 @@ def _extract_mol_binaries_chunk(
 def _parse_sdf_block(block: str, sanitize: bool, remove_hs: bool, need_props: bool):
     from rdkit import Chem
 
+    text = block.replace("\r\n", "\n").replace("\r", "\n")
     if not need_props:
-        return Chem.MolFromMolBlock(block, sanitize=sanitize, removeHs=remove_hs)
-    text = block if block.endswith(("\n", "\r")) else block + "\n"
+        return Chem.MolFromMolBlock(text, sanitize=sanitize, removeHs=remove_hs)
+    if not text.endswith("\n"):
+        text += "\n"
     sdf = BytesIO((text + "$$$$\n").encode("utf-8"))
     return next(Chem.ForwardSDMolSupplier(sdf, sanitize=sanitize, removeHs=remove_hs), None)
 
@@ -379,28 +381,203 @@ def _sdf_source_token_file(fh: BinaryIO) -> tuple[str, bytes]:
     return ("sdf", h.digest())
 
 
+class _PrefixedBinary(BufferedIOBase):
+    def __init__(self, prefix: bytes, stream: BinaryIO) -> None:
+        self._prefix = prefix
+        self._stream = stream
+
+    def readable(self) -> bool:
+        return True
+
+    def seekable(self) -> bool:
+        return False
+
+    def read(self, size: int | None = -1) -> bytes:
+        if size is None or size < 0:
+            head = self._prefix
+            self._prefix = b""
+            return head + self._stream.read()
+        return self.read1(size)
+
+    def read1(self, size: int = -1) -> bytes:
+        if size == 0:
+            return b""
+        if self._prefix:
+            if size < 0 or size >= len(self._prefix):
+                out = self._prefix
+                self._prefix = b""
+                return out
+            out = self._prefix[:size]
+            self._prefix = self._prefix[size:]
+            return out
+        read1 = getattr(self._stream, "read1", None)
+        if read1 is not None:
+            return read1(size)
+        return self._stream.read(size)
+
+    def flush(self) -> None:
+        pass
+
+    def close(self) -> None:
+        self._prefix = b""
+        super().close()
+
+
+def _detect_gzip_stream(fh: BinaryIO) -> tuple[bool, BinaryIO]:
+    head = fh.read(2)
+    is_gz = head == b"\x1f\x8b"
+    try:
+        st = os.fstat(fh.fileno())
+        can_seek = stat.S_ISREG(st.st_mode) and fh.seekable()
+    except (AttributeError, OSError, ValueError):
+        can_seek = False
+    if can_seek:
+        fh.seek(0)
+        return is_gz, fh
+    return is_gz, _PrefixedBinary(head, fh)
+
+
+def _iter_byte_lines(fh, chunk_size: int = 65536) -> Iterator[tuple[bytes, int, int]]:
+    read_chunk = getattr(fh, "read1", fh.read)
+    pending: list[bytes] = []
+    pending_cr = False
+    base = 0
+    while True:
+        chunk = read_chunk(chunk_size)
+        if not chunk:
+            if pending or pending_cr:
+                line = b"".join(pending) + (b"\r" if pending_cr else b"")
+                yield line, base, base + len(line)
+            break
+        if pending_cr:
+            if chunk.startswith(b"\n"):
+                line = b"".join(pending) + b"\r\n"
+                pending.clear()
+                pending_cr = False
+                end = base + len(line)
+                yield line, base, end
+                base = end
+                chunk = chunk[1:]
+                if not chunk:
+                    continue
+            else:
+                line = b"".join(pending) + b"\r"
+                pending.clear()
+                pending_cr = False
+                end = base + len(line)
+                yield line, base, end
+                base = end
+        ends_cr = chunk.endswith(b"\r")
+        limit = len(chunk) - 1 if ends_cr else len(chunk)
+        last_nl = chunk.rfind(b"\n", 0, limit)
+        last_cr = chunk.rfind(b"\r", last_nl + 1, limit)
+        cut = max(last_nl, last_cr) + 1
+        if cut == 0:
+            if ends_cr:
+                if limit:
+                    pending.append(chunk[:limit])
+                pending_cr = True
+            else:
+                pending.append(chunk)
+            continue
+        lines = chunk[:cut].splitlines(keepends=True)
+        if pending:
+            pending.append(lines[0])
+            lines[0] = b"".join(pending)
+            pending.clear()
+        for line in lines:
+            end = base + len(line)
+            yield line, base, end
+            base = end
+        rem = chunk[cut:]
+        if ends_cr:
+            if len(rem) > 1:
+                pending.append(rem[:-1])
+            pending_cr = True
+        elif rem:
+            pending.append(rem)
+
+
+def _is_sdf_delimiter(raw_line: bytes) -> bool:
+    return b"$$$$" in raw_line and raw_line.decode("utf-8", errors="replace").strip() == "$$$$"
+
+
+def iter_sdf_byte_blocks_file(
+    fh, *, compute_digest: bool = True,
+) -> Iterator[tuple[int, str, int, int, int]]:
+    buf: list[bytes] = []
+    idx = 0
+    start = 0
+    end = 0
+    for raw_line, line_start, line_end in _iter_byte_lines(fh):
+        end = line_end
+        if _is_sdf_delimiter(raw_line):
+            raw_block = b"".join(buf)
+            text = raw_block.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+            digest = record_digest(raw_block) if compute_digest else 0
+            yield idx, text, start, line_start, digest
+            idx += 1
+            buf.clear()
+            start = line_end
+        else:
+            buf.append(raw_line)
+    if buf:
+        raw_block = b"".join(buf)
+        if raw_block.decode("utf-8", errors="replace").strip():
+            text = raw_block.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+            digest = record_digest(raw_block) if compute_digest else 0
+            yield idx, text, start, end, digest
+
+
+def iter_sdf_byte_blocks(
+    path: str | os.PathLike[str],
+    *,
+    source_info: dict[str, object] | None = None,
+    compute_digest: bool = True,
+) -> Iterator[tuple[int, str, int, int, int]]:
+    target = Path(path)
+    with target.open("rb") as raw_fh:
+        is_gz, stream = _detect_gzip_stream(raw_fh)
+        can_fingerprint = False
+        if not is_gz and stream is raw_fh:
+            try:
+                st = os.fstat(raw_fh.fileno())
+            except (AttributeError, OSError, ValueError):
+                st = None
+            can_fingerprint = st is not None and stat.S_ISREG(st.st_mode) and st.st_nlink > 0
+        if source_info is not None:
+            source_info["is_gz"] = is_gz
+            source_info["token"] = _sdf_source_token_file(raw_fh)
+            if can_fingerprint:
+                source_info["fingerprint"] = source_fingerprint_file(raw_fh)
+                raw_fh.seek(0)
+        do_digest = compute_digest and can_fingerprint
+        if is_gz:
+            with gzip.GzipFile(fileobj=stream, mode="rb") as fh:
+                yield from iter_sdf_byte_blocks_file(fh, compute_digest=False)
+        else:
+            yield from iter_sdf_byte_blocks_file(stream, compute_digest=do_digest)
+
+
 def _iter_sdf_blocks(
     path: str | os.PathLike[str],
     source_info: dict[str, object] | None = None,
 ) -> Iterator[tuple[int, str]]:
-    target = Path(path)
-    with target.open("rb") as raw_fh:
-        if source_info is not None:
-            source_info["token"] = _sdf_source_token_file(raw_fh)
-        is_gz = raw_fh.peek(2)[:2] == b"\x1f\x8b"
-        stream: BinaryIO = gzip.GzipFile(fileobj=raw_fh, mode="rb") if is_gz else raw_fh
-        with stream, io.TextIOWrapper(stream, encoding="utf-8", errors="replace") as fh:
-            buf: list[str] = []
-            idx = 0
-            for line in fh:
-                if line.strip() == "$$$$":
-                    yield idx, "".join(buf)
-                    idx += 1
-                    buf.clear()
-                else:
-                    buf.append(line)
-            if buf and "".join(buf).strip():
-                yield idx, "".join(buf)
+    for idx, block, _, _, _ in iter_sdf_byte_blocks(path, source_info=source_info, compute_digest=False):
+        yield idx, block
+
+
+def _iter_sdf_blocks_with_spans(
+    path: str | os.PathLike[str],
+    want_spans: bool,
+    source_info: dict[str, object] | None = None,
+) -> Iterator[tuple[int, str, tuple[int, int, int] | None]]:
+    info: dict[str, object] = {} if source_info is None else source_info
+    for idx, block, start, end, digest in iter_sdf_byte_blocks(
+        path, source_info=info, compute_digest=want_spans,
+    ):
+        span = (start, end, digest) if want_spans and "fingerprint" in info else None
+        yield idx, block, span
 
 
 def _check_positive_int(value: int, name: str) -> int:
@@ -497,6 +674,82 @@ def _iter_rdkit_records(
     yield from _iter_parallel_chunks(_extract_mol_binaries_chunk, tasks, workers)
 
 
+def _chunk_span_tasks(
+    items: Iterable[tuple[int, object, tuple[int, int, int] | None]],
+    chunk_size: int,
+    want_spans: bool,
+    *extra,
+) -> Iterator[tuple[tuple, dict[int, tuple[int, int, int]]]]:
+    buf = []
+    chunk_spans: dict[int, tuple[int, int, int]] = {}
+    for rec_idx, item, span in items:
+        buf.append(item)
+        if want_spans and span is not None:
+            chunk_spans[rec_idx] = span
+        if len(buf) >= chunk_size:
+            yield (buf, *extra), chunk_spans
+            buf = []
+            chunk_spans = {}
+    if buf:
+        yield (buf, *extra), chunk_spans
+
+
+def _iter_parallel_span_chunks(
+    worker_fn: Callable,
+    chunks: Iterable[tuple[tuple, dict[int, tuple[int, int, int]]]],
+    workers: int,
+    record_spans: dict[int, tuple[int, int, int]] | None,
+    get_rec_idx: Callable,
+) -> Iterator:
+    ctx = multiprocessing.get_context("spawn")
+    with concurrent.futures.ProcessPoolExecutor(max_workers=workers, mp_context=ctx) as pool:
+        inflight: deque[tuple[concurrent.futures.Future, dict[int, tuple[int, int, int]]]] = deque()
+        max_inflight = workers * 2
+
+        def drain() -> Iterator:
+            fut, local_spans = inflight.popleft()
+            for item in fut.result():
+                if record_spans is not None:
+                    rec_idx = get_rec_idx(item)
+                    span = local_spans.get(rec_idx)
+                    if span is not None:
+                        record_spans[rec_idx] = span
+                yield item
+
+        for task, local_spans in chunks:
+            inflight.append((pool.submit(worker_fn, task), local_spans))
+            if len(inflight) >= max_inflight:
+                yield from drain()
+        while inflight:
+            yield from drain()
+
+
+def _iter_rdkit_records_with_spans(
+    items: Iterable[tuple[object, tuple[int, int, int] | None]],
+    color: bool,
+    skip_invalid: bool,
+    workers: int,
+    chunk_size: int,
+    force_field: ColorForceField | None,
+    options: _ShapeOptions,
+    record_spans: dict[int, tuple[int, int, int]] | None = None,
+) -> Iterator[_ExtractedMol]:
+    if workers == 1:
+        for i, (mol, span) in enumerate(items):
+            rec = _extract_mol(mol, i, None, color, skip_invalid, _molecule_name(mol), force_field, options)
+            if rec is not None:
+                if record_spans is not None and span is not None:
+                    record_spans[i] = span
+                yield rec
+        return
+
+    chunked_inputs = ((i, _serialize_mol(mol, i, None, options), span) for i, (mol, span) in enumerate(items))
+    chunks = _chunk_span_tasks(chunked_inputs, chunk_size, record_spans is not None, color, skip_invalid, force_field)
+    yield from _iter_parallel_span_chunks(
+        _extract_mol_binaries_chunk, chunks, workers, record_spans, lambda rec: rec[6][0]
+    )
+
+
 def _iter_sdf_records(
     path: str | os.PathLike[str],
     color: bool,
@@ -508,22 +761,29 @@ def _iter_sdf_records(
     force_field: ColorForceField | None,
     options: _ShapeOptions,
     group_by: str | None = None,
+    record_spans: dict[int, tuple[int, int, int]] | None = None,
     source_info: dict[str, object] | None = None,
 ) -> Iterator[tuple[_ExtractedMol, str | None]]:
-    blocks = _iter_sdf_blocks(path, source_info=source_info)
+    blocks = _iter_sdf_blocks_with_spans(path, record_spans is not None, source_info=source_info)
     if workers == 1:
         need_props = group_by is not None and group_by != "_Name"
-        for idx, block in blocks:
+        for idx, block, span in blocks:
             mol = _parse_sdf_block(block, sanitize, remove_hs, need_props)
             item = _extract_sdf_record(mol, idx, color, skip_invalid, force_field, options, group_by)
             if item is not None:
+                if record_spans is not None and span is not None:
+                    record_spans[idx] = span
                 yield item
         return
 
-    tasks = _chunk_tasks(
-        blocks, chunk_size, color, sanitize, remove_hs, skip_invalid, force_field, options, group_by
+    chunked_inputs = ((idx, (idx, block), span) for idx, block, span in blocks)
+    chunks = _chunk_span_tasks(
+        chunked_inputs, chunk_size, record_spans is not None,
+        color, sanitize, remove_hs, skip_invalid, force_field, options, group_by,
     )
-    yield from _iter_parallel_chunks(_extract_sdf_blocks_chunk, tasks, workers)
+    yield from _iter_parallel_span_chunks(
+        _extract_sdf_blocks_chunk, chunks, workers, record_spans, lambda item: item[0][6][0]
+    )
 
 
 def _check_group_by(group_by: str | None) -> str | None:
@@ -662,6 +922,46 @@ def iter_rdkit_packed(
     )
 
 
+def extract_rdkit_spans_packed(
+    items: Iterable[tuple[object, tuple[int, int, int] | None]],
+    color: bool,
+    workers: int,
+    skip_invalid: bool,
+    force_field: ColorForceField | None,
+    record_spans: dict[int, tuple[int, int, int]] | None = None,
+) -> tuple | None:
+    workers = _check_positive_int(workers, "workers")
+    return _pack_extracted(
+        list(
+            _iter_rdkit_records_with_spans(
+                items, color, skip_invalid, workers, 256, force_field, _ShapeOptions(), record_spans=record_spans
+            )
+        ),
+        force_field,
+    )
+
+
+def iter_rdkit_spans_packed(
+    items: Iterable[tuple[object, tuple[int, int, int] | None]],
+    batch_size: int,
+    color: bool,
+    skip_invalid: bool,
+    workers: int,
+    force_field: ColorForceField | None,
+    record_spans: dict[int, tuple[int, int, int]] | None = None,
+) -> Iterator[tuple]:
+    batch_size = _check_positive_int(batch_size, "batch_size")
+    workers = _check_positive_int(workers, "workers")
+    chunk_size = max(16, min(256, batch_size))
+    yield from _batch_records(
+        _iter_rdkit_records_with_spans(
+            items, color, skip_invalid, workers, chunk_size, force_field, _ShapeOptions(), record_spans=record_spans
+        ),
+        batch_size,
+        force_field,
+    )
+
+
 def iter_sdf_packed(
     path: str | os.PathLike[str],
     batch_size: int,
@@ -673,6 +973,7 @@ def iter_sdf_packed(
     force_field: ColorForceField | None,
     shape_options,
     group_by: str | None = None,
+    record_spans: dict[int, tuple[int, int, int]] | None = None,
     source_info: dict[str, object] | None = None,
 ) -> Iterator[tuple]:
     batch_size = _check_positive_int(batch_size, "batch_size")
@@ -681,7 +982,8 @@ def iter_sdf_packed(
     chunk_size = max(16, min(256, batch_size))
     records = _iter_sdf_records(
         path, color, sanitize, remove_hs, skip_invalid, workers, chunk_size,
-        force_field, _shape_options(shape_options), group_by, source_info=source_info,
+        force_field, _shape_options(shape_options), group_by,
+        record_spans=record_spans, source_info=source_info,
     )
     yield from _batch_records(
         _coalesce_grouped_records(records, group_by),
@@ -699,13 +1001,15 @@ def extract_sdf_packed(
     force_field: ColorForceField | None,
     shape_options,
     group_by: str | None = None,
+    record_spans: dict[int, tuple[int, int, int]] | None = None,
     source_info: dict[str, object] | None = None,
 ) -> tuple | None:
     workers = _check_positive_int(workers, "workers")
     group_by = _check_group_by(group_by)
     records = _iter_sdf_records(
         path, color, sanitize, remove_hs, skip_invalid, workers, 256,
-        force_field, _shape_options(shape_options), group_by, source_info=source_info,
+        force_field, _shape_options(shape_options), group_by,
+        record_spans=record_spans, source_info=source_info,
     )
     return _pack_extracted(
         list(_assign_group_indices(records, group_by)),

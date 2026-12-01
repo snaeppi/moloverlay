@@ -3,7 +3,6 @@ from __future__ import annotations
 import base64
 import json
 import math
-import os
 import sys
 import tempfile
 import threading
@@ -17,7 +16,8 @@ from pathlib import Path
 import numpy as np
 
 from metalrocs import ShapeQuery, ShapeSet
-from metalrocs._cli import _aligned_hits, _hit_row
+from metalrocs._cli import _SourceReader, _aligned_hits, _hit_row, _path_archive_id
+from metalrocs._screen import _archive_id
 from metalrocs._color import ColorForceField, _alphas
 from metalrocs._overlay import (
     _check_clash_weight,
@@ -51,16 +51,6 @@ def _run_screen(queries, database, *, expected_archive_ids: Sequence[str] | None
     return _screen_database(queries, database, expected_archive_ids=expected_archive_ids, **options)
 
 
-def _fd_archive_id(fd: int) -> str:
-    stamp = os.fstat(fd)
-    return f"{stamp.st_dev}:{stamp.st_ino}:{stamp.st_size}:{stamp.st_mtime_ns}"
-
-
-def _path_archive_id(path: Path) -> str:
-    stamp = path.stat()
-    return f"{stamp.st_dev}:{stamp.st_ino}:{stamp.st_size}:{stamp.st_mtime_ns}"
-
-
 def _inspect_shards(
     paths: Sequence[Path], *, mmap: bool,
 ) -> tuple[list[str], int, ColorForceField | None, str]:
@@ -68,7 +58,7 @@ def _inspect_shards(
     metas = []
     for p in paths:
         with p.open("rb") as f:
-            ids.append(_fd_archive_id(f.fileno()))
+            ids.append(_archive_id(f.fileno()))
             metas.append(inspect_archive_metadata_file(f, p, mmap=mmap))
     if any(has_exclusions for _, _, _, has_exclusions, _ in metas):
         raise ValueError("cannot serve a ShapeQuery archive")
@@ -91,9 +81,12 @@ class _ScreenServer(ThreadingHTTPServer):
         source: Path | Sequence[Path] | None = None,
         *,
         mmap: bool = True,
+        shard_paths: Sequence[Path] | None = None,
+        shard_archive_ids: Sequence[str] | None = None,
     ):
         self._gpu_lock = threading.Lock()
         self._meta_lock = threading.Lock()
+        self.source_reader = _SourceReader(cache_offsets=True)
         self.mmap = mmap
         if isinstance(database, ShapeSet):
             self.database: ShapeSet | list[Path] = database
@@ -101,6 +94,8 @@ class _ScreenServer(ThreadingHTTPServer):
             self.conformers = len(database)
             self.force_field = database.force_field
             self.gaussian = database.gaussian
+            self.shard_paths = list(shard_paths) if shard_paths is not None else []
+            self.shard_archive_ids = list(shard_archive_ids) if shard_archive_ids is not None else []
             shard_count = 1
         else:
             paths = [Path(p) for p in database]
@@ -112,6 +107,8 @@ class _ScreenServer(ThreadingHTTPServer):
             self.conformers = conformers
             self.force_field = first_ff
             self.gaussian = first_gauss
+            self.shard_paths = paths
+            self.shard_archive_ids = []
             shard_count = len(paths)
 
         if source is None:
@@ -227,7 +224,16 @@ class _Handler(BaseHTTPRequestHandler):
             response: dict[str, object] = {"hits": rows}
             if aligned_sdf:
                 output = StringIO()
-                _emit_aligned_conformers(output, _aligned_hits(hits, self.server.sources))
+                _emit_aligned_conformers(
+                    output,
+                    _aligned_hits(
+                        hits,
+                        self.server.sources,
+                        shard_paths=self.server.shard_paths,
+                        shard_archive_ids=self.server.shard_archive_ids,
+                        reader=self.server.source_reader,
+                    ),
+                )
                 response["aligned_sdf"] = output.getvalue()
         except (OSError, RuntimeError, TypeError, ValueError) as exc:
             self.log_error("could not export hits: %s", exc)
@@ -380,7 +386,7 @@ def _screen_request(request: object) -> tuple[str, object, np.ndarray | None, di
         if not isinstance(sq_text, str) or not sq_text.strip():
             raise ValueError("sq must be a base64-encoded .sq archive")
         try:
-            payload = base64.b64decode(sq_text.encode("ascii"), validate=True)
+            payload = base64.b64decode("".join(sq_text.split()).encode("ascii"), validate=True)
         except (ValueError, UnicodeEncodeError) as exc:
             raise ValueError("sq must be valid base64-encoded .sq data") from exc
         if not payload.startswith(_MAGIC):
@@ -416,8 +422,6 @@ def _screen_request(request: object) -> tuple[str, object, np.ndarray | None, di
         clash_weight,
         np.empty((1, 8), dtype=np.float32) if (has_sq or exclusions is not None) else None,
     )
-    if isinstance(clash_weight, (bool, np.bool_)):
-        raise ValueError("clash_weight must be nonnegative and fit in float32")
     for name in ("max_preiters", "max_postiters"):
         value = options.get(name, 10 if name == "max_preiters" else 30)
         if type(value) is not int or not 0 <= value <= _MAX_ITERS:
@@ -499,8 +503,19 @@ def serve(
     for unique_source in dict.fromkeys(sources):
         with unique_source.open("rb"):
             pass
-    database: ShapeSet | list[Path] = ShapeSet.load(paths[0], mmap=mmap) if len(paths) == 1 else paths
-    with _ScreenServer((host, port), database, sources, mmap=mmap) as server:
+    shard_paths: list[Path] | None = None
+    shard_archive_ids: list[str] | None = None
+    if len(paths) == 1:
+        shard_paths = paths
+        with paths[0].open("rb") as archive_file:
+            shard_archive_ids = [_archive_id(archive_file.fileno())]
+            database: ShapeSet | list[Path] = ShapeSet._load_file(archive_file, mmap=mmap)
+    else:
+        database = paths
+    with _ScreenServer(
+        (host, port), database, sources, mmap=mmap,
+        shard_paths=shard_paths, shard_archive_ids=shard_archive_ids,
+    ) as server:
         print(f"metalrocs listening on http://{host}:{server.server_port}", file=sys.stderr)
         try:
             server.serve_forever()

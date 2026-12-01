@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import lzma
 import os
@@ -7,7 +8,7 @@ import struct
 import tempfile
 import zipfile
 import zlib
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from math import prod
 from mmap import ACCESS_READ, mmap as map_file
 from pathlib import Path
@@ -25,6 +26,8 @@ _PAGE = 16 * 1024
 _HEADER = struct.Struct("<8sII")
 _SECTION = struct.Struct("<IIQQ")
 _SKIPPABLE = 1 << 31
+_SOURCE_SPANS_ID = _SKIPPABLE | 0x10
+_SOURCE_META_ID = _SKIPPABLE | 0x11
 _ARRAYS = {
     1: ("atoms", np.dtype("<f4"), (4,)),
     2: ("offsets", np.dtype("<u4"), ()),
@@ -53,7 +56,12 @@ def _align(size: int) -> int:
     return (size + _PAGE - 1) // _PAGE * _PAGE
 
 
-def save_archive(path: Path, arrays: dict[str, np.ndarray]) -> None:
+def save_archive(
+    path: Path,
+    arrays: dict[str, np.ndarray],
+    *,
+    extra_sections: Sequence[tuple[int, np.ndarray]] = (),
+) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path: Path | None = None
     try:
@@ -73,7 +81,7 @@ def save_archive(path: Path, arrays: dict[str, np.ndarray]) -> None:
                     format_version=np.array([version], dtype=np.uint32), **arrays,
                 )
             else:
-                _write_binary(f, arrays)
+                _write_binary(f, arrays, extra_sections=extra_sections)
         os.replace(tmp_path, path)
         tmp_path = None
     finally:
@@ -81,12 +89,23 @@ def save_archive(path: Path, arrays: dict[str, np.ndarray]) -> None:
             tmp_path.unlink(missing_ok=True)
 
 
-def _write_binary(f: BinaryIO, arrays: dict[str, np.ndarray]) -> None:
+def _write_binary(
+    f: BinaryIO,
+    arrays: dict[str, np.ndarray],
+    *,
+    extra_sections: Sequence[tuple[int, np.ndarray]] = (),
+) -> None:
     sections = [
         (kind, np.ascontiguousarray(arrays[name], dtype=dtype))
         for kind, (name, dtype, _) in _ARRAYS.items()
         if name in arrays
     ]
+    seen_kinds = {kind for kind, _ in sections}
+    for kind, array in extra_sections:
+        if not (kind & _SKIPPABLE) or kind in _ARRAYS or kind in seen_kinds:
+            raise ValueError(f"invalid extra archive section id {kind:#x}")
+        seen_kinds.add(kind)
+        sections.append((kind, np.ascontiguousarray(array)))
     f.write(_HEADER.pack(_MAGIC, _VERSION, len(sections)))
     pos = _PAGE
     for kind, array in sections:
@@ -168,7 +187,9 @@ def decode_names(array: np.ndarray) -> dict[int, str]:
         raise ValueError("invalid molecule_names section") from exc
 
 
-def read_binary_directory(f: BinaryIO) -> dict[int, tuple[int, int]]:
+def read_binary_directory(
+    f: BinaryIO, *, include_unknown_skippable: bool = False,
+) -> dict[int, tuple[int, int]]:
     header = f.read(_HEADER.size)
     if len(header) != _HEADER.size:
         raise ValueError("truncated ShapeSet header")
@@ -196,6 +217,8 @@ def read_binary_directory(f: BinaryIO) -> dict[int, tuple[int, int]]:
         end = offset + _align(length)
         if kind not in _ARRAYS:
             if kind & _SKIPPABLE:
+                if include_unknown_skippable:
+                    entries[kind] = (offset, length)
                 continue
             raise ValueError(f"unknown required ShapeSet section {kind}")
         name, dtype, tail = _ARRAYS[kind]
@@ -410,6 +433,96 @@ def inspect_archive_metadata_file(
     finally:
         validated.clear()
         archive.clear()
+
+
+def record_digest(raw: bytes) -> int:
+    return struct.unpack("<Q", hashlib.blake2b(raw, digest_size=8).digest())[0]
+
+
+def source_fingerprint_file(f: BinaryIO) -> dict[str, int | str]:
+    size = os.fstat(f.fileno()).st_size
+    f.seek(0)
+    head = hashlib.sha256(f.read(4096)).hexdigest()
+    f.seek(max(0, (size - 4096) // 2))
+    mid = hashlib.sha256(f.read(4096)).hexdigest()
+    f.seek(max(0, size - 4096))
+    tail = hashlib.sha256(f.read(4096)).hexdigest()
+    return {"size": int(size), "head": head, "mid": mid, "tail": tail}
+
+
+def source_fingerprint(path: Path) -> dict[str, int | str]:
+    with path.open("rb") as f:
+        return source_fingerprint_file(f)
+
+
+def encode_source_meta(fingerprint: Mapping[str, object]) -> np.ndarray:
+    payload = json.dumps(fingerprint, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    return np.frombuffer(payload, dtype=np.uint8)
+
+
+_SPAN_ENTRY = struct.Struct("<QQQ")
+_MAX_SOURCE_META_BYTES = 4096
+
+
+def read_source_spans_file(
+    f: BinaryIO,
+    conf_indices: Sequence[int],
+    expected_fingerprint: Mapping[str, object],
+) -> dict[int, tuple[int, int, int]] | None:
+    if not conf_indices:
+        return {}
+    f.seek(0)
+    if f.read(len(_MAGIC)) != _MAGIC:
+        return None
+    f.seek(0)
+    entries = read_binary_directory(f, include_unknown_skippable=True)
+    if _SOURCE_SPANS_ID not in entries or _SOURCE_META_ID not in entries or 3 not in entries:
+        return None
+    n_confs = entries[3][1] // 4
+    spans_off, spans_len = entries[_SOURCE_SPANS_ID]
+    if spans_len != n_confs * _SPAN_ENTRY.size:
+        return None
+    meta_off, meta_len = entries[_SOURCE_META_ID]
+    if meta_len > _MAX_SOURCE_META_BYTES:
+        return None
+    f.seek(meta_off)
+    raw_meta = f.read(meta_len)
+    if len(raw_meta) != meta_len:
+        return None
+    try:
+        meta = json.loads(raw_meta.decode("utf-8"))
+    except (ValueError, UnicodeError, RecursionError):
+        return None
+    if meta != expected_fingerprint:
+        return None
+    file_size = int(expected_fingerprint["size"])
+    spans: dict[int, tuple[int, int, int]] = {}
+    for conf_idx in dict.fromkeys(int(c) for c in conf_indices):
+        if not 0 <= conf_idx < n_confs:
+            return None
+        f.seek(spans_off + conf_idx * _SPAN_ENTRY.size)
+        raw = f.read(_SPAN_ENTRY.size)
+        if len(raw) != _SPAN_ENTRY.size:
+            return None
+        start, end, digest = _SPAN_ENTRY.unpack(raw)
+        if not (0 <= start <= end <= file_size):
+            return None
+        spans[conf_idx] = (start, end, digest)
+    return spans
+
+
+def read_source_spans(
+    archive_path: Path,
+    conf_indices: Sequence[int],
+    source_path: Path,
+    *,
+    expected_fingerprint: Mapping[str, object] | None = None,
+) -> dict[int, tuple[int, int, int]] | None:
+    if not conf_indices:
+        return {}
+    fingerprint = source_fingerprint(source_path) if expected_fingerprint is None else expected_fingerprint
+    with archive_path.open("rb") as f:
+        return read_source_spans_file(f, conf_indices, fingerprint)
 
 
 def inspect_archive_metadata(
