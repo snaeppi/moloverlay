@@ -1,6 +1,6 @@
 from metalrocs._color import ColorForceField
 from metalrocs._core import device_name
-from metalrocs._electrostatics import electrostatic_score
+from metalrocs._electrostatics import electrostatic_score, electrostatic_score_rdkit
 from metalrocs._overlay import (
     MoleculeScores,
     Scores,
@@ -27,6 +27,7 @@ __all__ = [
     "apply_transform",
     "device_name",
     "electrostatic_score",
+    "electrostatic_score_rdkit",
     "knn",
     "overlay",
     "overlay_batch",

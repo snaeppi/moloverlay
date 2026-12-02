@@ -1,5 +1,6 @@
 import csv
 import json
+from dataclasses import replace
 from http.client import HTTPConnection
 from io import BytesIO
 from pathlib import Path
@@ -9,8 +10,9 @@ import numpy as np
 import pytest
 from rdkit import Chem
 
-from metalrocs import ColorForceField, ShapeSet
-from metalrocs._cli import main
+from metalrocs import ColorForceField, ShapeSet, screen
+from metalrocs._cli import _aligned_hits, main
+from metalrocs._sdf import _write_aligned_conformers
 from metalrocs._server import _ScreenServer
 
 
@@ -145,3 +147,97 @@ def test_resident_http_server_exports_aligned_sdf(tmp_path, mols):
             connection.close()
             server.shutdown()
             thread.join(timeout=5)
+
+
+def test_grouped_sdf_source_export_selects_nonzero_conf_id(tmp_path, mols):
+    source = tmp_path / "grouped.sdf"
+    query_sdf = tmp_path / "query.sdf"
+    shards_dir = tmp_path / "shards"
+    displaced = Chem.Mol(mols[0], confId=1)
+    conf = displaced.GetConformer(1)
+    for idx, xyz in enumerate(conf.GetPositions() + [7.0, -4.0, 2.0]):
+        conf.SetAtomPosition(idx, xyz)
+    with Chem.SDWriter(str(source)) as writer:
+        for mol, cid, name in ((mols[1], 0, "other"), (mols[0], 0, "target"), (displaced, 1, "target")):
+            rec = Chem.Mol(mol, confId=cid)
+            rec.SetProp("_Name", name)
+            writer.write(rec, confId=cid)
+    query_mol = Chem.Mol(displaced, confId=1)
+    query_mol.GetConformer(1).SetId(0)
+    _write_sdf(query_sdf, [("query", query_mol)])
+
+    cx_path = tmp_path / "bad.cxsmiles"
+    cx_path.write_text("CCC |(0,0,0;1.5,0,0;2,1,0.5)| propane\n", encoding="utf-8")
+    with pytest.raises(SystemExit) as exc_info:
+        main(["prepare", str(cx_path), str(tmp_path / "bad.mrocs"), "--group-by", "_Name"])
+    assert exc_info.value.code == 2
+
+    assert main(["prepare", str(source), str(shards_dir), "--shard-size", "2", "--group-by", "_Name"]) == 0
+    shards = sorted(shards_dir.glob("*.mrocs"))
+    assert len(shards) == 2
+    assert ShapeSet.load(shards[1], mmap=True).mol_index.tolist() == [1, 1]
+    assert ShapeSet.load(shards[1], mmap=True).conf_id.tolist() == [0, 1]
+
+    aligned = tmp_path / "aligned.sdf"
+    assert main([
+        "screen", str(query_sdf), *(str(p) for p in shards),
+        "--per-conformer", "--top-k", "1", "--source", str(source), "--sdf", str(aligned),
+    ]) == 0
+    [exported] = list(Chem.SDMolSupplier(str(aligned), removeHs=False))
+    assert exported.GetProp("_Name") == "target"
+    assert exported.GetIntProp("mol_index") == 1
+    assert exported.GetIntProp("conf_id") == 1
+    np.testing.assert_allclose(
+        exported.GetConformer().GetPositions(),
+        displaced.GetConformer(1).GetPositions(),
+        atol=2e-4,
+    )
+
+    rrf_aligned = tmp_path / "rrf_aligned.sdf"
+    assert main([
+        "screen", str(query_sdf), *(str(p) for p in shards),
+        "--fusion", "rrf", "--top-k", "1", "--source", str(source), "--sdf", str(rrf_aligned),
+    ]) == 0
+    [rrf_exported] = list(Chem.SDMolSupplier(str(rrf_aligned), removeHs=False))
+    assert rrf_exported.GetProp("_Name") == "target"
+    assert rrf_exported.GetIntProp("mol_index") == 1
+    assert rrf_exported.GetIntProp("conf_id") == 1
+    np.testing.assert_allclose(
+        rrf_exported.GetConformer().GetPositions(),
+        displaced.GetConformer(1).GetPositions(),
+        atol=2e-4,
+    )
+
+    reloaded_concat = ShapeSet.concat([ShapeSet.load(p) for p in shards])
+    query = ShapeSet.from_sdf(query_sdf)
+    concat_hits = screen(query, reloaded_concat, top_k=1, per_molecule=False, transforms=True)
+    concat_out = tmp_path / "concat_aligned.sdf"
+    _write_aligned_conformers(concat_out, _aligned_hits(concat_hits, [source]))
+    [concat_mol] = list(Chem.SDMolSupplier(str(concat_out), removeHs=False))
+    assert concat_mol.GetProp("_Name") == "target"
+    np.testing.assert_allclose(
+        concat_mol.GetConformer().GetPositions(),
+        displaced.GetConformer(1).GetPositions(),
+        atol=2e-4,
+    )
+
+    from metalrocs import overlay, write_aligned_sdf
+
+    dup_db = ShapeSet.concat([reloaded_concat, reloaded_concat[2]])
+    assert dup_db._record_index is not None and dup_db._record_index.tolist() == [0, 1, 2, 2]
+    src_mols = list(Chem.SDMolSupplier(str(source), removeHs=False))
+    dup_out = tmp_path / "dup_aligned.sdf"
+    write_aligned_sdf(dup_out, src_mols, dup_db, overlay(query, dup_db), indices=[3])
+    [dup_mol] = list(Chem.SDMolSupplier(str(dup_out), removeHs=False))
+    assert dup_mol.GetProp("_Name") == "target"
+    assert dup_mol.GetIntProp("mol_index") == 2
+    assert dup_mol.GetIntProp("conf_id") == 1
+    np.testing.assert_allclose(
+        dup_mol.GetConformer().GetPositions(),
+        displaced.GetConformer(1).GetPositions(),
+        atol=2e-4,
+    )
+
+    legacy_hit = replace(concat_hits[0], _record_index=None)
+    with pytest.raises(ValueError, match="without source record indices"):
+        list(_aligned_hits([legacy_hit], [source]))

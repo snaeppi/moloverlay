@@ -54,6 +54,7 @@ class ScreenHit:
     color_tanimoto: float
     transform: np.ndarray | None = field(default=None, compare=False, repr=False)
     _archive_id: str | None = field(default=None, compare=False, repr=False)
+    _record_index: int | None = field(default=None, compare=False, repr=False)
 
     @property
     def combo(self) -> float:
@@ -193,6 +194,7 @@ def _hit(
         int(db.conf_id[row]), db.molecule_names.get(mol_index),
         int(db.offsets[row + 1]) - int(db.offsets[row]), float(shape), float(color),
         _archive_id=block.archive_id,
+        _record_index=None if db._record_index is None else int(db._record_index[row]),
     )
 
 
@@ -260,7 +262,7 @@ def _rank_rrf(
                 CREATE TABLE pairs (
                     query INTEGER, shard INTEGER, entity INTEGER, conf INTEGER, mol INTEGER,
                     cid INTEGER, path TEXT, archive_id TEXT, name TEXT, atoms INTEGER,
-                    metric REAL, shape REAL, color REAL,
+                    metric REAL, shape REAL, color REAL, record_index INTEGER,
                     PRIMARY KEY (query, shard, entity)
                 ) WITHOUT ROWID
             """)
@@ -268,17 +270,19 @@ def _rank_rrf(
                 db = block.database
                 path = None if block.shard_path is None else str(block.shard_path)
                 connection.executemany("""
-                    INSERT INTO pairs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO pairs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT (query, shard, entity) DO UPDATE SET
                         conf = excluded.conf, cid = excluded.cid, atoms = excluded.atoms,
-                        metric = excluded.metric, shape = excluded.shape, color = excluded.color
+                        metric = excluded.metric, shape = excluded.shape, color = excluded.color,
+                        record_index = excluded.record_index
                     WHERE excluded.metric > pairs.metric
                 """, (
                     (q + block.q_rows.start, block.shard_index, int(db.mol_index[row])
                      if per_molecule else row, row, int(db.mol_index[row]), int(db.conf_id[row]),
                      path, block.archive_id, db.molecule_names.get(int(db.mol_index[row])),
                      int(db.offsets[row + 1]) - int(db.offsets[row]), float(values[q, col]),
-                     float(scores.shape_tanimoto[q, col]), float(scores.color_tanimoto[q, col]))
+                     float(scores.shape_tanimoto[q, col]), float(scores.color_tanimoto[q, col]),
+                     None if db._record_index is None else int(db._record_index[row]))
                     for q in range(values.shape[0])
                     for col, row in enumerate(range(block.db_rows.start, block.db_rows.stop))
                 ))
@@ -299,14 +303,14 @@ def _rank_rrf(
                         ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
                     )
                 )
-                SELECT score, query, shard, path, archive_id, conf, mol, cid, name, atoms, shape, color
+                SELECT score, query, shard, path, archive_id, conf, mol, cid, name, atoms, shape, color, record_index
                 FROM fused WHERE best_query = 1
                 ORDER BY score DESC, shard, conf LIMIT ?
             """, (float(rrf_k), min(top_k, 2**63 - 1)))
             return [
                 ScreenHit(score, query, shard, None if path is None else Path(path), *data,
-                          _archive_id=archive_id)
-                for score, query, shard, path, archive_id, *data in hits
+                          _archive_id=archive_id, _record_index=record_index)
+                for score, query, shard, path, archive_id, *data, record_index in hits
             ]
         finally:
             connection.close()

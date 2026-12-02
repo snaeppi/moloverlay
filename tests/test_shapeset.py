@@ -10,7 +10,7 @@ from rdkit.Chem import AllChem, rdMolTransforms, rdShapeAlign
 
 import oracle
 from conftest import embed, shape_only
-from metalrocs import ShapeSet, overlay, score
+from metalrocs import ShapeSet, overlay, score, write_aligned_sdf
 from metalrocs._shapeset import BONDI_RADII
 
 
@@ -632,6 +632,295 @@ def test_from_sdf_and_iter_sdf(mols, tmp_path):
     empty_sdf.write_text("")
     with pytest.raises(ValueError):
         ShapeSet.from_sdf(empty_sdf)
+
+
+def test_group_by_sdf_and_streaming(tmp_path):
+    mol_a = embed("CC(=O)O", 3, seed=1)
+    mol_b = embed("CCO", 2, seed=2)
+    sdf_path = tmp_path / "grouped.sdf"
+    gz_path = tmp_path / "grouped.sdf.gz"
+
+    records = [
+        (mol_a, 0, "molA", "ID_A"),
+        (mol_a, 1, "molA", "ID_A"),
+        (mol_a, 2, "molA", "ID_A"),
+        (mol_b, 0, "molB", "ID_B"),
+        (mol_b, 1, "molB", "ID_B"),
+    ]
+    with Chem.SDWriter(str(sdf_path)) as writer:
+        for mol, cid, name, mol_id in records:
+            copy = Chem.Mol(mol, confId=cid)
+            copy.SetProp("_Name", name)
+            copy.SetProp("mol_id", mol_id)
+            writer.write(copy, confId=cid)
+    gz_path.write_bytes(gzip.compress(sdf_path.read_bytes()))
+
+    for path in (sdf_path, gz_path):
+        for group_by in ("_Name", "mol_id"):
+            for workers in (1, 2):
+                loaded = ShapeSet.from_sdf(path, group_by=group_by, workers=workers)
+                assert loaded.mol_index.tolist() == [0, 0, 0, 3, 3]
+                assert loaded.conf_id.tolist() == [0, 1, 2, 0, 1]
+                assert loaded.molecule_names == {0: "molA", 3: "molB"}
+
+                batches = list(ShapeSet.iter_sdf(path, batch_size=2, group_by=group_by, workers=workers))
+                assert [len(b) for b in batches] == [3, 2]
+                assert batches[0].mol_index.tolist() == [0, 0, 0]
+                assert batches[1].mol_index.tolist() == [3, 3]
+                joined = ShapeSet.concat(batches, reindex_molecules=False)
+                np.testing.assert_array_equal(joined.mol_index, loaded.mol_index)
+                np.testing.assert_array_equal(joined.conf_id, loaded.conf_id)
+
+    noncontig_path = tmp_path / "noncontig.sdf"
+    with Chem.SDWriter(str(noncontig_path)) as writer:
+        for mol, cid, name, mol_id in [
+            (mol_a, 0, "molA", "ID_A"),
+            (mol_b, 0, "molB", "ID_B"),
+            (mol_a, 1, "molA", "ID_A"),
+        ]:
+            copy = Chem.Mol(mol, confId=cid)
+            copy.SetProp("_Name", name)
+            copy.SetProp("mol_id", mol_id)
+            writer.write(copy, confId=cid)
+    noncontig = ShapeSet.from_sdf(noncontig_path, group_by="mol_id")
+    assert noncontig.mol_index.tolist() == [0, 1, 0]
+    assert noncontig.conf_id.tolist() == [0, 0, 1]
+    assert noncontig._record_index is not None
+    assert noncontig._record_index.tolist() == [0, 1, 2]
+
+    for workers in (1, 2):
+        with pytest.raises(ValueError, match="nonconsecutive"):
+            list(ShapeSet.iter_sdf(noncontig_path, batch_size=10, group_by="mol_id", workers=workers))
+
+    tag_ws_path = tmp_path / "whitespace_tags.sdf"
+    with Chem.SDWriter(str(tag_ws_path)) as writer:
+        for mol, cid, mol_id in ((mol_a, 0, "tag"), (mol_b, 0, "tag "), (mol_a, 1, "first\nsecond")):
+            copy = Chem.Mol(mol, confId=cid)
+            copy.SetProp("_Name", "")
+            copy.SetProp("mol_id", mol_id)
+            writer.write(copy, confId=cid)
+    ws_loaded = ShapeSet.from_sdf(tag_ws_path, group_by="mol_id")
+    assert ws_loaded.mol_index.tolist() == [0, 1, 2]
+    assert ws_loaded.molecule_names == {0: "tag", 1: "tag", 2: "first"}
+
+    many_path = tmp_path / "many_grouped.sdf"
+    with Chem.SDWriter(str(many_path)) as writer:
+        for idx in range(262):
+            rec = Chem.Mol(mol_b, confId=0)
+            name = "boundary" if 254 <= idx <= 258 else f"mol_{idx}"
+            rec.SetProp("_Name", name)
+            writer.write(rec, confId=0)
+    many_batches = list(ShapeSet.iter_sdf(many_path, batch_size=260, group_by="_Name", workers=2))
+    boundary_batches = [b for b in many_batches if 254 in b.mol_index]
+    assert len(boundary_batches) == 1
+    assert boundary_batches[0].conf_id[boundary_batches[0].mol_index == 254].tolist() == [0, 1, 2, 3, 4]
+
+    missing_prop = tmp_path / "missing_prop.sdf"
+    with Chem.SDWriter(str(missing_prop)) as writer:
+        c0 = Chem.Mol(mol_a, confId=0)
+        c0.SetProp("mol_id", "ID_A")
+        writer.write(c0, confId=0)
+        writer.write(Chem.Mol(mol_b, confId=0), confId=0)
+        c1 = Chem.Mol(mol_a, confId=1)
+        c1.SetProp("mol_id", "ID_A")
+        writer.write(c1, confId=1)
+    with pytest.raises(ValueError, match="missing group_by"):
+        ShapeSet.from_sdf(missing_prop, group_by="mol_id")
+    skipped = ShapeSet.from_sdf(missing_prop, group_by="mol_id", skip_invalid=True)
+    assert skipped.mol_index.tolist() == [0, 0]
+    assert skipped.conf_id.tolist() == [0, 1]
+    assert skipped._record_index is not None and skipped._record_index.tolist() == [0, 2]
+    assert skipped.molecule_names == {0: "ID_A"}
+
+    [stream_skipped] = list(ShapeSet.iter_sdf(missing_prop, batch_size=10, group_by="mol_id", skip_invalid=True))
+    assert stream_skipped.mol_index.tolist() == [0, 0]
+    assert stream_skipped.conf_id.tolist() == [0, 1]
+
+    dup_concat = ShapeSet.concat([noncontig, noncontig[1]])
+    assert dup_concat._record_index is not None and dup_concat._record_index.tolist() == [0, 1, 2, 1]
+    dup_src = list(Chem.SDMolSupplier(str(noncontig_path), removeHs=False))
+    dup_scores = overlay(noncontig[:1], dup_concat)
+    dup_sdf = tmp_path / "dup_concat.sdf"
+    write_aligned_sdf(dup_sdf, dup_src, dup_concat, dup_scores, indices=[3])
+    [dup_mol] = list(Chem.SDMolSupplier(str(dup_sdf), removeHs=False))
+    assert dup_mol.GetProp("_Name") == "molB"
+    assert dup_mol.GetIntProp("conf_id") == 0
+
+    dup_nonzero = ShapeSet.concat([noncontig, noncontig[2]])
+    assert dup_nonzero._record_index is not None and dup_nonzero._record_index.tolist() == [0, 1, 2, 2]
+    dup_nz_scores = overlay(noncontig[:1], dup_nonzero)
+    dup_nz_sdf = tmp_path / "dup_nz.sdf"
+    write_aligned_sdf(dup_nz_sdf, dup_src, dup_nonzero, dup_nz_scores, indices=[3])
+    [dup_nz_mol] = list(Chem.SDMolSupplier(str(dup_nz_sdf), removeHs=False))
+    assert dup_nz_mol.GetProp("_Name") == "molA"
+    assert dup_nz_mol.GetIntProp("conf_id") == 1
+
+    ungrouped_same = ShapeSet.from_sdf(noncontig_path)
+    mixed_same = ShapeSet.concat([noncontig, ungrouped_same[0]])
+    assert mixed_same._record_index is not None and mixed_same._record_index.tolist() == [0, 1, 2, 0]
+    mixed_scores = overlay(noncontig[:1], mixed_same)
+    mixed_sdf = tmp_path / "mixed_same.sdf"
+    write_aligned_sdf(mixed_sdf, dup_src, mixed_same, mixed_scores, indices=[2, 3])
+    mixed_out = list(Chem.SDMolSupplier(str(mixed_sdf), removeHs=False))
+    assert [m.GetProp("_Name") for m in mixed_out] == ["molA", "molA"]
+    assert [m.GetIntProp("conf_id") for m in mixed_out] == [1, 0]
+
+    eth_mol = embed("CCO", 2)
+    eth_mol.SetProp("_Name", "ethanol")
+    am_mol = embed("CCN", 1)
+    am_mol.SetProp("_Name", "ethylamine")
+    eth_sdf = tmp_path / "ethanol.sdf"
+    am_sdf = tmp_path / "ethylamine.sdf"
+    with Chem.SDWriter(str(eth_sdf)) as writer:
+        for cid in (0, 1):
+            writer.write(eth_mol, confId=cid)
+    with Chem.SDWriter(str(am_sdf)) as writer:
+        writer.write(am_mol, confId=0)
+
+    eth_db = ShapeSet.from_sdf(eth_sdf, group_by="_Name")
+    am_db = ShapeSet.from_sdf(am_sdf, group_by="_Name")
+    sep_concat = ShapeSet.concat([eth_db, am_db])
+    assert sep_concat._record_index is not None and sep_concat._record_index.tolist() == [-1, -1, -1]
+    sep_scores = overlay(eth_db[:1], sep_concat)
+    sep_out = tmp_path / "sep_concat.sdf"
+    eth_recs = list(Chem.SDMolSupplier(str(eth_sdf), removeHs=False))
+    am_recs = list(Chem.SDMolSupplier(str(am_sdf), removeHs=False))
+    with pytest.raises(ValueError, match="concatenated grouped sources"):
+        write_aligned_sdf(sep_out, eth_recs + am_recs, sep_concat, sep_scores)
+
+    joined_arc = tmp_path / "joined_ambiguous.mrocs"
+    sep_concat.save(joined_arc)
+    joined_reloaded = ShapeSet.load(joined_arc)
+    assert joined_reloaded._record_index is not None and joined_reloaded._record_index.tolist() == [-1, -1, -1]
+    with pytest.raises(ValueError, match="concatenated grouped sources"):
+        write_aligned_sdf(sep_out, eth_recs + am_recs, joined_reloaded, sep_scores)
+
+    am_three_sdf = tmp_path / "ethylamine_three.sdf"
+    with Chem.SDWriter(str(am_three_sdf)) as writer:
+        for rec_mol, rec_name in ((eth_recs[0], "pad0"), (eth_recs[1], "pad1"), (am_mol, "ethylamine")):
+            cp = Chem.Mol(rec_mol)
+            cp.SetProp("_Name", rec_name)
+            writer.write(cp, confId=0)
+    eth_arc = tmp_path / "ethanol.mrocs"
+    am_arc = tmp_path / "ethylamine_slice2.mrocs"
+    eth_db.save(eth_arc)
+    ShapeSet.from_sdf(am_three_sdf, group_by="_Name")[2].save(am_arc)
+    disk_sep = ShapeSet.concat([ShapeSet.load(eth_arc), ShapeSet.load(am_arc)])
+    assert disk_sep._record_index is not None and disk_sep._record_index.tolist() == [-1, -1, -1]
+    with pytest.raises(ValueError, match="concatenated grouped sources"):
+        write_aligned_sdf(sep_out, eth_recs + [am_mol], disk_sep, overlay(eth_db[:1], disk_sep))
+
+    nc_arc = tmp_path / "noncontig.mrocs"
+    noncontig.save(nc_arc)
+    nc_loaded = ShapeSet.load(nc_arc)
+    assert ShapeSet.concat([nc_loaded, nc_loaded[2]])._record_index.tolist() == [0, 1, 2, 2]
+
+    shard0_arc = tmp_path / "shard0.mrocs"
+    shard1_arc = tmp_path / "shard1.mrocs"
+    noncontig[:1].save(shard0_arc)
+    noncontig[1:].save(shard1_arc)
+    disjoint_shards = ShapeSet.concat([ShapeSet.load(shard0_arc), ShapeSet.load(shard1_arc)], reindex_molecules=False)
+    assert disjoint_shards._record_index is not None and disjoint_shards._record_index.tolist() == [0, 1, 2]
+    assert ShapeSet.concat([disjoint_shards, disjoint_shards[2]])._record_index.tolist() == [0, 1, 2, 2]
+    disjoint_sdf = tmp_path / "disjoint_shards.sdf"
+    write_aligned_sdf(disjoint_sdf, dup_src, disjoint_shards, overlay(noncontig[:1], disjoint_shards), indices=[2])
+    [disjoint_hit] = list(Chem.SDMolSupplier(str(disjoint_sdf), removeHs=False))
+    assert disjoint_hit.GetProp("_Name") == "molA" and disjoint_hit.GetIntProp("conf_id") == 1
+
+
+def test_grouped_archive_compatibility_and_source_identity(tmp_path, monkeypatch):
+    eth = embed("CCO", 2)
+    eth.SetProp("_Name", "ethanol")
+    am = embed("CCN", 1)
+    am.SetProp("_Name", "ethylamine")
+    sdf_path = tmp_path / "lib.sdf"
+    with Chem.SDWriter(str(sdf_path)) as writer:
+        writer.write(eth, confId=0)
+        writer.write(am, confId=0)
+        writer.write(eth, confId=1)
+
+    grouped = ShapeSet.from_sdf(sdf_path, group_by="_Name")
+    flat = ShapeSet.from_sdf(sdf_path)
+    src_mols = list(Chem.SDMolSupplier(str(sdf_path), removeHs=False))
+
+    from dataclasses import replace as _dc_replace
+
+    neg_idx_db = _dc_replace(flat[:1], mol_index=np.array([-1], dtype=np.int32), molecule_names={})
+    with pytest.raises(ValueError, match="missing molecule for mol_index -1"):
+        write_aligned_sdf(tmp_path / "neg_list.sdf", src_mols, neg_idx_db, score(flat[:1], neg_idx_db))
+    write_aligned_sdf(tmp_path / "neg_map.sdf", {-1: src_mols[0]}, neg_idx_db, score(flat[:1], neg_idx_db))
+
+    from metalrocs._shapeset_io import _HEADER, _SECTION, _SKIPPABLE
+
+    grouped_mrocs = tmp_path / "grouped.mrocs"
+    grouped_npz = tmp_path / "grouped.npz"
+    flat_mrocs = tmp_path / "flat.mrocs"
+    flat_npz = tmp_path / "flat.npz"
+    grouped.save(grouped_mrocs)
+    grouped.save(grouped_npz)
+    flat.save(flat_mrocs)
+    flat.save(flat_npz)
+
+    with grouped_mrocs.open("rb") as f:
+        _, _, g_count = _HEADER.unpack(f.read(_HEADER.size))
+        g_kinds = [_SECTION.unpack(f.read(_SECTION.size))[0] for _ in range(g_count)]
+    assert 18 in g_kinds
+    assert (_SKIPPABLE | 0x13) in g_kinds
+    with flat_mrocs.open("rb") as f:
+        _, _, f_count = _HEADER.unpack(f.read(_HEADER.size))
+        f_kinds = [_SECTION.unpack(f.read(_SECTION.size))[0] for _ in range(f_count)]
+    assert 18 not in f_kinds
+    assert (_SKIPPABLE | 0x13) in f_kinds
+    with np.load(grouped_npz, allow_pickle=False) as z:
+        assert int(z["format_version"][0]) == 3
+    with np.load(flat_npz, allow_pickle=False) as z:
+        assert int(z["format_version"][0]) in (1, 2)
+
+    mixed_reloaded = ShapeSet.concat([ShapeSet.load(grouped_mrocs), ShapeSet.load(flat_mrocs)[1]])
+    assert mixed_reloaded._record_index is not None and mixed_reloaded._record_index.tolist() == [0, 1, 2, 1]
+    write_aligned_sdf(
+        tmp_path / "mixed_reloaded.sdf",
+        src_mols,
+        mixed_reloaded,
+        overlay(flat[:1], mixed_reloaded),
+        indices=[2, 3],
+    )
+    mixed_npz = ShapeSet.concat([ShapeSet.load(grouped_npz), ShapeSet.load(flat_npz)[1]])
+    assert mixed_npz._record_index is not None and mixed_npz._record_index.tolist() == [0, 1, 2, 1]
+
+    import metalrocs._rdkit_io as rdkit_io
+
+    repl_sdf = tmp_path / "replacement.sdf"
+    with Chem.SDWriter(str(repl_sdf)) as writer:
+        writer.write(am, confId=0)
+    swap_target = tmp_path / "swapped.sdf"
+    with Chem.SDWriter(str(swap_target)) as writer:
+        writer.write(eth, confId=0)
+
+    orig_token_fn = rdkit_io._sdf_source_token_file
+
+    def token_then_replace(fh):
+        tok = orig_token_fn(fh)
+        import os
+
+        if fh.name == str(swap_target) and repl_sdf.exists():
+            os.replace(repl_sdf, swap_target)
+        return tok
+
+    monkeypatch.setattr(rdkit_io, "_sdf_source_token_file", token_then_replace)
+    old_loaded = ShapeSet.from_sdf(swap_target, group_by="_Name")
+    new_loaded = ShapeSet.from_sdf(swap_target, group_by="_Name")
+    swapped_concat = ShapeSet.concat([old_loaded, new_loaded])
+    assert swapped_concat._record_index is not None and swapped_concat._record_index.tolist() == [-1, -1]
+    with pytest.raises(ValueError, match="concatenated grouped sources"):
+        write_aligned_sdf(tmp_path / "swapped_err.sdf", [src_mols[0], am], swapped_concat, score(flat[:1], swapped_concat))
+
+    stripped_v3 = tmp_path / "stripped_v3.npz"
+    with np.load(grouped_npz, allow_pickle=False) as z:
+        stripped_fields = {k: z[k] for k in z.files if k != "record_index"}
+    np.savez(stripped_v3, **stripped_fields)
+    with pytest.raises(ValueError, match="record_index"):
+        ShapeSet.load(stripped_v3, mmap=False)
 
 
 def test_parallel_and_skip_invalid_edge_cases(mols):

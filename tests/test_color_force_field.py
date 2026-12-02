@@ -1,3 +1,5 @@
+import json
+
 import numpy as np
 import pytest
 from rdkit.Chem import rdShapeAlign
@@ -86,3 +88,58 @@ def test_rdkit_shape_options_score_input_geometry(custom):
 def test_indefinite_color_interactions_are_rejected():
     with pytest.raises(ValueError, match="positive semidefinite"):
         ColorForceField({"donor": (), "basic": ()}, interactions=[[1, 3], [3, 1]])
+
+
+def test_color_force_field_json_round_trip_and_validation(tmp_path):
+    class _IndexedSmarts:
+        def __getitem__(self, idx):
+            return ("O", "N")[idx]
+
+    np_field = ColorForceField({"donor": np.array(["[#7,#8]"]), "acceptor": (p for p in ("O", "N"))})
+    assert np_field.smarts == (("[#7,#8]",), ("O", "N"))
+    seq_field = ColorForceField({"indexed": _IndexedSmarts(), "mapped": {"S": 1, "P": 2}})
+    assert seq_field.smarts == (("O", "N"), ("S", "P"))
+
+    mills = ColorForceField.mills_dean()
+    payload = mills.to_json(indent=2)
+    assert ColorForceField.from_json(payload) == mills
+    sorted_payload = json.dumps(mills.to_dict(), sort_keys=True)
+    assert ColorForceField.from_json(sorted_payload) == mills
+
+    path = tmp_path / "mills-dean.json"
+    mills.save(path)
+    assert ColorForceField.load(path) == mills
+    assert ColorForceField.from_json(path.read_bytes()) == mills
+
+    minimal = ColorForceField.from_dict({"definitions": {"donor": "[#7,#8]", "empty": []}})
+    assert minimal.names == ("donor", "empty")
+    assert minimal.smarts == (("[#7,#8]",), ())
+    assert minimal.radii == pytest.approx([1.08265, 1.08265])
+
+    for bad_dict in (
+        [],
+        {"definitions": {"donor": "N"}, "extra": 1},
+        {"radii": [1.0]},
+        {"definitions": {"donor": {"nested": "N"}}},
+        {"definitions": {"donor": b"N"}},
+        {"definitions": {"donor": np.array(["N"])}},
+        {"definitions": {"donor": (p for p in ["N"])}},
+        {"definitions": {"donor": "N"}, "radii": [True]},
+        {"definitions": {"donor": "N"}, "interactions": [[True]]},
+        {"names": None, "definitions": {"donor": "N"}},
+        {"names": "donor", "definitions": {"donor": "N"}},
+        {"names": ["donor", "donor"], "definitions": {"donor": "N"}},
+        {"names": ["other"], "definitions": {"donor": "N"}},
+        {"names": ["donor"], "definitions": {"donor": "N", "acceptor": "O"}},
+    ):
+        with pytest.raises(ValueError):
+            ColorForceField.from_dict(bad_dict)
+
+    for bad_json in (
+        "{not json",
+        '{"definitions": {"a": "N", "a": "O"}}',
+        '{"definitions": {"a": "N"}, "radii": [NaN]}',
+        123,
+    ):
+        with pytest.raises(ValueError):
+            ColorForceField.from_json(bad_json)

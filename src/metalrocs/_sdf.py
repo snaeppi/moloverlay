@@ -23,6 +23,7 @@ class _AlignedConformer:
     name: str | None
     transform: np.ndarray
     properties: Mapping[str, float]
+    source_conf_id: int | None = None
 
 
 def write_aligned_sdf(
@@ -37,9 +38,10 @@ def write_aligned_sdf(
     """Write aligned RDKit conformers and score properties to an SDF file atomically.
 
     Supply the source molecules with the same heavy-atom counts as the
-    database conformers, indexed by ``mol_index``. Use a mapping for custom
-    indices. Pass ``query_index`` for batched results and pass ``indices``
-    to select result rows in the desired output order.
+    database conformers, indexed by ``mol_index`` (or in original flat SDF
+    record order for databases prepared with ``group_by``). Use a mapping for
+    custom indices. Pass ``query_index`` for batched results and pass
+    ``indices`` to select result rows in the desired output order.
     """
     if scores.transform is None:
         raise ValueError("write_aligned_sdf requires scores with transforms")
@@ -99,19 +101,34 @@ def write_aligned_sdf(
         )
 
     atom_counts = database.offsets[1:][db_rows] - database.offsets[:-1][db_rows]
+    record_indices = database._record_index[db_rows] if database._record_index is not None else None
 
     def conformers():
         for k, (mol_index, conf_id, atom_count, transform) in enumerate(
             zip(database.mol_index[db_rows], database.conf_id[db_rows], atom_counts, transforms)
         ):
             mol_index, conf_id = int(mol_index), int(conf_id)
+            if record_indices is not None:
+                lookup_index = int(record_indices[k])
+                if lookup_index < 0:
+                    raise ValueError(
+                        "cannot export aligned conformers from concatenated grouped sources; "
+                        "export each source separately or use transforms=True"
+                    )
+                src_conf_id: int | None = -1
+            else:
+                lookup_index = mol_index
+                src_conf_id = None
             try:
-                mol = None if mol_index < 0 and not isinstance(molecules, Mapping) else molecules[mol_index]
+                mol = None if lookup_index < 0 and not isinstance(molecules, Mapping) else molecules[lookup_index]
             except (IndexError, KeyError) as exc:
+                if record_indices is not None:
+                    raise ValueError(f"missing molecule for source record {lookup_index}") from exc
                 raise ValueError(f"missing molecule for mol_index {mol_index}") from exc
             yield _AlignedConformer(
                 mol, mol_index, conf_id, int(atom_count), database.molecule_names.get(mol_index),
                 transform, {prop: float(values[k]) for prop, values in properties.items()},
+                source_conf_id=src_conf_id,
             )
 
     _write_aligned_conformers(Path(path), conformers())
@@ -134,10 +151,15 @@ def _emit_aligned_conformers(channel: TextIO, conformers: Iterable[_AlignedConfo
             mol, mol_index, conf_id = record.molecule, record.mol_index, record.conf_id
             if mol is None:
                 raise ValueError(f"missing molecule for mol_index {mol_index}")
+            src_conf = conf_id if record.source_conf_id is None else record.source_conf_id
+            if src_conf == -1:
+                if not mol.GetNumConformers():
+                    raise ValueError(f"molecule for mol_index {mol_index} has no conformers")
+                src_conf = mol.GetConformer().GetId()
             if mol.GetNumHeavyAtoms() != record.atom_count:
                 raise ValueError(f"heavy-atom count for mol_index {mol_index} does not match database")
-            aligned = Chem.Mol(mol, confId=conf_id)
-            apply_transform(aligned, record.transform, conf_id, copy=False)
+            aligned = Chem.Mol(mol, confId=src_conf)
+            apply_transform(aligned, record.transform, src_conf, copy=False)
             name = record.name
             if name is not None:
                 if "\n" in name or "\r" in name:
@@ -147,4 +169,4 @@ def _emit_aligned_conformers(channel: TextIO, conformers: Iterable[_AlignedConfo
             aligned.SetIntProp("conf_id", conf_id)
             for prop, value in record.properties.items():
                 aligned.SetDoubleProp(prop, value)
-            writer.write(aligned, confId=conf_id)
+            writer.write(aligned, confId=src_conf)

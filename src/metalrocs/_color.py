@@ -2,8 +2,12 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from os import PathLike
+from pathlib import Path
 
 import numpy as np
 
@@ -84,6 +88,92 @@ class ColorForceField:
             interactions[a, b] = interactions[b, a] = value
         return cls(definitions, radii=(1.0, 1.0, 1.25, 1.1, 1.1, 1.3), interactions=interactions)
 
+    def to_dict(self) -> dict[str, object]:
+        """Return a JSON-compatible dictionary representation of the force field."""
+        return {
+            "names": list(self.names),
+            "definitions": {name: list(patterns) for name, patterns in zip(self.names, self.smarts, strict=True)},
+            "radii": list(self.radii),
+            "interactions": [list(row) for row in self.interactions],
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, object]) -> ColorForceField:
+        """Build a ``ColorForceField`` from a dictionary produced by ``to_dict``."""
+        if not isinstance(data, Mapping):
+            raise ValueError("color force-field data must be a mapping")
+        unknown = set(data) - {"names", "definitions", "radii", "interactions"}
+        if unknown:
+            raise ValueError(f"unknown color force-field keys: {', '.join(sorted(map(str, unknown)))}")
+        definitions = data.get("definitions")
+        if not isinstance(definitions, Mapping):
+            raise ValueError("color force-field data requires a definitions mapping")
+        if any(not isinstance(value, (str, list)) for value in definitions.values()):
+            raise ValueError("color definitions in dictionary form must be SMARTS strings or lists")
+        if "names" in data:
+            names = data["names"]
+            if (
+                not _is_sequence(names)
+                or any(not isinstance(n, str) or not n for n in names)
+                or len(set(names)) != len(names)
+                or set(names) != set(definitions)
+            ):
+                raise ValueError("names must list every color type in definitions without duplicates")
+            definitions = {name: definitions[name] for name in names}
+        radii = data.get("radii")
+        if radii is not None:
+            if not _is_sequence(radii) or any(_is_bool(v) for v in radii):
+                raise ValueError("radii must be a sequence of positive real numbers")
+        interactions = data.get("interactions")
+        if interactions is not None:
+            if not _is_sequence(interactions) or any(
+                not _is_sequence(row) or any(_is_bool(v) for v in row) for row in interactions
+            ):
+                raise ValueError("interactions must be a 2D sequence of real numbers")
+        return cls(definitions, radii=radii, interactions=interactions)
+
+    def to_json(self, *, indent: int | None = None) -> str:
+        """Serialize the force field as a JSON string."""
+        return json.dumps(self.to_dict(), indent=indent, allow_nan=False)
+
+    @classmethod
+    def from_json(cls, text: str | bytes | bytearray) -> ColorForceField:
+        """Deserialize a ``ColorForceField`` from JSON text."""
+        if not isinstance(text, (str, bytes, bytearray)):
+            raise ValueError("invalid color force-field JSON")
+        try:
+            data = json.loads(
+                text,
+                object_pairs_hook=_reject_duplicate_keys,
+                parse_constant=_reject_json_constant,
+            )
+        except (json.JSONDecodeError, UnicodeError, RecursionError, TypeError) as exc:
+            raise ValueError("invalid color force-field JSON") from exc
+        return cls.from_dict(data)
+
+    def save(self, path: str | PathLike[str]) -> None:
+        """Write the force field as JSON atomically."""
+        target = Path(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        payload = self.to_json(indent=2) + "\n"
+        tmp_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                "w", encoding="utf-8", dir=target.parent, prefix=".metalrocs-", suffix=".tmp", delete=False
+            ) as f:
+                tmp_path = Path(f.name)
+                f.write(payload)
+            os.replace(tmp_path, target)
+            tmp_path = None
+        finally:
+            if tmp_path is not None:
+                tmp_path.unlink(missing_ok=True)
+
+    @classmethod
+    def load(cls, path: str | PathLike[str]) -> ColorForceField:
+        """Load a ``ColorForceField`` from a JSON file written by ``save``."""
+        return cls.from_json(Path(path).read_text(encoding="utf-8"))
+
     def _gpu_parameters(self) -> np.ndarray:
         size = len(self.names)
         packed = np.zeros((33, 32), dtype=np.float32)
@@ -117,3 +207,24 @@ def _alphas(radii: np.ndarray, name: str) -> np.ndarray:
     if not np.isfinite(alpha).all() or np.any((alpha < 1e-12) | (alpha > 1e12)):
         raise ValueError(f"{name} out of supported float32 range")
     return alpha
+
+
+def _is_bool(value: object) -> bool:
+    return isinstance(value, (bool, np.bool_))
+
+
+def _is_sequence(value: object) -> bool:
+    return isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray, memoryview))
+
+
+def _reject_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    obj: dict[str, object] = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"duplicate JSON key: {key!r}")
+        obj[key] = value
+    return obj
+
+
+def _reject_json_constant(token: str) -> object:
+    raise ValueError(f"unsupported JSON constant {token!r}")

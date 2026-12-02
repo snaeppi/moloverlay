@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import os
+import stat
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import MappingProxyType
 from typing import BinaryIO, TYPE_CHECKING, Literal
@@ -56,6 +57,9 @@ class ShapeSet:
     atom_weights: np.ndarray | None = None
     feature_weights: np.ndarray | None = None
     feature_radii: np.ndarray | None = None
+    _record_index: np.ndarray | None = field(default=None, repr=False)
+    _source_token: object | None = field(default=None, repr=False)
+    _input_coords: np.ndarray | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         for field_name in (
@@ -72,9 +76,19 @@ class ShapeSet:
         ):
             getattr(self, field_name).flags.writeable = False
 
-        for values in (self.atom_weights, self.feature_weights, self.feature_radii):
+        for values in (self.atom_weights, self.feature_weights, self.feature_radii, self._input_coords):
             if values is not None:
                 values.flags.writeable = False
+        if self._record_index is not None:
+            if (
+                not isinstance(self._record_index, np.ndarray)
+                or self._record_index.ndim != 1
+                or self._record_index.dtype != np.int64
+                or len(self._record_index) != len(self)
+                or np.any(self._record_index < -1)
+            ):
+                raise ValueError("record_index must be a 1D int64 array with values >= -1")
+            self._record_index.flags.writeable = False
 
         if not isinstance(self.molecule_names, Mapping):
             raise TypeError("molecule_names must map mol_index values to strings")
@@ -181,6 +195,16 @@ class ShapeSet:
             atom_weights=atom_weights,
             **_color_gpu(self.force_field, feature_weights, feature_radii, len(features)),
         )
+        preserved_coords = (
+            self._input_coords
+            if self._input_coords is not None
+            and len(self) == 1
+            and (
+                (isinstance(sel, slice) and sel == slice(0, 1))
+                or (not isinstance(sel, slice) and len(sel) == 1 and int(sel[0]) == 0)
+            )
+            else None
+        )
         return ShapeSet(
             atoms=atoms,
             offsets=offsets,
@@ -199,6 +223,11 @@ class ShapeSet:
             atom_weights=atom_weights,
             feature_weights=feature_weights,
             feature_radii=feature_radii,
+            _record_index=(
+                None if self._record_index is None else np.ascontiguousarray(self._record_index[sel], dtype=np.int64)
+            ),
+            _source_token=self._source_token,
+            _input_coords=preserved_coords,
         )
 
     @classmethod
@@ -278,6 +307,25 @@ class ShapeSet:
         self_color = np.concatenate([s.self_color for s in set_list])
         frame = np.concatenate([s.frame for s in set_list])
         degenerate = np.concatenate([s.degenerate_axes for s in set_list])
+        first_token = set_list[0]._source_token
+        same_source = first_token is not None and all(s._source_token == first_token for s in set_list)
+        has_grouped = any(s._record_index is not None for s in set_list)
+        record_index = None
+        source_token: object | None = None
+        if has_grouped:
+            if same_source:
+                record_index = np.ascontiguousarray(
+                    np.concatenate([
+                        s._record_index if s._record_index is not None else s.mol_index.astype(np.int64)
+                        for s in set_list
+                    ]),
+                    dtype=np.int64,
+                )
+                source_token = first_token
+            else:
+                record_index = np.full(len(self_overlap), -1, dtype=np.int64)
+        elif same_source and all(shift == 0 for shift in mol_shifts):
+            source_token = first_token
         gpu = _core.Shapes(
             atoms,
             offsets,
@@ -309,6 +357,8 @@ class ShapeSet:
             atom_weights=atom_weights,
             feature_weights=feature_weights,
             feature_radii=feature_radii,
+            _record_index=record_index,
+            _source_token=source_token,
         )
 
     @classmethod
@@ -441,6 +491,7 @@ class ShapeSet:
             atom_weights=atom_weights,
             feature_weights=feature_weights,
             feature_radii=feature_radii,
+            _input_coords=coords_arr.copy() if n_confs == 1 else None,
         )
 
     @classmethod
@@ -458,8 +509,9 @@ class ShapeSet:
             conf_id,
             molecule_names,
             feature_radii,
+            record_index,
         ) = packed
-        return cls.from_arrays(
+        shapes = cls.from_arrays(
             all_coords,
             all_radii,
             offsets,
@@ -473,6 +525,9 @@ class ShapeSet:
             gaussian=gaussian,
             force_field=force_field,
         )
+        if record_index is None:
+            return shapes
+        return replace(shapes, _record_index=np.ascontiguousarray(record_index, dtype=np.int64))
 
     @classmethod
     def from_rdkit(
@@ -534,12 +589,23 @@ class ShapeSet:
         gaussian: _Gaussian = "pubchem",
         force_field: ColorForceField | None = None,
         shape_options: ShapeInputOptions | None = None,
+        group_by: str | None = None,
     ) -> Iterator[ShapeSet]:
-        """Stream an ``.sdf`` or ``.sdf.gz`` file into ``ShapeSet`` batches."""
+        """Stream an ``.sdf`` or ``.sdf.gz`` file into ``ShapeSet`` batches.
+
+        When ``group_by`` is set, consecutive records sharing the same key are
+        coalesced into one molecule while retaining original SDF record indices,
+        and nonconsecutive repeated keys raise ``ValueError``.
+        """
+        source_info: dict[str, object] = {}
         for packed in iter_sdf_packed(
-            path, batch_size, color, sanitize, remove_hs, skip_invalid, workers, force_field, shape_options
+            path, batch_size, color, sanitize, remove_hs, skip_invalid, workers,
+            force_field, shape_options, group_by, source_info=source_info,
         ):
-            yield cls._from_packed(packed, gaussian, force_field)
+            yield replace(
+                cls._from_packed(packed, gaussian, force_field),
+                _source_token=source_info.get("token"),
+            )
 
     @classmethod
     def from_sdf(
@@ -554,12 +620,23 @@ class ShapeSet:
         gaussian: _Gaussian = "pubchem",
         force_field: ColorForceField | None = None,
         shape_options: ShapeInputOptions | None = None,
+        group_by: str | None = None,
     ) -> ShapeSet:
-        """Read an ``.sdf`` or ``.sdf.gz`` file into a single GPU-resident ``ShapeSet``."""
-        return cls._from_packed(
-            extract_sdf_packed(path, color, sanitize, remove_hs, skip_invalid, workers, force_field, shape_options),
+        """Read an ``.sdf`` or ``.sdf.gz`` file into a single GPU-resident ``ShapeSet``.
+
+        When ``group_by`` is set, records sharing ``_Name`` or the named SD
+        property are assigned the same ``mol_index`` and sequential ``conf_id``
+        values while retaining original SDF record indices for aligned export.
+        """
+        source_info: dict[str, object] = {}
+        shapes = cls._from_packed(
+            extract_sdf_packed(
+                path, color, sanitize, remove_hs, skip_invalid, workers,
+                force_field, shape_options, group_by, source_info=source_info,
+            ),
             gaussian, force_field,
         )
+        return replace(shapes, _source_token=source_info.get("token"))
 
     def save(self, path: str | os.PathLike[str]) -> None:
         """Write an aligned binary file atomically. Use a .npz suffix for the legacy archive."""
@@ -577,6 +654,10 @@ class ShapeSet:
             value = getattr(self, name)
             if value is not None:
                 arrays[name] = value
+        if self._record_index is not None:
+            arrays["record_index"] = self._record_index
+        if isinstance(self._source_token, tuple) and self._source_token[0] == "sdf":
+            arrays["source_id"] = np.frombuffer(self._source_token[1], dtype=np.uint8)
         return arrays
 
     @classmethod
@@ -651,6 +732,15 @@ class ShapeSet:
             raise ValueError("archive atom_weights must be nonnegative")
         feature_weights = _archive_optional(archive, "feature_weights", len(features))
         feature_radii = _archive_optional(archive, "feature_radii", len(features))
+        record_index = (
+            _checked_archive_array(archive["record_index"], "record_index", np.int64, length=n_confs)
+            if "record_index" in archive
+            else None
+        )
+        source_token: object = _archive_source_token(f)
+        if "source_id" in archive:
+            source_id = _checked_archive_array(archive["source_id"], "source_id", np.uint8, length=16)
+            source_token = ("sdf", source_id.tobytes())
         mapped_inputs = (
             (f.fileno(), mapped_sections["atoms"], mapped_sections["offsets"],
              mapped_sections["features"], mapped_sections["feature_offsets"])
@@ -688,7 +778,19 @@ class ShapeSet:
             atom_weights=atom_weights,
             feature_weights=feature_weights,
             feature_radii=feature_radii,
+            _record_index=record_index,
+            _source_token=source_token,
         )
+
+
+def _archive_source_token(f: BinaryIO) -> tuple:
+    try:
+        st = os.fstat(f.fileno())
+    except (AttributeError, OSError, ValueError):
+        return ("archive", object())
+    if not stat.S_ISREG(st.st_mode) or st.st_nlink == 0:
+        return ("archive", object())
+    return ("archive", st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
 
 
 def _concat_weights(sets: Sequence[ShapeSet], field: str, points: str) -> np.ndarray | None:
