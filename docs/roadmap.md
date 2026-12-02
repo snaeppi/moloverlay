@@ -16,7 +16,7 @@ Work is organized into five tracks and executed in stages separated by whether w
 
 | Stage | Focus | Needs idle GPU? | Main deliverables |
 | --- | --- | --- | --- |
-| [Stage 1](#stage-1-track-b-and-track-c-integration-and-screening-ergonomics) | Track B and Track C integration & ergonomics | No | Wire `ShapeQuery`/Track B into `screen`, CLI, and `serve`; multi-conformer SDF grouping; `O(K)` aligned-SDF export; lift chunk clamp & speed up RRF |
+| [Stage 1](#stage-1-track-b-and-track-c-integration-and-screening-ergonomics) (Complete) | Track B and Track C integration & ergonomics | No | Wire `ShapeQuery`/Track B into `screen`, CLI, and `serve`; multi-conformer SDF grouping; `O(K)` aligned-SDF export; lift chunk clamp & speed up RRF |
 | [Stage 2](#stage-2-scientific-validation-kernel-prototypes-and-benchmark-tooling) | Scientific validation, new kernels & plot tooling | No | LIT-PCBA, Mills-Dean/exclusions/consensus/ESP ablations; correctness-tested kernel refactors & optional color-gradient climb; extended benchmark/plot scripts |
 | [Stage 3](#stage-3-idle-gpu-performance-audit-kernel-tuning-and-final-plots) | Idle-GPU perf audit, tuning & final docs plots | **Yes** | Post-Track B regression check, A/B tune function constants & exclusion lane split, `serve.py` scaling runs, clean headline reports & regenerated SVGs |
 | [Stage 4](#stage-4-packaging-hardening-pypi-conda-forge-and-cpu-ci) | Packaging portability, PyPI, conda-forge & CPU CI | No | Replace `#embed` via CMake, CPU-only GitHub Actions CI, publish wheels/sdist to PyPI, update repo install docs, submit conda-forge feedstock |
@@ -24,13 +24,13 @@ Work is organized into five tracks and executed in stages separated by whether w
 
 ### Stage 1: Track B and Track C integration and screening ergonomics
 
-*Not blocked on an idle GPU.* Track B (`PR #22`) and Track C (`PR #21`) landed in parallel, so unifying them first makes the Python, CLI, and server surfaces coherent before scientific validation and PyPI publication.
+*Complete.* Track B (`PR #22`) and Track C (`PR #21`) landed in parallel, so unifying them first makes the Python, CLI, and server surfaces coherent before scientific validation and PyPI publication.
 
-- Wire `ShapeQuery`, `starts`, `clash_weight`, `max_preiters`, `max_postiters`, and `clash_overlap` into `screen`, `ScreenHit`, and `_core.Shapes._submit_overlay_range`.
-- Expose Track B options in `metalrocs` (`prepare` `--force-field`, `--gaussian`, `--group-by`; `screen` `.sq` query loading, automatic matching of database `force_field`/`gaussian` for SDF/CXSMILES queries, `--starts`, `--clash-weight`, `--w-shape`/`--w-color`, `--rrf-k`, iteration limits) and `serve` (multi-shard libraries, Track B query parameters, threaded HTTP handling with a GPU lock so `/health` does not block).
-- Add multi-conformer SDF grouping (`group_by="_Name"` or an SD property) in `ShapeSet.from_sdf`, `ShapeSet.iter_sdf`, and `metalrocs prepare` so multi-record SDFs keep each molecule's conformers under one `mol_index` and in the same shard.
-- Add RDKit-boundary workflow helpers: `ShapeQuery.with_receptor`, an RDKit partial-charge wrapper for `electrostatic_score`, and public `ColorForceField` JSON serialization.
-- Remove large-library CPU/dispatch bottlenecks: lift the 65,536-pair `_PAIR_BUDGET` clamp in `screen`, use `np.argpartition` in `_rank_scores` and `knn`, double-buffer `all_vs_all`, replace the linear `--source` scan on aligned-SDF export with an `O(K)` byte-offset index, and accelerate exact RRF beyond per-row Python/SQLite inserts.
+- [x] Wire `ShapeQuery`, `starts`, `clash_weight`, `max_preiters`, `max_postiters`, and `clash_overlap` into `screen`, `ScreenHit`, and `_core.Shapes._submit_overlay_range`.
+- [x] Expose Track B options in `metalrocs` (`prepare` `--force-field`, `--gaussian`, `--group-by`; `screen` `.sq` query loading, automatic matching of database `force_field`/`gaussian` for SDF/CXSMILES queries, `--starts`, `--clash-weight`, `--w-shape`/`--w-color`, `--rrf-k`, iteration limits) and `serve` (multi-shard libraries, Track B query parameters, threaded HTTP handling with a GPU lock so `/health` does not block).
+- [x] Add multi-conformer SDF grouping (`group_by="_Name"` or an SD property) in `ShapeSet.from_sdf`, `ShapeSet.iter_sdf`, and `metalrocs prepare` so `from_sdf` and single-archive `prepare` keep all matching records under one `mol_index` while streaming `iter_sdf` and `prepare --shard-size` coalesce consecutive matching records under one `mol_index` within the same shard and reject nonconsecutive repeated keys.
+- [x] Add RDKit-boundary workflow helpers: `ShapeQuery.with_receptor`, an RDKit partial-charge wrapper for `electrostatic_score`, and public `ColorForceField` JSON serialization.
+- [x] Remove large-library CPU/dispatch bottlenecks: lift the 65,536-pair `_PAIR_BUDGET` clamp in `screen`, use `np.argpartition` in `_rank_scores` and `knn`, double-buffer `all_vs_all`, replace the linear `--source` scan on aligned-SDF export with an `O(K)` byte-offset index, and accelerate exact RRF beyond per-row Python/SQLite inserts.
 
 ### Stage 2: Scientific validation, kernel prototypes, and benchmark tooling
 
@@ -106,7 +106,8 @@ Expand from RDKit `rdShapeAlign` parity to a full ROCS feature set. Implement ea
 - [x] **Custom and fragment starts.** Refine the input pose or user-supplied transforms. Seed additional starts at query atoms, features, or ring centers.
 - [x] **Exact Gaussian mode.** `gaussian="exact"` uses the full-range exponential for shape and color. The default uses the RDKit-compatible PubChem approximation and cutoff.
 - [x] **3D electrostatic rescoring.** `electrostatic_score` computes the signed ESP-Sim Gaussian Tanimoto for fixed poses using supplied partial charges.
-- [ ] **Workflow helpers (Stage 1 / Stage 2).** Add `ShapeQuery.with_receptor` for pocket extraction at the RDKit boundary, an RDKit partial-charge helper and GPU-side pose transforms for `electrostatic_score`, and public JSON serialization on `ColorForceField`.
+- [x] **Workflow helpers (Stage 1).** Add `ShapeQuery.with_receptor` for pocket extraction at the RDKit boundary, `electrostatic_score_rdkit` for partial-charge assignment and rescoring, and public JSON serialization on `ColorForceField`.
+- [ ] **GPU-side electrostatic pose transforms (Stage 2).** Move per-fit coordinate transforms into `esp_score`.
 - [ ] **Joint shape and color gradient climb (Stage 2).** Add an opt-in search mode that includes the analytic color Gaussian gradient inside the line search, beyond RDKit's shape-gradient-only climb.
 
 [Track B recipes](cookbook.md#refine-a-pose-or-align-a-fragment) · [Scoring and search design](design.md#scoring-model)
@@ -120,9 +121,9 @@ Turn `metal-rocs` into a practical end-to-end virtual screening engine that take
 - [x] **Zero-copy `mmap` and sharded out-of-core libraries.** Bind the aligned atom, feature, and offset sections as Metal buffers when supported. Sharded screening overlaps submission and result collection using the same pipeline as `overlay_shards`.
 - [x] **CLI (`metalrocs`).** `prepare` converts 3D SDF and CXSMILES inputs into archives. `screen` writes CSV or Parquet score tables and aligned SDF hits.
 - [x] **Persistent HTTP server (`metalrocs serve`).** Keep one prepared library resident for local or LAN queries. View aligned hits in Jupyter with the cookbook recipe. Viewer macros and latency measurements are tracked in Track E. [Screening guide](screening.md)
-- [ ] **Track B integration in `screen`, CLI, and `serve` (Stage 1).** Support `ShapeQuery`, `starts`, `clash_weight`, `max_preiters`, `max_postiters`, and `clash_overlap` in `screen` and `_submit_overlay_range`; add `--force-field`, `--gaussian`, `.sq` queries, auto-matched query preparation, and Track B search flags to `metalrocs`; add sharded serving, Track B query parameters, and non-blocking `/health` (`ThreadingHTTPServer` with a GPU lock) to `metalrocs serve`.
-- [ ] **Multi-conformer SDF grouping (Stage 1).** Support `group_by` (`_Name` or an SD property) in `ShapeSet.from_sdf`, `ShapeSet.iter_sdf`, and `metalrocs prepare` so multi-record SDFs keep all conformers of a molecule under one `mol_index` and within the same shard.
-- [ ] **Large-library screening and export scalability (Stage 1).** Lift the 65,536-pair `_PAIR_BUDGET` clamp in `screen`, switch full `argsort` to `argpartition` in `_rank_scores` and `knn`, double-buffer `all_vs_all`, speed up exact RRF beyond per-row Python/SQLite inserts, and add an `O(K)` byte-offset index for `--source` aligned-SDF export.
+- [x] **Track B integration in `screen`, CLI, and `serve` (Stage 1).** Support `ShapeQuery`, `starts`, `clash_weight`, `max_preiters`, `max_postiters`, and `clash_overlap` in `screen` and `_submit_overlay_range`; add `--force-field`, `--gaussian`, `.sq` queries, auto-matched query preparation, and Track B search flags to `metalrocs`; add sharded serving, Track B query parameters, and non-blocking `/health` (`ThreadingHTTPServer` with a GPU lock) to `metalrocs serve`.
+- [x] **Multi-conformer SDF grouping (Stage 1).** Support `group_by` (`_Name` or an SD property) in `ShapeSet.from_sdf`, `ShapeSet.iter_sdf`, and `metalrocs prepare` so full loads keep all matching records under one `mol_index` and streaming shard preparation keeps consecutive matching records under one `mol_index` and within the same shard.
+- [x] **Large-library screening and export scalability (Stage 1).** Lift the 65,536-pair `_PAIR_BUDGET` clamp in `screen`, switch full `argsort` to `argpartition` in `_rank_scores` and `knn`, double-buffer `all_vs_all`, speed up exact RRF beyond per-row Python/SQLite inserts, and add an `O(K)` byte-offset index for `--source` aligned-SDF export.
 
 ## Track D: Kernel optimization and precision modes
 

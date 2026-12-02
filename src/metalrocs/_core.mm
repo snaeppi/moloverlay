@@ -95,6 +95,7 @@ using Alpha64 = nb::ndarray<const double, nb::numpy, nb::shape<-1>, nb::c_contig
 using Int32s = nb::ndarray<const int32_t, nb::numpy, nb::shape<-1>, nb::c_contig, nb::device::cpu>;
 using Indices64 = nb::ndarray<const int64_t, nb::numpy, nb::shape<-1>, nb::c_contig, nb::device::cpu>;
 using Matrix2D = nb::ndarray<const float, nb::numpy, nb::shape<-1, -1>, nb::c_contig, nb::device::cpu>;
+using Matrix2D64 = nb::ndarray<const double, nb::numpy, nb::shape<-1, -1>, nb::c_contig, nb::device::cpu>;
 template <typename T>
 using Array = nb::ndarray<nb::numpy, T>;
 using FloatArray = Array<float>;
@@ -444,7 +445,10 @@ std::tuple<FloatArray, Array<uint32_t>> gather_rows(Points rows, Offsets offsets
   return {std::move(rows_arr), std::move(off_arr)};
 }
 
-Array<int32_t> argmax_by_group(Matrix2D values, Int32s groups, uint32_t n_groups) {
+template <typename T>
+Array<int32_t> argmax_by_group_impl(
+    nb::ndarray<const T, nb::numpy, nb::shape<-1, -1>, nb::device::cpu> values,
+    Int32s groups, uint32_t n_groups) {
   size_t q_count = values.shape(0);
   size_t n = values.shape(1);
   if (q_count == 0 || n == 0) throw std::invalid_argument("values must be non-empty");
@@ -468,18 +472,20 @@ Array<int32_t> argmax_by_group(Matrix2D values, Int32s groups, uint32_t n_groups
 
   int32_t *out_ptr = nullptr;
   Array<int32_t> out = alloc_array({q_count, static_cast<size_t>(n_groups)}, out_ptr);
-  const float *val_ptr = values.data();
+  const T *val_ptr = values.data();
+  ptrdiff_t s0 = static_cast<ptrdiff_t>(values.stride(0));
+  ptrdiff_t s1 = static_cast<ptrdiff_t>(values.stride(1));
 
   {
     nb::gil_scoped_release release;
-    std::vector<float> best_val(n_groups);
+    std::vector<T> best_val(n_groups);
     for (size_t q = 0; q < q_count; ++q) {
-      const float *row = val_ptr + q * n;
+      const T *row = val_ptr + static_cast<ptrdiff_t>(q) * s0;
       int32_t *best_idx = out_ptr + q * n_groups;
       std::fill(best_idx, best_idx + n_groups, -1);
       for (size_t k = 0; k < n; ++k) {
         int32_t g = grp[k];
-        float v = row[k];
+        T v = row[static_cast<ptrdiff_t>(k) * s1];
         if (best_idx[g] < 0 || v > best_val[g]) {
           best_val[g] = v;
           best_idx[g] = static_cast<int32_t>(k);
@@ -1141,7 +1147,9 @@ NB_MODULE(_core, m) {
         nb::arg("atom_offsets"), nb::arg("feature_xyz"), nb::arg("feature_types"),
         nb::arg("feature_offsets"));
   m.def("gather_rows", &gather_rows, nb::arg("rows"), nb::arg("offsets"), nb::arg("indices"));
-  m.def("argmax_by_group", &argmax_by_group, nb::arg("values"), nb::arg("groups"),
+  m.def("argmax_by_group", &argmax_by_group_impl<float>, nb::arg("values").noconvert(), nb::arg("groups"),
+        nb::arg("n_groups"));
+  m.def("argmax_by_group", &argmax_by_group_impl<double>, nb::arg("values").noconvert(), nb::arg("groups"),
         nb::arg("n_groups"));
   nb::class_<PendingOverlay>(m, "_PendingOverlay")
       .def("result", &PendingOverlay::result);

@@ -108,9 +108,9 @@ Version 1 of the binary format uses little-endian fields and C-order array paylo
 
 Required section IDs 1 through 10 follow the array order in the ShapeSet table. Each array's row count follows from the payload size and the dtype and row dimensions in that table. Each boolean occupies one byte.
 
-Readers skip unknown section IDs with the high bit set. ID `0x80000001` holds molecule names as UTF-8 JSON `[mol_index, name]` pairs.
+Readers skip unknown section IDs with the high bit set. ID `0x80000001` holds molecule names as UTF-8 JSON `[mol_index, name]` pairs. When `metalrocs prepare` reads an uncompressed SDF or CXSMILES input into a binary `.mrocs` file, it also writes skippable sections `0x80000010` (`uint64[n, 3]` `(start, end, blake2b64)` per conformer in the source file) and `0x80000011` (UTF-8 JSON `{"size", "head", "mid", "tail"}` source fingerprint) so aligned-SDF export can fetch selected hit records in sorted `O(K log K)` file order with at most `K` seeks whenever the source file and record digests match; legacy `.npz` archives omit these sections and aligned export falls back to scanning the source file. SDF inputs also write skippable section `0x80000013` (`uint8[16]` source SDF identity digest) so same-source slices and shards can be concatenated safely.
 
-Optional scoring sections use IDs 11, 12, and 14 through 17. A reader must understand every scoring section that is present. Section 13 is reserved for atom radii. The packed atom alphas already encode those radii.
+Optional required sections use IDs 11, 12, and 14 through 18. A reader must understand every required section that is present. Section 13 is reserved for atom radii. The packed atom alphas already encode those radii.
 
 | ID | Payload |
 | --- | --- |
@@ -120,8 +120,9 @@ Optional scoring sections use IDs 11, 12, and 14 through 17. A reader must under
 | 15 | `float32[F]` per-feature radii |
 | 16 | One byte with value `1` for the exact Gaussian mode |
 | 17 | `float64[E, 5]` input-frame exclusion rows with `x, y, z, radius, weight`. A `ShapeQuery` writes this section even when `E` is zero. |
+| 18 | `int64[n]` original source SDF record indices written by grouped inputs (`group_by`), or `-1` when mixed across separate grouped sources. |
 
-Extended `.npz` archives use format version 2. The reader accepts both versions. A `.sq` file from `ShapeQuery.save` uses the aligned binary format and loads with `ShapeQuery.load`.
+Extended `.npz` archives use format version 2, and grouped `.npz` archives with `record_index` use format version 3. The reader accepts versions 1 through 3. A `.sq` file from `ShapeQuery.save` uses the aligned binary format and loads with `ShapeQuery.load`.
 
 ## GPU mapping
 
@@ -150,7 +151,7 @@ Each SIMD group loads the two 64-byte `ConformerMeta` records. A mask of present
 
 `overlay_shards` loads each archive with `ShapeSet.load` and submits the same overlay kernel as `overlay_batch`. The host loads the next shard while the current Metal command runs. It commits the next command before waiting for the current result. Each pending command owns its output buffers and the frame metadata needed to compose transforms. The iterator yields the loaded shard with its scores and retains at most one shard ahead of the result.
 
-`screen` uses the same pipeline with smaller query and fit ranges. It binds the existing offset and metadata buffers at the range start. Atom and feature offsets still index the full buffers. The ranker requests scores first and dispatches again for selected poses when the caller requests transforms. [Screening guide](screening.md)
+`screen` uses the same pipeline with bounded query and fit blocks (defaulting to a 262,144-pair target, up to Metal `maxBufferLength`), while `all_vs_all` uses its own double-buffered block iterator. `screen` selects top-`K` hits with `np.argpartition`, computes exact reciprocal rank fusion in streamed binary score and metadata scratch files, and dispatches again only for the selected poses when transforms are requested. [Screening guide](screening.md)
 
 Before the split, each lane held one database atom, so a conformer with 16 heavy atoms left half the lanes idle, and an idle lane cost as much as a busy one. The split raises the share of lane slots that do useful work on the benchmark database from 52% to 88%. Measured run by run against one atom per lane, the search runs 1.27 times as fast on the benchmark database. In the benchmark report, the tiled row runs 1.29 times as fast, and the whole-database row, which runs between RDKit runs and spreads more, runs 1.22 times as fast. Conformers with 10 to 16 heavy atoms run 1.46 times as fast against the 22-atom query. Those with 25 to 32 atoms keep `G = 1` and run 2% slower for the new loop. Three other layouts lost.
 
