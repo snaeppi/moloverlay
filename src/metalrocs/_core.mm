@@ -1136,6 +1136,7 @@ NB_MODULE(_core, m) {
   m.def("device_name", [] { return std::string(gpu().device.name.UTF8String); });
   m.def("electrostatic_score", &electrostatic_score, nb::arg("query"), nb::arg("fits"), nb::arg("offsets"));
   m.def("_overlay_pair_capacity", &overlay_pair_capacity, nb::arg("scores_only"));
+  m.def("_max_buffer_length", [] { return static_cast<size_t>(gpu().device.maxBufferLength); });
   m.def("prepare_conformers", &prepare_conformers, nb::arg("atom_xyz"), nb::arg("atom_alpha"),
         nb::arg("atom_offsets"), nb::arg("feature_xyz"), nb::arg("feature_types"),
         nb::arg("feature_offsets"));
@@ -1168,13 +1169,10 @@ NB_MODULE(_core, m) {
            nb::arg("max_preiters") = 10, nb::arg("max_postiters") = 30,
            nb::arg("start_mode") = 0, nb::arg("initial_poses") = nb::none(), nb::arg("start_count") = 0,
            nb::arg("exclusions") = nb::none(), nb::arg("clash_weight") = 0.0f)
-      .def("_submit_overlay_range",
-           [](const Shapes &database, const Shapes &query, size_t q_start, size_t n_q,
-              size_t db_start, size_t n_db, float opt_param, bool scores_only, bool collect_stats) {
-             return database.submit_overlay_range(query, q_start, n_q, db_start, n_db, opt_param,
-                                                 scores_only, collect_stats, 10, 30, 0,
-                                                 std::nullopt, 0, std::nullopt, 0.0f);
-           },
+      .def("_submit_overlay_range", &Shapes::submit_overlay_range,
            nb::arg("query"), nb::arg("q_start"), nb::arg("n_q"), nb::arg("db_start"), nb::arg("n_db"),
-           nb::arg("opt_param"), nb::arg("scores_only"), nb::arg("collect_stats") = false);
+           nb::arg("opt_param"), nb::arg("scores_only"), nb::arg("collect_stats") = false,
+           nb::arg("max_preiters") = 10, nb::arg("max_postiters") = 30,
+           nb::arg("start_mode") = 0, nb::arg("initial_poses") = nb::none(), nb::arg("start_count") = 0,
+           nb::arg("exclusions") = nb::none(), nb::arg("clash_weight") = 0.0f);
 }

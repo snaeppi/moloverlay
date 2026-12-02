@@ -44,11 +44,9 @@ class _Similarity:
 
     def weighted_combo(self, w_shape: float = 1.0, w_color: float = 1.0) -> np.ndarray:
         """Return weighted Tanimoto. The weights' absolute sum must fit in float32."""
-        shape, color = float(w_shape), float(w_color)
+        shape, color = _check_combo_weights(w_shape, w_color)
         if shape == color == 1.0:
             return self.combo
-        if not abs(shape) + abs(color) <= float(np.finfo(np.float32).max):
-            raise ValueError("combo weights must have a finite absolute sum within float32 range")
         return shape * self.shape_tanimoto + color * self.color_tanimoto
 
     def _volumes(self) -> _SelfOverlaps:
@@ -390,6 +388,18 @@ def _search_batch(queries: ShapeSet, database: ShapeSet, *, opt_param: float = 1
     return overlap, color, transform, evaluations, steps
 
 
+def _check_combo_weights(w_shape: float, w_color: float) -> tuple[float, float]:
+    if isinstance(w_shape, (bool, np.bool_)) or isinstance(w_color, (bool, np.bool_)):
+        raise ValueError("combo weights must be real numbers")
+    try:
+        shape, color = float(w_shape), float(w_color)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("combo weights must be real numbers") from exc
+    if not (np.isfinite(shape) and np.isfinite(color)) or abs(shape) + abs(color) > float(np.finfo(np.float32).max):
+        raise ValueError("combo weights must have a finite absolute sum within float32 range")
+    return shape, color
+
+
 def _check_opt_param(opt_param: float) -> float:
     if isinstance(opt_param, (bool, np.bool_)):
         raise ValueError(f"opt_param must be in [0.0, 1.0], got {opt_param!r}")
@@ -416,7 +426,12 @@ def _query_data(query: ShapeSet | ShapeQuery) -> tuple[ShapeSet, np.ndarray | No
 
 
 def _check_clash_weight(value: float, exclusions: np.ndarray | None) -> float:
-    weight = float(value)
+    if isinstance(value, (bool, np.bool_)):
+        raise ValueError("clash_weight must be nonnegative and fit in float32")
+    try:
+        weight = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("clash_weight must be nonnegative and fit in float32") from exc
     if not 0 <= weight <= np.finfo(np.float32).max:
         raise ValueError("clash_weight must be nonnegative and fit in float32")
     if weight and exclusions is None:

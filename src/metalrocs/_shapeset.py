@@ -20,7 +20,17 @@ from metalrocs._rdkit_io import (
     iter_sdf_packed,
 )
 
-from metalrocs._shapeset_io import REQUIRED_ARRAYS, decode_names, encode_names, load_archive, save_archive
+from metalrocs._shapeset_io import (
+    REQUIRED_ARRAYS,
+    _as_int_array,
+    _as_uint32_offsets,
+    _checked_archive_array,
+    decode_names,
+    encode_names,
+    load_archive,
+    save_archive,
+    validate_archive_arrays,
+)
 
 if TYPE_CHECKING:
     from rdkit.Chem.rdShapeAlign import ShapeInputOptions
@@ -682,65 +692,26 @@ class ShapeSet:
     def _from_archive(
         cls, archive: dict[str, np.ndarray], f: BinaryIO, mapped_sections: dict[str, int],
     ) -> ShapeSet:
-        missing = REQUIRED_ARRAYS - archive.keys()
-        if missing:
-            raise ValueError(f"ShapeSet archive missing fields: {sorted(missing)}")
-
-        atoms = _checked_archive_array(archive["atoms"], "atoms", np.float32, (4,))
-        if not np.all((atoms[:, 3] >= 1e-12) & (atoms[:, 3] <= 1e12)):
-            raise ValueError("invalid atom alpha values in ShapeSet archive")
-        features = _checked_archive_array(archive["features"], "features", np.float32, (4,))
-        offsets = _as_uint32_offsets(
-            archive["offsets"], "offsets", None, len(atoms), strictly_increasing=True, copy=False
-        )
-        n_confs = len(offsets) - 1
-        feature_offsets = _as_uint32_offsets(
-            archive["feature_offsets"], "feature_offsets", n_confs + 1, len(features),
-            strictly_increasing=False, copy=False,
-        )
-        self_overlap = _checked_archive_array(
-            archive["self_overlap"], "self_overlap", np.float32, length=n_confs
-        )
-        if not np.all(self_overlap > 0.0):
-            raise ValueError("archive field self_overlap must be positive")
-        self_color = _checked_archive_array(
-            archive["self_color"], "self_color", np.float32, length=n_confs
-        )
-        if not np.all(self_color >= 0.0):
-            raise ValueError("archive field self_color must be non-negative")
-        frame = _checked_archive_array(archive["frame"], "frame", np.float32, (4, 4), n_confs)
-        mol_index = _checked_archive_array(
-            archive["mol_index"], "mol_index", np.int32, length=n_confs
-        )
-        conf_id = _checked_archive_array(archive["conf_id"], "conf_id", np.int32, length=n_confs)
-        degenerate_axes = _checked_archive_array(
-            archive["degenerate_axes"], "degenerate_axes", np.bool_, length=n_confs
-        )
-        names = decode_names(archive["molecule_names"]) if "molecule_names" in archive else {}
-        gaussian: _Gaussian = "pubchem"
-        if "gaussian" in archive:
-            mode = _checked_archive_array(archive["gaussian"], "gaussian", np.uint8, length=1)
-            if mode[0] != 1:
-                raise ValueError("unknown archive Gaussian mode")
-            gaussian = "exact"
-
-        force_field = ColorForceField._decode(archive["force_field"]) if "force_field" in archive else None
-        if force_field is not None and np.any(features[:, 3] > len(force_field.names)):
-            raise ValueError("archive feature type exceeds its color force field")
-        atom_weights = _archive_optional(archive, "atom_weights", len(atoms))
-        if atom_weights is not None and np.any(atom_weights < 0):
-            raise ValueError("archive atom_weights must be nonnegative")
-        feature_weights = _archive_optional(archive, "feature_weights", len(features))
-        feature_radii = _archive_optional(archive, "feature_radii", len(features))
-        record_index = (
-            _checked_archive_array(archive["record_index"], "record_index", np.int64, length=n_confs)
-            if "record_index" in archive
-            else None
-        )
-        source_token: object = _archive_source_token(f)
-        if "source_id" in archive:
-            source_id = _checked_archive_array(archive["source_id"], "source_id", np.uint8, length=16)
-            source_token = ("sdf", source_id.tobytes())
+        v = validate_archive_arrays(archive)
+        atoms = v["atoms"]
+        offsets = v["offsets"]
+        features = v["features"]
+        feature_offsets = v["feature_offsets"]
+        self_overlap = v["self_overlap"]
+        self_color = v["self_color"]
+        frame = v["frame"]
+        mol_index = v["mol_index"]
+        conf_id = v["conf_id"]
+        degenerate_axes = v["degenerate_axes"]
+        names = v["names"]
+        gaussian = v["gaussian"]
+        force_field = v["force_field"]
+        atom_weights = v["atom_weights"]
+        feature_weights = v["feature_weights"]
+        feature_radii = v["feature_radii"]
+        record_index = v["record_index"]
+        source_id = v["source_id"]
+        source_token: object = ("sdf", source_id.tobytes()) if source_id is not None else _archive_source_token(f)
         mapped_inputs = (
             (f.fileno(), mapped_sections["atoms"], mapped_sections["offsets"],
              mapped_sections["features"], mapped_sections["feature_offsets"])
@@ -822,12 +793,6 @@ def _optional_float32(value, name: str, length: int) -> np.ndarray | None:
     return out
 
 
-def _archive_optional(archive: dict, key: str, length: int) -> np.ndarray | None:
-    if key not in archive:
-        return None
-    return _checked_archive_array(archive[key], key, np.float32, length=length)
-
-
 def _color_gpu(force_field, weights, radii, n_features: int) -> dict:
     options = {}
     if force_field is not None:
@@ -866,40 +831,6 @@ def _as_float64_array(
     return out
 
 
-def _as_int_array(value: np.ndarray, name: str) -> np.ndarray:
-    arr = np.asarray(value)
-    if arr.ndim != 1 or not np.issubdtype(arr.dtype, np.integer):
-        raise ValueError(f"{name} must be a 1D integer array")
-    return arr
-
-
-def _as_uint32_offsets(
-    value: np.ndarray,
-    name: str,
-    expected_len: int | None,
-    expected_end: int,
-    *,
-    strictly_increasing: bool,
-    copy: bool = True,
-) -> np.ndarray:
-    arr = _as_int_array(value, name)
-    snap = arr.copy() if copy else arr
-    if len(snap) < 2 or (expected_len is not None and len(snap) != expected_len):
-        raise ValueError(f"{name} has invalid length {len(snap)}")
-    if snap.min() < 0 or snap.max() > np.iinfo(np.uint32).max:
-        raise ValueError(f"{name} values out of uint32 range")
-    out = np.ascontiguousarray(snap, dtype=np.uint32)
-    if int(out[0]) != 0 or int(out[-1]) != expected_end:
-        raise ValueError(f"{name} must start at 0 and end at {expected_end}")
-    if strictly_increasing:
-        ok = np.all(out[1:] > out[:-1])
-    else:
-        ok = np.all(out[1:] >= out[:-1])
-    if not ok:
-        raise ValueError(f"{name} has invalid monotonic order")
-    return out
-
-
 def _as_int32_meta(value: np.ndarray, name: str, length: int) -> np.ndarray:
     snap = np.array(_as_int_array(value, name), order="C", copy=True)
     if len(snap) != length:
@@ -908,24 +839,3 @@ def _as_int32_meta(value: np.ndarray, name: str, length: int) -> np.ndarray:
     if length and (snap.min() < info.min or snap.max() > info.max):
         raise ValueError(f"{name} values out of int32 range")
     return snap if snap.dtype == np.int32 else np.ascontiguousarray(snap, dtype=np.int32)
-
-
-def _checked_archive_array(
-    arr: np.ndarray,
-    name: str,
-    dtype: type,
-    tail_shape: tuple[int, ...] = (),
-    length: int | None = None,
-) -> np.ndarray:
-    if arr.dtype != dtype:
-        raise ValueError(f"archive field {name} has dtype {arr.dtype}, expected {dtype}")
-    if arr.ndim != 1 + len(tail_shape) or arr.shape[1:] != tail_shape:
-        raise ValueError(f"archive field {name} has shape {arr.shape}")
-    if length is not None and arr.shape[0] != length:
-        raise ValueError(f"archive field {name} has length {arr.shape[0]}, expected {length}")
-    out = np.ascontiguousarray(arr)
-    if np.issubdtype(dtype, np.floating) and not np.isfinite(out).all():
-        raise ValueError(f"archive field {name} contains non-finite values")
-    if dtype is np.bool_ and np.any(out.view(np.uint8) > 1):
-        raise ValueError(f"archive field {name} contains invalid boolean bytes")
-    return out

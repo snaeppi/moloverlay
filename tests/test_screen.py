@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from metalrocs import ColorForceField, ShapeSet, all_vs_all, knn, overlay_batch, screen
+from metalrocs import ColorForceField, ShapeQuery, ShapeSet, all_vs_all, knn, overlay, overlay_batch, screen
 from metalrocs import _core
 
 
@@ -21,7 +21,9 @@ class ScoreFixture:
     def __init__(self, rows):
         self.rows = np.asarray(rows, dtype=np.intp)
 
-    def _submit_overlay_range(self, query, q_start, n_q, db_start, n_db, opt, scores_only):
+    def _submit_overlay_range(
+        self, query, q_start, n_q, db_start, n_db, opt, scores_only, *args, **kwargs
+    ):
         q_rows = query.rows[q_start : q_start + n_q]
         db_rows = self.rows[db_start : db_start + n_db]
         values = MATRIX[np.ix_(q_rows, db_rows)]
@@ -163,3 +165,42 @@ def test_screen_rejects_mismatched_force_fields(mols, tmp_path):
     for source in (database, [path]):
         with pytest.raises(ValueError, match="force fields must match"):
             screen(queries, source)
+
+
+def test_screen_supports_shape_query_starts_iterations_and_clash_overlap(tmp_path):
+    xyz = [[-9.0, 0.0, 0.0], [9.0, 0.0, 0.0]]
+    query_shape = ShapeSet.from_arrays(xyz, [1.5, 1.5], feature_coords=xyz, feature_types=[3, 3])
+    query = ShapeQuery(query_shape).with_exclusions([[-8.4, 0.0, 0.0]], [1.5], weights=[1.4])
+    fragment = ShapeSet.from_arrays([[2.0, 2.0, 2.0]], [1.5])
+    frag_path = tmp_path / "frag.mrocs"
+    fragment.save(frag_path)
+
+    for target in (fragment, [frag_path]):
+        default_hits = screen(query, target, top_k=1, starts="inertial", transforms=True)
+        assert default_hits[0].shape_tanimoto == pytest.approx(0.0)
+        assert default_hits[0].clash_overlap == pytest.approx(0.0)
+
+        hits = screen(
+            query, target, top_k=1, starts="rings", clash_weight=1.0,
+            max_preiters=8, max_postiters=20, w_shape=2.0, w_color=0.5, transforms=True,
+        )
+        oracle = overlay(
+            query, fragment, starts="rings", clash_weight=1.0,
+            max_preiters=8, max_postiters=20,
+        )
+        assert len(hits) == 1
+        assert hits[0].score == pytest.approx(float(oracle.weighted_combo(2.0, 0.5)[0]))
+        assert hits[0].clash_overlap == pytest.approx(float(oracle.clash_overlap[0]))
+        np.testing.assert_allclose(hits[0].transform, oracle.transform[0], atol=1e-6)
+
+        rrf_hits = screen(
+            query, target, top_k=1, fusion="rrf", rrf_k=5,
+            starts="rings", clash_weight=1.0, max_preiters=8, max_postiters=20,
+        )
+        assert rrf_hits[0].score == pytest.approx(1.0 / 6.0)
+        assert rrf_hits[0].clash_overlap == pytest.approx(float(oracle.clash_overlap[0]))
+
+    with pytest.raises(ValueError, match="clash_weight"):
+        screen(query_shape, fragment, clash_weight=1.0)
+    with pytest.raises(ValueError, match="starts"):
+        screen(query_shape, fragment, **{"starts": "bad"})
