@@ -1,6 +1,6 @@
 # Getting started
 
-Use metal-rocs on an Apple Silicon Mac with macOS 13 or later and Python 3.11 or later. A source install requires Git and the Xcode command line tools. Create and activate a virtual environment, then install from the repository with the RDKit extra.
+Use metal-rocs on an Apple Silicon Mac with macOS 13 or later and Python 3.11 or later. A source install requires Git and the Xcode command line tools (Clang 19+ / Xcode 16.3+ for `#embed`). Create and activate a virtual environment, then install from the repository with the RDKit extra.
 
 ```sh
 python3 -m venv .venv
@@ -51,4 +51,4 @@ database.save("library.mrocs")
 database = ShapeSet.load("library.mrocs", mmap=True)
 ```
 
-Try the [cookbook](cookbook.md) for SDF input, ranking, and export. See the [coordinate convention](coordinates.md) for the returned transform.
+Try the [cookbook](cookbook.md) for SDF input, ranking, and export, or the [screening guide](screening.md) for CLI, sharded screening, and HTTP serving workflows. See the [coordinate convention](coordinates.md) for the returned transform.

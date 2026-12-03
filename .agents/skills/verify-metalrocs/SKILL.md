@@ -1,6 +1,6 @@
 ---
 name: verify-metalrocs
-description: Verify the MetalROCS Python API, screening CLI, or resident HTTP service on real Apple Silicon. Use for changes to library preparation, hit ranking, pose scoring, alignment, or SDF export and viewer integration.
+description: Verify the MetalROCS Python API, screening CLI, or HTTP service on real Apple Silicon. Use for changes to library preparation, hit ranking, pose scoring, alignment, custom ShapeQuery/ColorForceField/electrostatics workflows, or SDF export and viewer integration.
 ---
 
 # Verify MetalROCS
@@ -100,11 +100,11 @@ cat "$MR_EVIDENCE/doctor.stdout"
 
 ## Drive
 
-Run the matching recipe from the [feature map](features/README.md). `record` gives each short-lived command its own macOS PTY and preserves the raw stdout and stderr separately for machine-readable output. Use distinct labels when capturing multiple invocations. The long-lived `serve` command runs directly as a child of the same shell.
+Run the matching recipe from the [feature map](features/README.md). `record` gives each short-lived command its own macOS PTY and preserves the raw stdout and stderr separately for machine-readable output. Use distinct labels when capturing multiple invocations. The long-lived `serve` command runs directly as a child of the same shell. When a journey starts more than one server instance in one shell, stop the earlier server (`kill "$MR_SERVER_PID" 2>/dev/null || true; wait "$MR_SERVER_PID" 2>/dev/null || true`, confirm its port stops responding, and unset `MR_SERVER_PID`) before starting the next with a distinct `serve.*.stderr` log file.
 
 ## Evidence
 
-Use the printed `.audit/verify-metalrocs/run.XXXXXXXX/` path. Each recorded command writes `.command`, `.stdout`, `.stderr`, and `.exit`. Include the relevant feature ID and entry point in the handoff. Keep the original fixtures and the CSV, Parquet, SDF, or HTTP response used to check the outcome. Reopen generated archives with the public `ShapeSet.load` API and parse exported SDF coordinates and score properties with RDKit. For viewer journeys, save the command log and a screenshot with the query and hit objects visible.
+Use the printed `.audit/verify-metalrocs/run.XXXXXXXX/` path. Each recorded command writes `.command`, `.stdout`, `.stderr`, and `.exit`. Include the relevant feature ID and entry point in the handoff. Keep the original fixtures and the CSV, Parquet, SDF, or HTTP response used to check the outcome. Reopen generated archives with `ShapeSet.load` for `.mrocs`/`.npz` libraries (using `mmap=False` for legacy `.npz`) and `ShapeQuery.load` for `.sq` query archives, and parse exported SDF coordinates and score properties with RDKit. For viewer journeys, probe desktop/notebook prerequisites explicitly; when available, save the command log and a screenshot with the query and hit objects visible, and otherwise record the missing application as a blocked prerequisite.
 
 Drive public entry points against the real Metal backend. Use mocks only at an existing external production boundary. If a journey uses a dry-run or test mode, check the affected files, requests, or other side effects explicitly. Record unmet preconditions and their attempted commands as failed journeys.
 

@@ -1,22 +1,24 @@
 # Overlay and score poses
 
-Python callers can measure similarity in the input coordinate system or find an alignment and apply its fit-to-query transform to a molecule.
+Python callers can measure similarity in the input coordinate system or search for alignments across custom starts, weights, and sharded archives, then apply fit-to-query transforms to RDKit conformers.
 
 ## Sub-features
 
-- `pose-score` measures the input pose without moving it.
-- `pose-overlay` returns higher similarity and a transform for a displaced match.
-- `pose-batch` scores or overlays all query and fit pairs with the query on the first axis.
-- `pose-transform` copies a source conformer into the query frame.
+- `pose-score` measures the input pose (`score` and `score_batch`, returning identity transforms unless `scores_only=True`).
+- `pose-overlay` aligns probes via `overlay` and `overlay_batch` across `opt_param`, `max_preiters`/`max_postiters`, `starts` (`"inertial"`, `"current"`, `"atoms"`, `"features"`, `"rings"`), `initial_poses`, and extended metrics (`weighted_combo`, Tversky, `scaled_color`, `best_per_molecule` -> `MoleculeScores`).
+- `pose-shards` streams `(ShapeSet, Scores)` per archive via `overlay_shards` with double-buffered GPU execution.
+- `pose-transform` moves a conformer into the query frame via `apply_transform` (copying by default or updating in place with `copy=False`).
+
+For `ShapeQuery` construction/editing, receptor exclusions, `ColorForceField` presets/JSON, `gaussian="exact"`, and electrostatic rescoring, run [custom-queries-and-scoring](custom-queries-and-scoring.md).
 
 ## How to get to it (user POV)
 
 - Import `score` or `score_batch` from `metalrocs` to evaluate existing poses.
-- Import `overlay` or `overlay_batch` to find an alignment and pass a resulting matrix to `apply_transform`.
+- Import `overlay`, `overlay_batch`, or `overlay_shards` to search and rank poses, reduce with `scores.best_per_molecule(...)`, and apply matrices with `apply_transform`.
 
 ## Driving it with Python
 
-Use the baseline query SDF and library archive. Compare fixed-pose and fitted scores. Read both SDF inputs and check the result of applying the returned matrix against the original query coordinates.
+Use the baseline query SDF and library archive. Check fixed-pose scores (with and without `scores_only=True`), fitted alignments, search starts, `overlay_shards`, extended `Scores`/`MoleculeScores` properties, and both copy and in-place `apply_transform`.
 
 ```bash
 record pose-python "$MR_PY" -c '
@@ -24,40 +26,80 @@ import sys
 from pathlib import Path
 import numpy as np
 from rdkit import Chem
-from metalrocs import ShapeSet, apply_transform, overlay, overlay_batch, score, score_batch
+from metalrocs import (
+    ShapeSet,
+    apply_transform,
+    overlay,
+    overlay_batch,
+    overlay_shards,
+    score,
+    score_batch,
+)
 
-work = Path(sys.argv[1])
+work, evidence = map(Path, sys.argv[1:])
 query = ShapeSet.from_sdf(work / "query.sdf")
 library = ShapeSet.load(work / "library.mrocs", mmap=True)
 fixed = score(query, library, scores_only=True)
-fitted = overlay(query, library)
-row = int(fitted.shape_tanimoto.argmax())
-assert row == 1, row
+fixed_self = score(query, query)
 assert fixed.transform is None
-assert fixed.shape_tanimoto[row] < 0.1, fixed.shape_tanimoto
-np.testing.assert_allclose(fitted.shape_tanimoto[row], 1.0, atol=1e-4)
+assert fixed_self.transform.shape == (1, 4, 4)
+np.testing.assert_allclose(fixed_self.transform[0], np.eye(4), atol=1e-6)
+np.testing.assert_allclose(fixed_self.ref_tversky_combo[0], 2.0, atol=1e-4)
+np.testing.assert_allclose(fixed_self.scaled_color[0], 1.0, atol=1e-4)
+
+fitted = overlay(query, library, opt_param=0.5)
+row = int(fitted.combo.argmax())
+assert row == 1 and fixed.shape_tanimoto[row] < 0.1
+np.testing.assert_allclose([fitted.shape_tanimoto[row], fitted.color_tanimoto[row]], [1.0, 1.0], atol=1e-4)
+np.testing.assert_allclose(fitted.weighted_combo(0.7, 0.3)[row], 1.0, atol=1e-4)
+best = fitted.best_per_molecule(library, by="combo", w_shape=0.7, w_color=0.3)
+assert int(best.conf_index[row]) == row
+np.testing.assert_allclose(best.weighted_combo(0.7, 0.3)[row], 1.0, atol=1e-4)
 
 reference = Chem.SDMolSupplier(str(work / "query.sdf"), removeHs=False)[0]
 source = Chem.SDMolSupplier(str(work / "library.sdf"), removeHs=False)[row]
-before = source.GetConformer().GetPositions()
+expected = reference.GetConformer().GetPositions()
+before = source.GetConformer().GetPositions().copy()
 aligned = apply_transform(source, fitted.transform[row]).GetConformer().GetPositions()
-np.testing.assert_allclose(aligned, reference.GetConformer().GetPositions(), atol=1e-3)
+np.testing.assert_allclose(aligned, expected, atol=1e-3)
 np.testing.assert_array_equal(source.GetConformer().GetPositions(), before)
+
+in_place = Chem.Mol(source)
+assert apply_transform(in_place, fitted.transform[row], copy=False) is in_place
+np.testing.assert_allclose(in_place.GetConformer().GetPositions(), expected, atol=1e-3)
 
 for batch in (score_batch, overlay_batch):
     scores = batch(library, library, scores_only=True)
     assert scores.shape_tanimoto.shape == (3, 3)
     np.testing.assert_allclose(scores.shape_tanimoto.diagonal(), 1.0, atol=1e-4)
-    print(batch.__name__, scores.shape_tanimoto.tolist())
-print(f"matched-diol fixed={fixed.shape_tanimoto[row]:.6f} fitted={fitted.shape_tanimoto[row]:.6f}")
-print(fitted.transform[row])
-' "$MR_WORK"
+
+shard_set, shard_scores = next(overlay_shards(query, [work / "library.mrocs"], opt_param=0.5))
+assert len(shard_set) == 3
+np.testing.assert_allclose(shard_scores.shape_tanimoto[0], fitted.shape_tanimoto, atol=1e-5)
+
+inv_shift = np.eye(4)
+inv_shift[:3, 3] = [-8.0, 3.0, -2.0]
+explicit = overlay(query, library[row], initial_poses=inv_shift, max_preiters=0, max_postiters=0)
+np.testing.assert_allclose(explicit.shape_tanimoto[0], 1.0, atol=1e-4)
+np.testing.assert_allclose(explicit.transform[0], inv_shift, atol=1e-5)
+current = overlay(query, library[row], starts="current", max_preiters=0, max_postiters=0)
+np.testing.assert_allclose(current.transform[0], np.eye(4), atol=1e-6)
+assert current.shape_tanimoto[0] < 0.1
+
+two_site = ShapeSet.from_arrays([[-9.0, 0.0, 0.0], [9.0, 0.0, 0.0]], [1.5, 1.5])
+frag = ShapeSet.from_arrays([[2.0, 2.0, 2.0]], [1.5])
+assert overlay(two_site, frag, scores_only=True).shape_tanimoto[0] == 0.0
+np.testing.assert_allclose(overlay(two_site, frag, starts="atoms", scores_only=True).shape_tanimoto[0], 0.5, atol=1e-5)
+
+print(f"pose-python ok: fixed={fixed.shape_tanimoto[row]:.6f} fitted={fitted.shape_tanimoto[row]:.6f}")
+' "$MR_WORK" "$MR_EVIDENCE"
+cat "$MR_EVIDENCE/pose-python.stdout"
 ```
 
-The fit should take a nearly non-overlapping source pose to shape Tanimoto near `1`. Its transformed coordinates must match the query within `0.001 Å` while the source molecule keeps its displaced coordinates.
+The fit must move `matched-diol` to shape and color Tanimoto near `1`, match the query within `0.001 Å` via both copy and in-place transforms, recover exact rigid transforms under zero-iteration `initial_poses`, and find fragment overlap under `starts="atoms"`.
 
 ## Gotchas
 
-- `score` expects both structures in the same frame and can legitimately give a low score to a displaced copy.
-- `scores_only=True` omits transforms. Leave it off when applying a returned matrix.
-- Keep record and atom ordering intact when checking coordinates.
+- `score` requires `len(query) == 1` (or a `ShapeQuery`) and evaluates in the input coordinate frame; use `score_batch` for multi-conformer queries.
+- `scores_only=True` omits `transform`; leave it `False` when applying matrices or calling `write_aligned_sdf`.
+- `initial_poses` requires `starts="inertial"`, and `apply_transform(..., copy=False)` mutates the RDKit molecule in place.
