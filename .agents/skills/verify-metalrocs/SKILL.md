@@ -141,12 +141,19 @@ Drive public entry points against the real Metal backend. Use mocks only at an e
 The exit trap runs on success or failure. To confirm teardown before leaving the shell, run the following and check the journey's evidence files in the printed directory. For HTTP, the owned server must have exited and its port must stop responding.
 
 ```bash
+MR_CLEANUP_CHX_STAGE=${MR_CHX_STAGE:-}
 cleanup
 test ! -e "$MR_WORK"
+if [[ -n $MR_CLEANUP_CHX_STAGE ]]; then
+  test ! -e "$MR_CLEANUP_CHX_STAGE"
+  test ! -L "$MR_CLEANUP_CHX_STAGE"
+fi
 test -z "${MR_CHX_STAGE:-}"
+test -z "${MR_CHX_STAGE_OWNER:-}"
 test -s "$MR_EVIDENCE/revision.txt"
 test -s "$MR_EVIDENCE/doctor.stdout"
 printf 'Evidence retained in %s\n' "$MR_EVIDENCE"
+unset MR_CLEANUP_CHX_STAGE
 trap - EXIT INT TERM
 ```
 

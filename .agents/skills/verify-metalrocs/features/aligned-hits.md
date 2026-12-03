@@ -464,17 +464,24 @@ PY
 fi
 
 "$MR_PY" -c '
-import sys
+import os, shlex, sys
 script, query, stage, url = sys.argv[1:5]
+no_proxy_upper = "127.0.0.1,localhost" + ("," + os.environ["NO_PROXY"] if os.environ.get("NO_PROXY") else "")
+no_proxy_lower = "127.0.0.1,localhost" + ("," + os.environ["no_proxy"] if os.environ.get("no_proxy") else "")
 print(f"/cmd.run({script!r})")
 print(f"metalrocs_screen {query!r}, 2, {url}")
-print(f"# Start ChimeraX from {stage} with TMPDIR={stage}, then run:")
+print(
+    f"# Start ChimeraX from {stage} with "
+    f"TMPDIR={shlex.quote(stage)} "
+    f"NO_PROXY={shlex.quote(no_proxy_upper)} "
+    f"no_proxy={shlex.quote(no_proxy_lower)}, then run:"
+)
 print(f"runscript metalrocs_viewer.py query.sdf 2 {url}")
 ' "$MR_REPO/scripts/metalrocs_viewer.py" "$MR_WORK/query.sdf" "$MR_CHX_STAGE" "${MR_URL:?}"
 ```
 
-- **PyMOL.** Require the three objects `metalrocs_query`, `metalrocs_hit_001`, and `metalrocs_hit_002`. To automate, put the two commands in `$MR_EVIDENCE/pymol.pml` and run `pymol -ck "$MR_EVIDENCE/pymol.pml"`. Read the query and top hit coordinates with `cmd.get_coords` and compare within `0.001 Å`. Use query sticks and hit spheres so both are visible in the saved PNG. Retain the command file, object and coordinate readback, and image.
-- **ChimeraX.** In a fresh session, require `query-diol` followed by `matched-diol` and `cyclohexane` in hit rank order. Hide the second hit (`#3`) and check the first hit superimposes on the query. Note that the automated verification stages `metalrocs_viewer.py`, `query.sdf`, and `chimerax_verify.py` inside a clean `/tmp/metalrocs-chx.XXXXXXXX` directory (`MR_CHX_STAGE`) and runs ChimeraX from `$MR_CHX_STAGE` with `TMPDIR="$MR_CHX_STAGE"` so both `Path("query.sdf").resolve()` and `tempfile.TemporaryDirectory()` inside `scripts/metalrocs_viewer.py` stay free of spaces and quotes even when the caller's `TMPDIR` or repository path contains them, then copies retained artifacts to `$MR_EVIDENCE` via `MR_CHX_*` environment variables and removes `$MR_CHX_STAGE` during `Cleanup` (`--offscreen` on macOS lacks EGL for `save` PNG capture). The UCSF desktop app requires its own license. [ChimeraX downloads](https://www.rbvi.ucsf.edu/chimerax/download.html)
+- **PyMOL.** Require the three objects `metalrocs_query`, `metalrocs_hit_001`, and `metalrocs_hit_002`. To automate, put the two commands in `$MR_EVIDENCE/pymol.pml` and run `env NO_PROXY="127.0.0.1,localhost${NO_PROXY:+,$NO_PROXY}" no_proxy="127.0.0.1,localhost${no_proxy:+,$no_proxy}" pymol -ck "$MR_EVIDENCE/pymol.pml"`. Read the query and top hit coordinates with `cmd.get_coords` and compare within `0.001 Å`. Use query sticks and hit spheres so both are visible in the saved PNG. Retain the command file, object and coordinate readback, and image.
+- **ChimeraX.** In a fresh session, require `query-diol` followed by `matched-diol` and `cyclohexane` in hit rank order. Hide the second hit (`#3`) and check the first hit superimposes on the query. Note that the automated verification stages `metalrocs_viewer.py`, `query.sdf`, and `chimerax_verify.py` inside a clean `/tmp/metalrocs-chx.XXXXXXXX` directory (`MR_CHX_STAGE`) and runs ChimeraX from `$MR_CHX_STAGE` with `TMPDIR="$MR_CHX_STAGE"` and loopback `NO_PROXY`/`no_proxy` exemptions so both `Path("query.sdf").resolve()` and `tempfile.TemporaryDirectory()` inside `scripts/metalrocs_viewer.py` stay free of spaces and quotes even when the caller's `TMPDIR` or repository path contains them, then copies retained artifacts to `$MR_EVIDENCE` via `MR_CHX_*` environment variables and removes `$MR_CHX_STAGE` during `Cleanup` (`--offscreen` on macOS lacks EGL for `save` PNG capture). The UCSF desktop app requires its own license. [ChimeraX downloads](https://www.rbvi.ucsf.edu/chimerax/download.html)
 - **Notebook.** Copy the retained query and CLI export into a disposable notebook directory as `query.sdf` and `hits.sdf`. Execute the py3Dmol recipe in a kernel with RDKit and py3Dmol. Check that the first record is `matched-diol` and its coordinates match the query within `0.001 Å`. Open the executed notebook in JupyterLab and check that its canvas shows blue query bonds and orange hit atoms. Retain the executed `.ipynb` and browser screenshot. [Notebook recipe](../../../../docs/cookbook.md#view-the-top-hit-in-a-notebook)
 
 ## Gotchas
