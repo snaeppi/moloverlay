@@ -163,7 +163,7 @@ The top hit must be `matched-diol` across stdout, CSV, Parquet, sharded runs, `.
 
 ## Gotchas
 
-- `score` equals `tanimoto_combo` only for unweighted default `combo` ranking (`--w-shape 1 --w-color 1` with `max` or single-query fusion); weighted combos, `--by`, and `--fusion mean|rrf` change `score` while `tanimoto_combo` stays unweighted.
+- `score` equals `tanimoto_combo` only for unweighted default `combo` ranking (`--w-shape 1 --w-color 1` with `--fusion max`, or with `--fusion mean` over a single query); weighted combos, other `--by` metrics, multi-query `--fusion mean`, and `--fusion rrf` (even with one query) change `score` while `tanimoto_combo` stays unweighted.
 - `metalrocs screen` suppresses stdout CSV whenever `--csv`, `--parquet`, or `--sdf` is given (pass `--csv -` alongside other outputs if stdout CSV is still wanted).
 - Molecule indices from distinct shards are independent (even interleaved indices *within* one shard reduce accurately, whereas split keys across separate shards rank separately).
 - Supply an iterable for Python `screen` archive paths (e.g., `[path]`); a bare path string raises `TypeError`.

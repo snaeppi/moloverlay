@@ -33,6 +33,13 @@ cleanup() {
     printf '%s\n' "$result" > "$MR_EVIDENCE/serve.exit"
     unset MR_SERVER_PID
   fi
+  if [[ -n ${MR_FIFO_PID:-} ]]; then
+    if jobs -pr | grep -Fx "$MR_FIFO_PID" >/dev/null; then
+      kill "$MR_FIFO_PID" 2>/dev/null || true
+    fi
+    wait "$MR_FIFO_PID" 2>/dev/null || true
+    unset MR_FIFO_PID
+  fi
   rm -rf -- "$MR_WORK"
 }
 trap cleanup EXIT

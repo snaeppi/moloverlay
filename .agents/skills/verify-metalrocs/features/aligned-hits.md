@@ -76,6 +76,7 @@ MR_FIFO_PID=$!
 record aligned-fifo-cli "$MR_CLI" screen "$MR_WORK/query.sdf" "$MR_WORK/library.mrocs" \
   --top-k 2 --sdf "$MR_EVIDENCE/aligned-fifo.sdf" --source "$MR_WORK/aligned-lib.fifo"
 wait "$MR_FIFO_PID" || true
+unset MR_FIFO_PID
 
 if [[ -z ${MR_URL:-} ]]; then
   MR_SERVE=("$MR_CLI" serve "$MR_WORK/library.mrocs" --source "$MR_WORK/library.sdf" --host 127.0.0.1 --port 0)
@@ -194,46 +195,62 @@ chx=$(ls -d /Applications/ChimeraX*.app/Contents/MacOS/ChimeraX 2>/dev/null | he
 } | tee "$MR_EVIDENCE/viewer-prereqs.txt"
 
 if [[ -n ${chx:-} ]]; then
-  cat > "$MR_EVIDENCE/chimerax.cxc" <<EOF
-runscript "$MR_REPO/scripts/metalrocs_viewer.py" "$MR_WORK/query.sdf" 2 "${MR_URL:?}"
-hide #3 models
-view
-EOF
   cat > "$MR_WORK/chimerax_verify.py" <<'PY'
-import sys
+import os
+import shlex
 from pathlib import Path
 import numpy as np
 from chimerax.atomic import AtomicStructure
-from chimerax.core.commands import run
+from chimerax.core.commands import StringArg, run
 
-cxc_path, out_png, out_log = sys.argv[1:4]
-run(session, f'open "{cxc_path}"')
+script_path = os.environ["MR_CHX_SCRIPT"]
+query_path = os.environ["MR_CHX_QUERY"]
+url = os.environ["MR_CHX_URL"]
+cxc_path = os.environ["MR_CHX_CXC"]
+out_png = os.environ["MR_CHX_PNG"]
+out_log = os.environ["MR_CHX_LOG"]
+
+args_str = shlex.join([query_path, "2", url])
+Path(cxc_path).write_text(
+    f"runscript {StringArg.unparse(script_path)} {args_str}\nhide #3 models\nview\n",
+    encoding="utf-8",
+)
+run(session, f"open {StringArg.unparse(cxc_path)}")
 models = session.models.list(type=AtomicStructure)
 names = [m.name for m in models]
 assert names == ["query-diol", "matched-diol", "cyclohexane"], names
 err = float(np.max(np.abs(models[1].atoms.coords - models[0].atoms.coords)))
 assert err < 0.001, err
-run(session, f'save "{out_png}" width 640 height 420')
+run(session, f"save {StringArg.unparse(out_png)} width 640 height 420")
 Path(out_log).write_text(f"models={names}\nmax_coord_err={err:.6f} A\n", encoding="utf-8")
 PY
-  MR_CHX_SCRIPT=$("$MR_PY" -c 'import shlex, sys; print(shlex.join(sys.argv[1:]))' \
-    "$MR_WORK/chimerax_verify.py" "$MR_EVIDENCE/chimerax.cxc" "$MR_EVIDENCE/chimerax-overlay.png" "$MR_EVIDENCE/chimerax-readback.txt")
-  record aligned-chimerax "$chx" --exit --script "$MR_CHX_SCRIPT"
+  record aligned-chimerax env \
+    MR_CHX_SCRIPT="$MR_REPO/scripts/metalrocs_viewer.py" \
+    MR_CHX_QUERY="$MR_WORK/query.sdf" \
+    MR_CHX_URL="${MR_URL:?}" \
+    MR_CHX_CXC="$MR_EVIDENCE/chimerax.cxc" \
+    MR_CHX_PNG="$MR_EVIDENCE/chimerax-overlay.png" \
+    MR_CHX_LOG="$MR_EVIDENCE/chimerax-readback.txt" \
+    "$chx" --exit "$MR_WORK/chimerax_verify.py"
+  test -s "$MR_EVIDENCE/chimerax-readback.txt"
+  test -s "$MR_EVIDENCE/chimerax-overlay.png"
   cat "$MR_EVIDENCE/chimerax-readback.txt"
 fi
 
 "$MR_PY" -c '
-import sys
+import shlex, sys
 script, query, url = sys.argv[1:]
 print(f"/cmd.run({script!r})")
 print(f"metalrocs_screen {query!r}, 2, {url}")
+q = chr(34)
+quoted_script = f"{q}{script}{q}" if any(c.isspace() for c in script) else script
+runscript_args = shlex.join([query, "2", url])
+print(f"runscript {quoted_script} {runscript_args}")
 ' "$MR_REPO/scripts/metalrocs_viewer.py" "$MR_WORK/query.sdf" "${MR_URL:?}"
-printf 'runscript "%s" "%s" 2 "%s"\n' \
-  "$MR_REPO/scripts/metalrocs_viewer.py" "$MR_WORK/query.sdf" "${MR_URL:?}"
 ```
 
 - **PyMOL.** Require the three objects `metalrocs_query`, `metalrocs_hit_001`, and `metalrocs_hit_002`. To automate, put the two commands in `$MR_EVIDENCE/pymol.pml` and run `pymol -ck "$MR_EVIDENCE/pymol.pml"`. Read the query and top hit coordinates with `cmd.get_coords` and compare within `0.001 Å`. Use query sticks and hit spheres so both are visible in the saved PNG. Retain the command file, object and coordinate readback, and image.
-- **ChimeraX.** In a fresh session, require `query-diol` followed by `matched-diol` and `cyclohexane` in hit rank order. Hide the second hit (`#3`) and check the first hit superimposes on the query. Note that ChimeraX `--script` executes Python scripts (`.py`), while `.cxc` command files open via a positional argument or `open "..."` inside the `--script` verification wrapper, and `--offscreen` on macOS lacks EGL for `save` PNG capture. The automated check above writes `$MR_EVIDENCE/chimerax.cxc`, validates `session.models.list(type=AtomicStructure)` and `atoms.coords` within `0.001 Å`, and saves `$MR_EVIDENCE/chimerax-overlay.png` plus `$MR_EVIDENCE/chimerax-readback.txt`. The UCSF desktop app requires its own license. [ChimeraX downloads](https://www.rbvi.ucsf.edu/chimerax/download.html)
+- **ChimeraX.** In a fresh session, require `query-diol` followed by `matched-diol` and `cyclohexane` in hit rank order. Hide the second hit (`#3`) and check the first hit superimposes on the query. Note that the automated verification passes `$MR_WORK/chimerax_verify.py` as a positional file argument with `MR_CHX_*` environment variables (letting ChimeraX quote the script path with `StringArg.unparse` instead of `--script` shell-splitting), generates `$MR_EVIDENCE/chimerax.cxc` using `StringArg.unparse` for the script path and `shlex.join` for arguments, executes the `.cxc` via `open`, checks `session.models.list(type=AtomicStructure)` and `atoms.coords` within `0.001 Å`, and saves `$MR_EVIDENCE/chimerax-overlay.png` plus `$MR_EVIDENCE/chimerax-readback.txt` (`--offscreen` on macOS lacks EGL for `save` PNG capture). The UCSF desktop app requires its own license. [ChimeraX downloads](https://www.rbvi.ucsf.edu/chimerax/download.html)
 - **Notebook.** Copy the retained query and CLI export into a disposable notebook directory as `query.sdf` and `hits.sdf`. Execute the py3Dmol recipe in a kernel with RDKit and py3Dmol. Check that the first record is `matched-diol` and its coordinates match the query within `0.001 Å`. Open the executed notebook in JupyterLab and check that its canvas shows blue query bonds and orange hit atoms. Retain the executed `.ipynb` and browser screenshot. [Notebook recipe](../../../../docs/cookbook.md#view-the-top-hit-in-a-notebook)
 
 ## Gotchas
