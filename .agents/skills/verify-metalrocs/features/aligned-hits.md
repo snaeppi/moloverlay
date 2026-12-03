@@ -193,18 +193,12 @@ Probe external desktop and notebook prerequisites cleanly, then keep the service
 
 ```bash
 chx=$(ls -d /Applications/ChimeraX*.app/Contents/MacOS/ChimeraX 2>/dev/null | head -n 1 || command -v chimerax || true)
-jlab=$(command -v jupyter-lab 2>/dev/null || (command -v jupyter >/dev/null && jupyter lab --version >/dev/null 2>&1 && echo "$(command -v jupyter) lab") || true)
-nb_status=$("$MR_PY" -c '
+nb_prereqs=$("$MR_PY" -c '
 import json, shlex, shutil, subprocess, sys
 from pathlib import Path
 
 work, log_path = Path(sys.argv[1]), Path(sys.argv[2])
 log_lines = []
-
-def finish(status):
-    log_path.write_text("\n".join(log_lines) + "\n", encoding="utf-8")
-    print(status)
-    raise SystemExit(0)
 
 def _as_text(data):
     if not data:
@@ -220,144 +214,184 @@ def log_output(label, stdout, stderr):
             log_lines.append(f"--- {label} {stream_name} ---")
             log_lines.extend(text.splitlines())
 
-jupyter = shutil.which("jupyter")
-if not jupyter:
-    log_lines.append("cmd: command -v jupyter -> not found")
-    finish("MISSING prerequisite: jupyter executable not found (docs/cookbook.md notebook recipe; see notebook-probe.log)")
-
-ver_cmd = [jupyter, "nbconvert", "--version"]
-try:
-    ver = subprocess.run(ver_cmd, capture_output=True, text=True, timeout=10)
-except subprocess.TimeoutExpired as exc:
-    log_lines.append(f"cmd: {shlex.join(ver_cmd)} -> timeout after 10s")
-    log_output("nbconvert --version timeout", exc.stdout, exc.stderr)
-    finish("BLOCKED: jupyter nbconvert check failed (timeout after 10s; see notebook-probe.log)")
-except Exception as exc:
-    log_lines.append(f"cmd: {shlex.join(ver_cmd)} -> error: {exc}")
-    log_output("nbconvert --version", getattr(exc, "stdout", None), getattr(exc, "stderr", None))
-    finish(f"BLOCKED: jupyter nbconvert check failed ({exc}; see notebook-probe.log)")
-if ver.returncode != 0:
-    detail = (_as_text(ver.stderr).strip() or _as_text(ver.stdout).strip()).splitlines()
-    msg = detail[-1] if detail else f"exit {ver.returncode}"
-    log_lines.append(f"cmd: {shlex.join(ver_cmd)} -> rc={ver.returncode}: {msg}")
-    log_output("nbconvert --version", ver.stdout, ver.stderr)
-    finish(f"MISSING prerequisite: jupyter nbconvert unavailable ({msg}; see notebook-probe.log)")
-ver_out = (_as_text(ver.stdout).strip() or _as_text(ver.stderr).strip()).splitlines()
-log_lines.append(f"cmd: {shlex.join(ver_cmd)} -> ok ({ver_out[-1] if ver_out else ver.returncode})")
-
-spec_cmd = [jupyter, "kernelspec", "list", "--json"]
-sp = None
-try:
-    sp = subprocess.run(spec_cmd, capture_output=True, text=True, timeout=10)
-    if sp.returncode != 0:
-        detail = (_as_text(sp.stderr).strip() or _as_text(sp.stdout).strip()).splitlines()
-        msg = detail[-1] if detail else f"exit {sp.returncode}"
-        log_lines.append(f"cmd: {shlex.join(spec_cmd)} -> rc={sp.returncode}: {msg}")
-        log_output("kernelspec list", sp.stdout, sp.stderr)
-        finish(f"BLOCKED: jupyter kernelspec list failed ({msg}; see notebook-probe.log)")
-    specs = json.loads(sp.stdout)
-    kernelspecs = specs.get("kernelspecs") if isinstance(specs, dict) else None
-    if not isinstance(kernelspecs, dict):
-        raise ValueError("missing kernelspecs object")
-    py_kernels = [
-        name for name, entry in sorted(kernelspecs.items())
-        if isinstance(entry, dict)
-        and isinstance(entry.get("spec"), dict)
-        and str(entry["spec"].get("language") or "").lower() == "python"
-    ]
-except subprocess.TimeoutExpired as exc:
-    log_lines.append(f"cmd: {shlex.join(spec_cmd)} -> timeout after 10s")
-    log_output("kernelspec list timeout", exc.stdout, exc.stderr)
-    finish("BLOCKED: jupyter kernelspec list failed (timeout after 10s; see notebook-probe.log)")
-except Exception as exc:
-    log_lines.append(f"cmd: {shlex.join(spec_cmd)} -> error: {exc}")
-    if sp is not None:
-        log_output("kernelspec list", sp.stdout, sp.stderr)
-    else:
-        log_output("kernelspec list", getattr(exc, "stdout", None), getattr(exc, "stderr", None))
-    finish(f"BLOCKED: jupyter kernelspec list failed ({exc}; see notebook-probe.log)")
-
-if not py_kernels:
-    log_lines.append(f"cmd: {shlex.join(spec_cmd)} -> 0 Python kernelspecs")
-    log_output("kernelspec list", sp.stdout, sp.stderr)
-    finish("MISSING prerequisite: no Python kernelspecs registered (see notebook-probe.log)")
-log_lines.append(f"cmd: {shlex.join(spec_cmd)} -> ok ({len(py_kernels)} Python kernelspecs: {py_kernels})")
-
-probe = work / "probe-kernel.ipynb"
-probe.write_text(
-    json.dumps({
-        "cells": [{
-            "id": "probe-imports",
-            "cell_type": "code",
-            "execution_count": None,
-            "metadata": {},
-            "outputs": [],
-            "source": [
-                "try:\n",
-                "    import py3Dmol, rdkit\n",
-                "except ImportError as exc:\n",
-                "    raise RuntimeError(\"METALROCS_PROBE_\" + \"IMPORT_ERROR: \" + str(exc)) from None\n",
-            ],
-        }],
-        "metadata": {},
-        "nbformat": 4,
-        "nbformat_minor": 5,
-    }),
-    encoding="utf-8",
-)
-summaries = []
-had_non_import_error = False
-for name in py_kernels:
-    cmd = [
-        jupyter, "nbconvert", "--to", "notebook", "--execute",
-        f"--ExecutePreprocessor.kernel_name={name}",
-        "--ExecutePreprocessor.timeout=15",
-        "--ExecutePreprocessor.force_raise_errors=True",
-        "--stdout", str(probe),
-    ]
+def probe_jlab(jupyter):
+    jlab_bin = shutil.which("jupyter-lab")
+    if jlab_bin:
+        log_lines.append(f"cmd: command -v jupyter-lab -> {jlab_bin}")
+        return f"available ({jlab_bin})"
+    if not jupyter:
+        log_lines.append("cmd: command -v jupyter-lab -> not found")
+        return "MISSING prerequisite (docs/cookbook.md notebook recipe)"
+    lab_cmd = [jupyter, "lab", "--version"]
     try:
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        lab = subprocess.run(lab_cmd, capture_output=True, timeout=10)
     except subprocess.TimeoutExpired as exc:
-        log_lines.append(f"cmd: {shlex.join(cmd)} -> timeout after 30s")
-        log_output(f"{name} timeout", exc.stdout, exc.stderr)
-        summaries.append(f"{name}: timeout after 30s")
-        had_non_import_error = True
-        continue
+        log_lines.append(f"cmd: {shlex.join(lab_cmd)} -> timeout after 10s")
+        log_output("jupyter lab --version timeout", exc.stdout, exc.stderr)
+        return "BLOCKED: jupyter lab check failed (timeout after 10s; see notebook-probe.log)"
     except Exception as exc:
-        log_lines.append(f"cmd: {shlex.join(cmd)} -> error: {exc}")
-        log_output(name, getattr(exc, "stdout", None), getattr(exc, "stderr", None))
-        summaries.append(f"{name}: {exc}")
-        had_non_import_error = True
-        continue
-    if res.returncode == 0:
-        log_lines.append(f"cmd: {shlex.join(cmd)} -> ok")
-        finish(f"available ({name})")
-    combined = "\n".join(part for part in (res.stderr, res.stdout) if part)
-    detail = (_as_text(res.stderr).strip() or _as_text(res.stdout).strip()).splitlines()
-    msg = detail[-1] if detail else f"exit {res.returncode}"
-    log_lines.append(f"cmd: {shlex.join(cmd)} -> rc={res.returncode}: {msg}")
-    log_output(name, res.stdout, res.stderr)
-    is_import_err = "METALROCS_PROBE_IMPORT_ERROR:" in combined
-    if not is_import_err:
-        had_non_import_error = True
-    summaries.append(f"{name}: {msg}")
+        log_lines.append(f"cmd: {shlex.join(lab_cmd)} -> error: {exc}")
+        log_output("jupyter lab --version", getattr(exc, "stdout", None), getattr(exc, "stderr", None))
+        return f"BLOCKED: jupyter lab check failed ({exc}; see notebook-probe.log)"
+    if lab.returncode != 0:
+        detail = (_as_text(lab.stderr).strip() or _as_text(lab.stdout).strip()).splitlines()
+        msg = detail[-1] if detail else f"exit {lab.returncode}"
+        log_lines.append(f"cmd: {shlex.join(lab_cmd)} -> rc={lab.returncode}: {msg}")
+        log_output("jupyter lab --version", lab.stdout, lab.stderr)
+        return f"MISSING prerequisite: jupyter lab unavailable ({msg}; docs/cookbook.md notebook recipe; see notebook-probe.log)"
+    lab_out = (_as_text(lab.stdout).strip() or _as_text(lab.stderr).strip()).splitlines()
+    log_lines.append(f"cmd: {shlex.join(lab_cmd)} -> ok ({lab_out[-1] if lab_out else lab.returncode})")
+    return f"available ({jupyter} lab)"
 
-summary = "; ".join(summaries)
-if had_non_import_error:
-    finish(f"BLOCKED: Python kernel probe failed ({summary}; see notebook-probe.log)")
-finish(f"MISSING prerequisite: no Python kernel passed import py3Dmol, rdkit ({summary}; see notebook-probe.log)")
+def probe_kernel(jupyter):
+    if not jupyter:
+        log_lines.append("cmd: command -v jupyter -> not found")
+        return "MISSING prerequisite: jupyter executable not found (docs/cookbook.md notebook recipe; see notebook-probe.log)"
+
+    ver_cmd = [jupyter, "nbconvert", "--version"]
+    try:
+        ver = subprocess.run(ver_cmd, capture_output=True, timeout=10)
+    except subprocess.TimeoutExpired as exc:
+        log_lines.append(f"cmd: {shlex.join(ver_cmd)} -> timeout after 10s")
+        log_output("nbconvert --version timeout", exc.stdout, exc.stderr)
+        return "BLOCKED: jupyter nbconvert check failed (timeout after 10s; see notebook-probe.log)"
+    except Exception as exc:
+        log_lines.append(f"cmd: {shlex.join(ver_cmd)} -> error: {exc}")
+        log_output("nbconvert --version", getattr(exc, "stdout", None), getattr(exc, "stderr", None))
+        return f"BLOCKED: jupyter nbconvert check failed ({exc}; see notebook-probe.log)"
+    if ver.returncode != 0:
+        detail = (_as_text(ver.stderr).strip() or _as_text(ver.stdout).strip()).splitlines()
+        msg = detail[-1] if detail else f"exit {ver.returncode}"
+        log_lines.append(f"cmd: {shlex.join(ver_cmd)} -> rc={ver.returncode}: {msg}")
+        log_output("nbconvert --version", ver.stdout, ver.stderr)
+        return f"MISSING prerequisite: jupyter nbconvert unavailable ({msg}; see notebook-probe.log)"
+    ver_out = (_as_text(ver.stdout).strip() or _as_text(ver.stderr).strip()).splitlines()
+    log_lines.append(f"cmd: {shlex.join(ver_cmd)} -> ok ({ver_out[-1] if ver_out else ver.returncode})")
+
+    spec_cmd = [jupyter, "kernelspec", "list", "--json"]
+    sp = None
+    try:
+        sp = subprocess.run(spec_cmd, capture_output=True, timeout=10)
+        if sp.returncode != 0:
+            detail = (_as_text(sp.stderr).strip() or _as_text(sp.stdout).strip()).splitlines()
+            msg = detail[-1] if detail else f"exit {sp.returncode}"
+            log_lines.append(f"cmd: {shlex.join(spec_cmd)} -> rc={sp.returncode}: {msg}")
+            log_output("kernelspec list", sp.stdout, sp.stderr)
+            return f"BLOCKED: jupyter kernelspec list failed ({msg}; see notebook-probe.log)"
+        specs = json.loads(sp.stdout)
+        kernelspecs = specs.get("kernelspecs") if isinstance(specs, dict) else None
+        if not isinstance(kernelspecs, dict):
+            raise ValueError("missing kernelspecs object")
+        py_kernels = [
+            name for name, entry in sorted(kernelspecs.items())
+            if isinstance(entry, dict)
+            and isinstance(entry.get("spec"), dict)
+            and str(entry["spec"].get("language") or "").lower() == "python"
+        ]
+    except subprocess.TimeoutExpired as exc:
+        log_lines.append(f"cmd: {shlex.join(spec_cmd)} -> timeout after 10s")
+        log_output("kernelspec list timeout", exc.stdout, exc.stderr)
+        return "BLOCKED: jupyter kernelspec list failed (timeout after 10s; see notebook-probe.log)"
+    except Exception as exc:
+        log_lines.append(f"cmd: {shlex.join(spec_cmd)} -> error: {exc}")
+        if sp is not None:
+            log_output("kernelspec list", sp.stdout, sp.stderr)
+        else:
+            log_output("kernelspec list", getattr(exc, "stdout", None), getattr(exc, "stderr", None))
+        return f"BLOCKED: jupyter kernelspec list failed ({exc}; see notebook-probe.log)"
+
+    if not py_kernels:
+        log_lines.append(f"cmd: {shlex.join(spec_cmd)} -> 0 Python kernelspecs")
+        log_output("kernelspec list", sp.stdout, sp.stderr)
+        return "MISSING prerequisite: no Python kernelspecs registered (see notebook-probe.log)"
+    log_lines.append(f"cmd: {shlex.join(spec_cmd)} -> ok ({len(py_kernels)} Python kernelspecs: {py_kernels})")
+
+    probe = work / "probe-kernel.ipynb"
+    probe.write_text(
+        json.dumps({
+            "cells": [{
+                "id": "probe-imports",
+                "cell_type": "code",
+                "execution_count": None,
+                "metadata": {},
+                "outputs": [],
+                "source": [
+                    "try:\n",
+                    "    import py3Dmol, rdkit\n",
+                    "except ImportError as exc:\n",
+                    "    raise RuntimeError(\"METALROCS_PROBE_\" + \"IMPORT_ERROR: \" + str(exc)) from None\n",
+                ],
+            }],
+            "metadata": {},
+            "nbformat": 4,
+            "nbformat_minor": 5,
+        }),
+        encoding="utf-8",
+    )
+    summaries = []
+    had_non_import_error = False
+    for name in py_kernels:
+        cmd = [
+            jupyter, "nbconvert", "--to", "notebook", "--execute",
+            f"--ExecutePreprocessor.kernel_name={name}",
+            "--ExecutePreprocessor.timeout=15",
+            "--ExecutePreprocessor.force_raise_errors=True",
+            "--stdout", str(probe),
+        ]
+        try:
+            res = subprocess.run(cmd, capture_output=True, timeout=30)
+        except subprocess.TimeoutExpired as exc:
+            log_lines.append(f"cmd: {shlex.join(cmd)} -> timeout after 30s")
+            log_output(f"{name} timeout", exc.stdout, exc.stderr)
+            summaries.append(f"{name}: timeout after 30s")
+            had_non_import_error = True
+            continue
+        except Exception as exc:
+            log_lines.append(f"cmd: {shlex.join(cmd)} -> error: {exc}")
+            log_output(name, getattr(exc, "stdout", None), getattr(exc, "stderr", None))
+            summaries.append(f"{name}: {exc}")
+            had_non_import_error = True
+            continue
+        if res.returncode == 0:
+            log_lines.append(f"cmd: {shlex.join(cmd)} -> ok")
+            return f"available ({name})"
+        stderr_text = _as_text(res.stderr)
+        stdout_text = _as_text(res.stdout)
+        combined = "\n".join(part for part in (stderr_text, stdout_text) if part)
+        detail = (stderr_text.strip() or stdout_text.strip()).splitlines()
+        msg = detail[-1] if detail else f"exit {res.returncode}"
+        log_lines.append(f"cmd: {shlex.join(cmd)} -> rc={res.returncode}: {msg}")
+        log_output(name, stdout_text, stderr_text)
+        is_import_err = "METALROCS_PROBE_IMPORT_ERROR:" in combined
+        if not is_import_err:
+            had_non_import_error = True
+        summaries.append(f"{name}: {msg}")
+
+    summary = "; ".join(summaries)
+    if had_non_import_error:
+        return f"BLOCKED: Python kernel probe failed ({summary}; see notebook-probe.log)"
+    return f"MISSING prerequisite: no Python kernel passed import py3Dmol, rdkit ({summary}; see notebook-probe.log)"
+
+jupyter = shutil.which("jupyter")
+jlab_status = probe_jlab(jupyter)
+nb_status = probe_kernel(jupyter)
+log_path.write_text("\n".join(log_lines) + "\n", encoding="utf-8")
+print(f"jupyter-lab: {jlab_status}")
+print(f"py3Dmol+rdkit kernel: {nb_status}")
 ' "$MR_WORK" "$MR_EVIDENCE/notebook-probe.log")
 {
   command -v pymol >/dev/null && echo "pymol: available ($(command -v pymol))" || echo "pymol: MISSING prerequisite (scripts/metalrocs_viewer.py)"
   [[ -n $chx ]] && echo "chimerax: available ($chx)" || echo "chimerax: MISSING prerequisite (scripts/metalrocs_viewer.py)"
-  [[ -n $jlab ]] && echo "jupyter-lab: available ($jlab)" || echo "jupyter-lab: MISSING prerequisite (docs/cookbook.md notebook recipe)"
-  echo "py3Dmol+rdkit kernel: $nb_status"
+  printf '%s\n' "$nb_prereqs"
 } | tee "$MR_EVIDENCE/viewer-prereqs.txt"
 
-if [[ -n ${MR_CHX_STAGE:-} ]]; then
+if [[ -n ${MR_CHX_STAGE:-} && ${MR_CHX_STAGE_OWNER:-} == "$MR_WORK" && ! -L $MR_CHX_STAGE && -f $MR_CHX_STAGE/.metalrocs-verify-stage ]]; then
   rm -rf -- "$MR_CHX_STAGE"
 fi
+unset MR_CHX_STAGE MR_CHX_STAGE_OWNER
 MR_CHX_STAGE=$(mktemp -d /tmp/metalrocs-chx.XXXXXXXX)
+: > "$MR_CHX_STAGE/.metalrocs-verify-stage"
+MR_CHX_STAGE_OWNER=$MR_WORK
 cp "$MR_REPO/scripts/metalrocs_viewer.py" "$MR_CHX_STAGE/metalrocs_viewer.py"
 cp "$MR_WORK/query.sdf" "$MR_CHX_STAGE/query.sdf"
 if [[ -n ${chx:-} ]]; then

@@ -18,7 +18,7 @@ for row in scores.combo.argsort()[::-1][:10]:
 	print(mol_index, database.molecule_names.get(mol_index), float(scores.combo[row]))
 ```
 
-Reuse `database` for multiple calls or save it with `database.save("library.mrocs")`. If the input exceeds the memory available on your Mac, use `ShapeSet.iter_sdf` (or `metalrocs prepare --shard-size` with `--group-by`) to process batches cleanly. Streaming `group_by` merges consecutive conformer records sharing the same key into one molecule and raises `ValueError` if a repeated key appears later, so group a compound's conformers contiguously in the input SDF before streaming to keep them under one `mol_index` and inside the same shard. To reuse those batches, save each one to a separate `.mrocs` file and pass the paths to `overlay_shards`.
+Reuse `database` for multiple calls or save it with `database.save("library.mrocs")`. If the input exceeds the memory available on your Mac, use `ShapeSet.iter_sdf` (or `metalrocs prepare --shard-size` with `--group-by`) to process batches cleanly. Streaming `group_by` merges consecutive conformer records sharing the same key into one molecule and rejects repeated keys that appear later (raising `ValueError` in `ShapeSet.iter_sdf` or printing an error and exiting with status `2` in `metalrocs prepare`), so group a compound's conformers contiguously in the input SDF before streaming to keep them under one `mol_index` and inside the same shard. To reuse those batches, save each one to a separate `.mrocs` file and pass the paths to `overlay_shards`.
 
 ## Keep the best conformer per molecule
 

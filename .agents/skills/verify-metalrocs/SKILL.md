@@ -22,6 +22,7 @@ MR_TMP=${TMPDIR:-/tmp}
 MR_WORK=$(mktemp -d "${MR_TMP%/}/metalrocs-verify.XXXXXXXX")
 MR_PY="$MR_WORK/venv/bin/python"
 MR_CLI="$MR_WORK/venv/bin/metalrocs"
+unset MR_SERVER_PID MR_FIFO_PID MR_URL MR_CHX_STAGE MR_CHX_STAGE_OWNER
 
 stop_child() {
   local pid=$1 result=0 waited=0
@@ -56,10 +57,10 @@ cleanup() {
     stop_child "$MR_FIFO_PID" || true
     unset MR_FIFO_PID
   fi
-  if [[ -n ${MR_CHX_STAGE:-} ]]; then
+  if [[ -n ${MR_CHX_STAGE:-} && ${MR_CHX_STAGE_OWNER:-} == "$MR_WORK" && ! -L $MR_CHX_STAGE && -f $MR_CHX_STAGE/.metalrocs-verify-stage ]]; then
     rm -rf -- "$MR_CHX_STAGE"
-    unset MR_CHX_STAGE
   fi
+  unset MR_CHX_STAGE MR_CHX_STAGE_OWNER
   rm -rf -- "$MR_WORK"
 }
 trap cleanup EXIT
