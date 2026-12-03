@@ -71,7 +71,8 @@ if record prepare-bad-noncontig "$MR_CLI" prepare "$MR_WORK/grouped-interleaved.
   --shard-size 1 --group-by _Name --skip-invalid; then
   exit 1
 fi
-test "$(cat "$MR_EVIDENCE/prepare-bad-noncontig.exit")" -eq 2 && test ! -e "$MR_WORK/bad-shards"
+test "$(cat "$MR_EVIDENCE/prepare-bad-noncontig.exit")" -eq 2
+test ! -e "$MR_WORK/bad-shards"
 if record prepare-bad-flags "$MR_CLI" prepare "$MR_WORK/library.sdf" "$MR_WORK/bad-flags.mrocs" \
   --shape-only --force-field mills-dean; then
   exit 1

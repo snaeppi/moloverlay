@@ -39,6 +39,10 @@ ShapeSet.load(work / "library.mrocs").save(work / "aligned-legacy.mrocs")
     "# header\nCCC |(0,0,0;1.5,0,0;2,1,0.5)| propane\nCC |(0,0,0;1.5,0,0.5)| ethane\n",
     encoding="utf-8",
 )
+(work / "aligned-cx-query.cxsmiles").write_text(
+    "CCC |(0,0,0;1.5,0,0;2,1,0.5)| propane\n",
+    encoding="utf-8",
+)
 mols = list(Chem.SDMolSupplier(str(work / "library.sdf"), removeHs=False))
 distorted = Chem.Mol(mols[1])
 p0 = distorted.GetConformer().GetPositions()[0]
@@ -60,7 +64,7 @@ record aligned-legacy-cli "$MR_CLI" screen "$MR_WORK/query.sdf" "$MR_WORK/aligne
   --top-k 2 --sdf "$MR_EVIDENCE/aligned-legacy.sdf" --source "$MR_WORK/library.sdf"
 record aligned-gz-cli "$MR_CLI" screen "$MR_WORK/query.sdf" "$MR_WORK/library.mrocs" \
   --top-k 2 --sdf "$MR_EVIDENCE/aligned-gz.sdf" --source "$MR_WORK/aligned-lib.sdf.gz"
-record aligned-cx-cli "$MR_CLI" screen "$MR_WORK/aligned-cx.mrocs" "$MR_WORK/aligned-cx.mrocs" \
+record aligned-cx-cli "$MR_CLI" screen "$MR_WORK/aligned-cx-query.cxsmiles" "$MR_WORK/aligned-cx.mrocs" \
   --by shape --top-k 1 --sdf "$MR_EVIDENCE/aligned-cx.sdf" --source "$MR_WORK/aligned-lib.cxsmiles"
 record aligned-clash-cli "$MR_CLI" screen "$MR_WORK/aligned-query.sq" "$MR_WORK/library.mrocs" \
   --top-k 2 --clash-weight 0.5 --csv "$MR_EVIDENCE/aligned-clash.csv" \
@@ -212,8 +216,9 @@ assert err < 0.001, err
 run(session, f'save "{out_png}" width 640 height 420')
 Path(out_log).write_text(f"models={names}\nmax_coord_err={err:.6f} A\n", encoding="utf-8")
 PY
-  record aligned-chimerax "$chx" --exit --script \
-    "$MR_WORK/chimerax_verify.py $MR_EVIDENCE/chimerax.cxc $MR_EVIDENCE/chimerax-overlay.png $MR_EVIDENCE/chimerax-readback.txt"
+  MR_CHX_SCRIPT=$("$MR_PY" -c 'import shlex, sys; print(shlex.join(sys.argv[1:]))' \
+    "$MR_WORK/chimerax_verify.py" "$MR_EVIDENCE/chimerax.cxc" "$MR_EVIDENCE/chimerax-overlay.png" "$MR_EVIDENCE/chimerax-readback.txt")
+  record aligned-chimerax "$chx" --exit --script "$MR_CHX_SCRIPT"
   cat "$MR_EVIDENCE/chimerax-readback.txt"
 fi
 
@@ -234,7 +239,7 @@ printf 'runscript "%s" "%s" 2 "%s"\n' \
 ## Gotchas
 
 - `--source` must preserve the record order and heavy-atom counts used to prepare the archive (for `--group-by` archives, pass the flat input SDF and keep grouped shards on matching `source_id` `0x80000013` so `_record_index` resolves cleanly). Aligning an atom subset requires applying the transform to the original molecule in Python.
-- `write_aligned_sdf` exports `mol_index`, `conf_id`, `overlap`, `color_overlap`, Tversky, and `scaled_color` tags whereas CLI and HTTP exports emit `rank`, `score`, `query_index`, and `shard_index` alongside shape/color/combo Tanimotos; all three emit `clash_overlap` when the query has exclusions.
+- All three aligned-SDF paths (`write_aligned_sdf`, CLI `--sdf`, and HTTP `aligned_sdf`) emit `mol_index`, `conf_id`, shape/color/combo Tanimotos, and (when exclusions are present) `clash_overlap`. `write_aligned_sdf` additionally writes `overlap`, `color_overlap`, Tversky, and `scaled_color` tags, whereas CLI and HTTP exports additionally write `rank`, `score`, `query_index`, and `shard_index`.
 - PyMOL's `run` command can treat surrounding quotes as part of the path. The generated Python console command passes the literal path to `cmd.run`.
 - Viewer integration needs a real PyMOL, ChimeraX, or `py3Dmol` + JupyterLab installation (not installed by `uv sync --extra rdkit --extra parquet`). Record missing applications in `$MR_EVIDENCE/viewer-prereqs.txt`.
 - Close any viewer session opened for the run before cleanup.
