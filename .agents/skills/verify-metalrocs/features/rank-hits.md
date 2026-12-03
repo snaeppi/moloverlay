@@ -159,7 +159,7 @@ print("rank-readback ok: base, shards, auto-prep/RRF, weighted combo, .sq clash,
 cat "$MR_EVIDENCE/rank-readback.stdout"
 ```
 
-The top hit must be `matched-diol` across stdout, CSV, Parquet, sharded runs, `.sq` clash screens, and Python `screen`, while `all_vs_all` and `knn` agree against the dense matrix.
+The top hit must be `matched-diol` across single-query stdout, CSV, Parquet, sharded (`rank-shards`), `.sq` clash, and Python `screen` runs. For the two-query `rrf` run (`queries2.sdf` containing `matched-diol` and `cyclohexane` against `exact-shards`), `cyclohexane` and `matched-diol` tie at the top RRF score and deterministic shard order places `cyclohexane` (shard `0`) ahead of `matched-diol` (shard `1`), matching Python `screen(..., fusion="rrf")` identically; `--per-conformer` retains both `matched-diol` conformers (`conf_id` `0` and `1`), and `all_vs_all` and `knn` agree against the dense matrix.
 
 ## Gotchas
 

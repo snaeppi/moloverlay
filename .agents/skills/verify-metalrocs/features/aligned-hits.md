@@ -205,6 +205,7 @@ probe = Path(sys.argv[1]) / "probe-kernel.ipynb"
 probe.write_text(
     json.dumps({
         "cells": [{
+            "id": "probe-imports",
             "cell_type": "code",
             "execution_count": None,
             "metadata": {},
@@ -227,6 +228,7 @@ for name, entry in sorted(specs.get("kernelspecs", {}).items()):
                 jupyter, "nbconvert", "--to", "notebook", "--execute",
                 f"--ExecutePreprocessor.kernel_name={name}",
                 "--ExecutePreprocessor.timeout=15",
+                "--ExecutePreprocessor.force_raise_errors=True",
                 "--stdout", str(probe),
             ],
             stdout=subprocess.DEVNULL,
