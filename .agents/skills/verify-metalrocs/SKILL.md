@@ -127,7 +127,7 @@ cat "$MR_EVIDENCE/doctor.stdout"
 
 ## Drive
 
-Run the matching recipe from the [feature map](features/README.md). `record` gives each short-lived command its own macOS PTY and preserves the raw stdout and stderr separately for machine-readable output. Use distinct labels when capturing multiple invocations. The long-lived `serve` command runs directly as a child of the same shell. When a journey starts more than one server instance in one shell, stop the earlier server (`kill "$MR_SERVER_PID" 2>/dev/null || true; wait "$MR_SERVER_PID" 2>/dev/null || true`, confirm its port stops responding, and unset `MR_SERVER_PID`) before starting the next with a distinct `serve.*.stderr` log file.
+Run the matching recipe from the [feature map](features/README.md). `record` gives each short-lived command its own macOS PTY and preserves the raw stdout and stderr separately for machine-readable output. Use distinct labels when capturing multiple invocations. The long-lived `serve` command runs directly as a child of the same shell. When a journey starts more than one server instance in one shell, stop the earlier server (`stop_child "$MR_SERVER_PID" || true`, confirm its port stops responding, and unset `MR_SERVER_PID`) before starting the next with a distinct `serve.*.stderr` log file.
 
 ## Evidence
 

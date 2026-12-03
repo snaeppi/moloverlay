@@ -206,6 +206,20 @@ def finish(status):
     print(status)
     raise SystemExit(0)
 
+def _as_text(data):
+    if not data:
+        return ""
+    if isinstance(data, bytes):
+        return data.decode("utf-8", errors="replace")
+    return data
+
+def log_output(label, stdout, stderr):
+    for stream_name, raw in (("stdout", stdout), ("stderr", stderr)):
+        text = _as_text(raw).rstrip()
+        if text.strip():
+            log_lines.append(f"--- {label} {stream_name} ---")
+            log_lines.extend(text.splitlines())
+
 jupyter = shutil.which("jupyter")
 if not jupyter:
     log_lines.append("cmd: command -v jupyter -> not found")
@@ -221,6 +235,7 @@ if ver.returncode != 0:
     detail = (ver.stderr or ver.stdout).strip().splitlines()
     msg = detail[-1] if detail else f"exit {ver.returncode}"
     log_lines.append(f"cmd: {shlex.join(ver_cmd)} -> rc={ver.returncode}: {msg}")
+    log_output("nbconvert --version", ver.stdout, ver.stderr)
     finish(f"MISSING prerequisite: jupyter nbconvert unavailable ({msg}; see notebook-probe.log)")
 ver_out = (ver.stdout or ver.stderr).strip().splitlines()
 log_lines.append(f"cmd: {shlex.join(ver_cmd)} -> ok ({ver_out[-1] if ver_out else ver.returncode})")
@@ -232,6 +247,7 @@ try:
         detail = (sp.stderr or sp.stdout).strip().splitlines()
         msg = detail[-1] if detail else f"exit {sp.returncode}"
         log_lines.append(f"cmd: {shlex.join(spec_cmd)} -> rc={sp.returncode}: {msg}")
+        log_output("kernelspec list", sp.stdout, sp.stderr)
         finish(f"BLOCKED: jupyter kernelspec list failed ({msg}; see notebook-probe.log)")
     specs = json.loads(sp.stdout)
 except Exception as exc:
@@ -281,8 +297,9 @@ for name in py_kernels:
     ]
     try:
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as exc:
         log_lines.append(f"cmd: {shlex.join(cmd)} -> timeout after 30s")
+        log_output(f"{name} timeout", exc.stdout, exc.stderr)
         summaries.append(f"{name}: timeout after 30s")
         had_non_import_error = True
         continue
@@ -298,6 +315,7 @@ for name in py_kernels:
     detail = (res.stderr or res.stdout).strip().splitlines()
     msg = detail[-1] if detail else f"exit {res.returncode}"
     log_lines.append(f"cmd: {shlex.join(cmd)} -> rc={res.returncode}: {msg}")
+    log_output(name, res.stdout, res.stderr)
     is_import_err = "METALROCS_PROBE_IMPORT_ERROR:" in combined
     if not is_import_err:
         had_non_import_error = True
