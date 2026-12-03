@@ -465,11 +465,11 @@ fi
 
 "$MR_PY" -c '
 import os, shlex, sys
-script, query, stage, url = sys.argv[1:5]
+script, stage, url = sys.argv[1:4]
 no_proxy_upper = "127.0.0.1,localhost" + ("," + os.environ["NO_PROXY"] if os.environ.get("NO_PROXY") else "")
 no_proxy_lower = "127.0.0.1,localhost" + ("," + os.environ["no_proxy"] if os.environ.get("no_proxy") else "")
 print(f"/cmd.run({script!r})")
-print(f"metalrocs_screen {query!r}, 2, {url}")
+print(f"metalrocs_screen {stage}/query.sdf, 2, {url}")
 print(
     f"# Start ChimeraX from {stage} with "
     f"TMPDIR={shlex.quote(stage)} "
@@ -477,7 +477,7 @@ print(
     f"no_proxy={shlex.quote(no_proxy_lower)}, then run:"
 )
 print(f"runscript metalrocs_viewer.py query.sdf 2 {url}")
-' "$MR_REPO/scripts/metalrocs_viewer.py" "$MR_WORK/query.sdf" "$MR_CHX_STAGE" "${MR_URL:?}"
+' "$MR_REPO/scripts/metalrocs_viewer.py" "$MR_CHX_STAGE" "${MR_URL:?}"
 ```
 
 - **PyMOL.** Require the three objects `metalrocs_query`, `metalrocs_hit_001`, and `metalrocs_hit_002`. To automate, put the two commands in `$MR_EVIDENCE/pymol.pml` and run `env NO_PROXY="127.0.0.1,localhost${NO_PROXY:+,$NO_PROXY}" no_proxy="127.0.0.1,localhost${no_proxy:+,$no_proxy}" pymol -ck "$MR_EVIDENCE/pymol.pml"`. Read the query and top hit coordinates with `cmd.get_coords` and compare within `0.001 Å`. Use query sticks and hit spheres so both are visible in the saved PNG. Retain the command file, object and coordinate readback, and image.
