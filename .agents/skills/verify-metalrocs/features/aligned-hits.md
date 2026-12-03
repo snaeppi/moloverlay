@@ -5,7 +5,7 @@ Write aligned coordinates and score properties to SDF from CLI, Python, or HTTP 
 ## Sub-features
 
 - `aligned-cli` exports ranked poses from `metalrocs screen --sdf --source` using embedded `0x80000010` source spans or fallback linear scanning across plain SDF, legacy span-less archives, gzipped SDF, FIFOs, 3D CXSMILES, grouped sharded SDF, and `.sq` clash queries.
-- `aligned-python` exports selected rows (`Scores` or `MoleculeScores`) through `write_aligned_sdf`, including grouped concatenated archives sharing `0x80000013` (`source_id`).
+- `aligned-python` exports selected rows (`Scores` or `MoleculeScores`) through `write_aligned_sdf`, including grouped concatenated archives sharing a source identity (section `0x80000013` in `.mrocs` or the `source_id` key in `.npz`).
 - `aligned-http` requests `"aligned_sdf": true` (including exclusions / `clash_overlap`) from a running `metalrocs serve` instance configured with `--source`.
 - `aligned-pymol` screens and displays the query and hits in PyMOL via `scripts/metalrocs_viewer.py`.
 - `aligned-chimerax` screens and displays the query and hits in ChimeraX via `scripts/metalrocs_viewer.py`.
@@ -486,7 +486,7 @@ print(f"runscript metalrocs_viewer.py query.sdf 2 {url}")
 
 ## Gotchas
 
-- `--source` must preserve the record order and heavy-atom counts used to prepare each archive (for `--group-by` archives, pass the flat input SDF used for each archive; CLI and HTTP export resolve `_record_index` against each shard's supplied source, while matching `source_id` `0x80000013` is required when combining grouped shards through `ShapeSet.concat` to preserve `_record_index`). Aligning an atom subset requires applying the transform to the original molecule in Python.
+- `--source` must preserve the record order and heavy-atom counts used to prepare each archive (for `--group-by` archives, pass the flat input SDF used for each archive; CLI and HTTP export resolve `_record_index` against each shard's supplied source, while a matching source identity (section `0x80000013` in `.mrocs` or the `source_id` key in `.npz`) is required when combining grouped shards through `ShapeSet.concat` to preserve `_record_index`). Aligning an atom subset requires applying the transform to the original molecule in Python.
 - All three aligned-SDF paths (`write_aligned_sdf`, CLI `--sdf`, and HTTP `aligned_sdf`) emit `mol_index`, `conf_id`, shape/color/combo Tanimotos, and (when exclusions are present) `clash_overlap`. `write_aligned_sdf` additionally writes `overlap`, `color_overlap`, Tversky, and `scaled_color` tags, whereas CLI and HTTP exports additionally write `rank`, `score`, `query_index`, and `shard_index`.
 - PyMOL's `run` command can treat surrounding quotes as part of the path. The generated Python console command passes the literal path to `cmd.run`.
 - Viewer integration needs a real PyMOL, ChimeraX, or `py3Dmol` + JupyterLab installation (not installed by `uv sync --extra rdkit --extra parquet`). Record missing applications in `$MR_EVIDENCE/viewer-prereqs.txt`.
