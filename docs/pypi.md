@@ -22,4 +22,4 @@ metalrocs screen query.sdf library.mrocs --top-k 10 --csv hits.csv \
 	--sdf hits.sdf --source library.sdf.gz
 ```
 
-Use `metalrocs serve --help` to run a single-archive resident or multi-shard screening server. In Python, use `ShapeSet` or `ShapeQuery` to prepare or load conformers, `overlay` to align them, and `screen` to get ranked hits.
+Use `metalrocs serve --help` to run a single-archive resident or multi-shard screening server. In Python, use `ShapeSet` to prepare or load conformer libraries, `ShapeQuery` to wrap a single conformer or load a saved `.sq` query, `overlay` to align conformers, and `screen` to get ranked hits.
