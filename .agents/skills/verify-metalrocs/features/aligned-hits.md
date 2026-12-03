@@ -79,7 +79,13 @@ wait "$MR_FIFO_PID" || true
 unset MR_FIFO_PID
 
 if [[ -z ${MR_URL:-} || -z ${MR_SERVER_PID:-} ]] || ! jobs -pr | grep -Fx "$MR_SERVER_PID" >/dev/null; then
-  unset MR_SERVER_PID
+  if [[ -n ${MR_SERVER_PID:-} ]]; then
+    if jobs -pr | grep -Fx "$MR_SERVER_PID" >/dev/null; then
+      kill "$MR_SERVER_PID" 2>/dev/null || true
+    fi
+    wait "$MR_SERVER_PID" 2>/dev/null || true
+    unset MR_SERVER_PID
+  fi
   MR_URL=
   MR_SERVE=("$MR_CLI" serve "$MR_WORK/library.mrocs" --source "$MR_WORK/library.sdf" --host 127.0.0.1 --port 0)
   printf '%q ' "${MR_SERVE[@]}" > "$MR_EVIDENCE/serve-aligned.command"
@@ -219,6 +225,8 @@ if ver.returncode != 0:
     msg = detail[-1] if detail else f"exit {ver.returncode}"
     log_lines.append(f"cmd: {shlex.join(ver_cmd)} -> rc={ver.returncode}: {msg}")
     finish(f"MISSING prerequisite: jupyter nbconvert unavailable ({msg}; see notebook-probe.log)")
+ver_out = (ver.stdout or ver.stderr).strip().splitlines()
+log_lines.append(f"cmd: {shlex.join(ver_cmd)} -> ok ({ver_out[-1] if ver_out else ver.returncode})")
 
 spec_cmd = [jupyter, "kernelspec", "list", "--json"]
 try:
@@ -240,6 +248,7 @@ py_kernels = [
 if not py_kernels:
     log_lines.append(f"cmd: {shlex.join(spec_cmd)} -> 0 Python kernelspecs")
     finish("MISSING prerequisite: no Python kernelspecs registered (see notebook-probe.log)")
+log_lines.append(f"cmd: {shlex.join(spec_cmd)} -> ok ({len(py_kernels)} Python kernelspecs: {py_kernels})")
 
 probe = work / "probe-kernel.ipynb"
 probe.write_text(
@@ -258,6 +267,8 @@ probe.write_text(
     }),
     encoding="utf-8",
 )
+summaries = []
+had_non_import_error = False
 for name in py_kernels:
     cmd = [
         jupyter, "nbconvert", "--to", "notebook", "--execute",
@@ -270,18 +281,33 @@ for name in py_kernels:
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
     except subprocess.TimeoutExpired:
         log_lines.append(f"cmd: {shlex.join(cmd)} -> timeout after 30s")
+        summaries.append(f"{name}: timeout after 30s")
+        had_non_import_error = True
         continue
     except Exception as exc:
         log_lines.append(f"cmd: {shlex.join(cmd)} -> error: {exc}")
+        summaries.append(f"{name}: {exc}")
+        had_non_import_error = True
         continue
     if res.returncode == 0:
         log_lines.append(f"cmd: {shlex.join(cmd)} -> ok")
         finish(f"available ({name})")
+    combined = "\n".join(part for part in (res.stderr, res.stdout) if part)
     detail = (res.stderr or res.stdout).strip().splitlines()
     msg = detail[-1] if detail else f"exit {res.returncode}"
     log_lines.append(f"cmd: {shlex.join(cmd)} -> rc={res.returncode}: {msg}")
+    is_import_err = (
+        any(tok in combined for tok in ("ModuleNotFoundError", "ImportError"))
+        and not any(tok in combined for tok in ("Timeout", "DeadKernelError", "NoSuchKernel"))
+    )
+    if not is_import_err:
+        had_non_import_error = True
+    summaries.append(f"{name}: {msg}")
 
-finish(f"MISSING prerequisite: no Python kernel passed import py3Dmol, rdkit ({len(py_kernels)} tried; see notebook-probe.log)")
+summary = "; ".join(summaries)
+if had_non_import_error:
+    finish(f"BLOCKED: Python kernel probe failed ({summary}; see notebook-probe.log)")
+finish(f"MISSING prerequisite: no Python kernel passed import py3Dmol, rdkit ({summary}; see notebook-probe.log)")
 ' "$MR_WORK" "$MR_EVIDENCE/notebook-probe.log")
 {
   command -v pymol >/dev/null && echo "pymol: available ($(command -v pymol))" || echo "pymol: MISSING prerequisite (scripts/metalrocs_viewer.py)"
