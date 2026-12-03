@@ -78,7 +78,9 @@ record aligned-fifo-cli "$MR_CLI" screen "$MR_WORK/query.sdf" "$MR_WORK/library.
 wait "$MR_FIFO_PID" || true
 unset MR_FIFO_PID
 
-if [[ -z ${MR_URL:-} ]]; then
+if [[ -z ${MR_URL:-} || -z ${MR_SERVER_PID:-} ]] || ! jobs -pr | grep -Fx "$MR_SERVER_PID" >/dev/null; then
+  unset MR_SERVER_PID
+  MR_URL=
   MR_SERVE=("$MR_CLI" serve "$MR_WORK/library.mrocs" --source "$MR_WORK/library.sdf" --host 127.0.0.1 --port 0)
   printf '%q ' "${MR_SERVE[@]}" > "$MR_EVIDENCE/serve-aligned.command"
   printf '\n' >> "$MR_EVIDENCE/serve-aligned.command"
@@ -189,19 +191,57 @@ Probe external desktop and notebook prerequisites cleanly, then keep the service
 ```bash
 chx=$(ls -d /Applications/ChimeraX*.app/Contents/MacOS/ChimeraX 2>/dev/null | head -n 1 || command -v chimerax || true)
 jlab=$(command -v jupyter-lab 2>/dev/null || (command -v jupyter >/dev/null && jupyter lab --version >/dev/null 2>&1 && echo "$(command -v jupyter) lab") || true)
-nb_kernel=$("$MR_PY" -c '
-import json, shutil, subprocess, sys
+nb_status=$("$MR_PY" -c '
+import json, shlex, shutil, subprocess, sys
 from pathlib import Path
+
+work, log_path = Path(sys.argv[1]), Path(sys.argv[2])
+log_lines = []
+
+def finish(status):
+    log_path.write_text("\n".join(log_lines) + "\n", encoding="utf-8")
+    print(status)
+    raise SystemExit(0)
+
 jupyter = shutil.which("jupyter")
 if not jupyter:
-    raise SystemExit(0)
+    log_lines.append("cmd: command -v jupyter -> not found")
+    finish("MISSING prerequisite: jupyter executable not found (docs/cookbook.md notebook recipe; see notebook-probe.log)")
+
+ver_cmd = [jupyter, "nbconvert", "--version"]
 try:
-    if subprocess.run([jupyter, "nbconvert", "--version"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10).returncode != 0:
-        raise SystemExit(0)
-    specs = json.loads(subprocess.check_output([jupyter, "kernelspec", "list", "--json"], text=True, stderr=subprocess.DEVNULL))
-except Exception:
-    raise SystemExit(0)
-probe = Path(sys.argv[1]) / "probe-kernel.ipynb"
+    ver = subprocess.run(ver_cmd, capture_output=True, text=True, timeout=10)
+except Exception as exc:
+    log_lines.append(f"cmd: {shlex.join(ver_cmd)} -> error: {exc}")
+    finish(f"BLOCKED: jupyter nbconvert check failed ({exc}; see notebook-probe.log)")
+if ver.returncode != 0:
+    detail = (ver.stderr or ver.stdout).strip().splitlines()
+    msg = detail[-1] if detail else f"exit {ver.returncode}"
+    log_lines.append(f"cmd: {shlex.join(ver_cmd)} -> rc={ver.returncode}: {msg}")
+    finish(f"MISSING prerequisite: jupyter nbconvert unavailable ({msg}; see notebook-probe.log)")
+
+spec_cmd = [jupyter, "kernelspec", "list", "--json"]
+try:
+    sp = subprocess.run(spec_cmd, capture_output=True, text=True, timeout=10)
+    if sp.returncode != 0:
+        detail = (sp.stderr or sp.stdout).strip().splitlines()
+        msg = detail[-1] if detail else f"exit {sp.returncode}"
+        log_lines.append(f"cmd: {shlex.join(spec_cmd)} -> rc={sp.returncode}: {msg}")
+        finish(f"BLOCKED: jupyter kernelspec list failed ({msg}; see notebook-probe.log)")
+    specs = json.loads(sp.stdout)
+except Exception as exc:
+    log_lines.append(f"cmd: {shlex.join(spec_cmd)} -> error: {exc}")
+    finish(f"BLOCKED: jupyter kernelspec list failed ({exc}; see notebook-probe.log)")
+
+py_kernels = [
+    name for name, entry in sorted(specs.get("kernelspecs", {}).items())
+    if (entry.get("spec") or {}).get("language", "").lower() == "python"
+]
+if not py_kernels:
+    log_lines.append(f"cmd: {shlex.join(spec_cmd)} -> 0 Python kernelspecs")
+    finish("MISSING prerequisite: no Python kernelspecs registered (see notebook-probe.log)")
+
+probe = work / "probe-kernel.ipynb"
 probe.write_text(
     json.dumps({
         "cells": [{
@@ -218,34 +258,36 @@ probe.write_text(
     }),
     encoding="utf-8",
 )
-for name, entry in sorted(specs.get("kernelspecs", {}).items()):
-    spec = entry.get("spec") or {}
-    if spec.get("language", "").lower() != "python":
-        continue
+for name in py_kernels:
+    cmd = [
+        jupyter, "nbconvert", "--to", "notebook", "--execute",
+        f"--ExecutePreprocessor.kernel_name={name}",
+        "--ExecutePreprocessor.timeout=15",
+        "--ExecutePreprocessor.force_raise_errors=True",
+        "--stdout", str(probe),
+    ]
     try:
-        res = subprocess.run(
-            [
-                jupyter, "nbconvert", "--to", "notebook", "--execute",
-                f"--ExecutePreprocessor.kernel_name={name}",
-                "--ExecutePreprocessor.timeout=15",
-                "--ExecutePreprocessor.force_raise_errors=True",
-                "--stdout", str(probe),
-            ],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=30,
-        )
-        if res.returncode == 0:
-            print(name)
-            break
-    except Exception:
-        pass
-' "$MR_WORK" || true)
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    except subprocess.TimeoutExpired:
+        log_lines.append(f"cmd: {shlex.join(cmd)} -> timeout after 30s")
+        continue
+    except Exception as exc:
+        log_lines.append(f"cmd: {shlex.join(cmd)} -> error: {exc}")
+        continue
+    if res.returncode == 0:
+        log_lines.append(f"cmd: {shlex.join(cmd)} -> ok")
+        finish(f"available ({name})")
+    detail = (res.stderr or res.stdout).strip().splitlines()
+    msg = detail[-1] if detail else f"exit {res.returncode}"
+    log_lines.append(f"cmd: {shlex.join(cmd)} -> rc={res.returncode}: {msg}")
+
+finish(f"MISSING prerequisite: no Python kernel passed import py3Dmol, rdkit ({len(py_kernels)} tried; see notebook-probe.log)")
+' "$MR_WORK" "$MR_EVIDENCE/notebook-probe.log")
 {
   command -v pymol >/dev/null && echo "pymol: available ($(command -v pymol))" || echo "pymol: MISSING prerequisite (scripts/metalrocs_viewer.py)"
   [[ -n $chx ]] && echo "chimerax: available ($chx)" || echo "chimerax: MISSING prerequisite (scripts/metalrocs_viewer.py)"
   [[ -n $jlab ]] && echo "jupyter-lab: available ($jlab)" || echo "jupyter-lab: MISSING prerequisite (docs/cookbook.md notebook recipe)"
-  [[ -n $nb_kernel ]] && echo "py3Dmol+rdkit kernel: available ($nb_kernel)" || echo "py3Dmol+rdkit kernel: MISSING prerequisite (docs/cookbook.md notebook recipe)"
+  echo "py3Dmol+rdkit kernel: $nb_status"
 } | tee "$MR_EVIDENCE/viewer-prereqs.txt"
 
 if [[ -n ${MR_CHX_STAGE:-} ]]; then

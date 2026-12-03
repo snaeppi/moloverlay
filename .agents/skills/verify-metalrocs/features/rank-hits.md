@@ -110,6 +110,10 @@ for database, expected_shard in ((library, 0), ([archive], 0), (shard_paths, 1))
 
 rrf_hdr, rrf_rows = read_csv("rrf.csv")
 assert rrf_hdr == base_cols and len(rrf_rows) == 3
+assert [r["name"] for r in rrf_rows] == ["cyclohexane", "matched-diol", "propane"]
+assert [int(r["shard_index"]) for r in rrf_rows] == [0, 1, 2]
+assert math.isclose(float(rrf_rows[0]["score"]), float(rrf_rows[1]["score"]), rel_tol=1e-9)
+assert float(rrf_rows[1]["score"]) > float(rrf_rows[2]["score"])
 assert not math.isclose(float(rrf_rows[0]["score"]), float(rrf_rows[0]["tanimoto_combo"]), abs_tol=1e-3)
 pc_hdr, pc_rows = read_csv("per-conf.csv")
 assert pc_hdr == base_cols and len(pc_rows) == 4
@@ -159,7 +163,7 @@ print("rank-readback ok: base, shards, auto-prep/RRF, weighted combo, .sq clash,
 cat "$MR_EVIDENCE/rank-readback.stdout"
 ```
 
-The top hit must be `matched-diol` across single-query stdout, CSV, Parquet, sharded (`rank-shards`), `.sq` clash, and Python `screen` runs. For the two-query `rrf` run (`queries2.sdf` containing `matched-diol` and `cyclohexane` against `exact-shards`), `cyclohexane` and `matched-diol` tie at the top RRF score and deterministic shard order places `cyclohexane` (shard `0`) ahead of `matched-diol` (shard `1`), matching Python `screen(..., fusion="rrf")` identically; `--per-conformer` retains both `matched-diol` conformers (`conf_id` `0` and `1`), and `all_vs_all` and `knn` agree against the dense matrix.
+The top hit must be `matched-diol` across single-query stdout, CSV, Parquet, sharded (`rank-shards`), `.sq` clash, and Python `screen` runs. For the two-query `rrf` run (`queries2.sdf` containing `query-diol` and `cyclohexane` against `exact-shards`), `cyclohexane` and `matched-diol` tie at the top RRF score and deterministic shard order places `cyclohexane` (shard `0`) ahead of `matched-diol` (shard `1`), matching Python `screen(..., fusion="rrf")` identically; `--per-conformer` retains both `matched-diol` conformers (`conf_id` `0` and `1`), and `all_vs_all` and `knn` agree against the dense matrix.
 
 ## Gotchas
 
