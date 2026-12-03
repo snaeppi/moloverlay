@@ -23,21 +23,37 @@ MR_WORK=$(mktemp -d "${MR_TMP%/}/metalrocs-verify.XXXXXXXX")
 MR_PY="$MR_WORK/venv/bin/python"
 MR_CLI="$MR_WORK/venv/bin/metalrocs"
 
+stop_child() {
+  local pid=$1 result=0 waited=0
+  if jobs -p | grep -Fx "$pid" >/dev/null; then
+    kill -TERM "$pid" 2>/dev/null || true
+    kill -CONT "$pid" 2>/dev/null || true
+  fi
+  while jobs -p | grep -Fx "$pid" >/dev/null; do
+    waited=1
+    result=0
+    wait "$pid" 2>/dev/null || result=$?
+    if jobs -ps | grep -Fx "$pid" >/dev/null; then
+      kill -TERM "$pid" 2>/dev/null || true
+      kill -CONT "$pid" 2>/dev/null || true
+      sleep 0.05
+    fi
+  done
+  if (( ! waited )); then
+    wait "$pid" 2>/dev/null || result=$?
+  fi
+  return "$result"
+}
+
 cleanup() {
   local result=0
   if [[ -n ${MR_SERVER_PID:-} ]]; then
-    if jobs -pr | grep -Fx "$MR_SERVER_PID" >/dev/null; then
-      kill "$MR_SERVER_PID" 2>/dev/null || true
-    fi
-    wait "$MR_SERVER_PID" 2>/dev/null || result=$?
+    stop_child "$MR_SERVER_PID" || result=$?
     printf '%s\n' "$result" > "$MR_EVIDENCE/serve.exit"
     unset MR_SERVER_PID
   fi
   if [[ -n ${MR_FIFO_PID:-} ]]; then
-    if jobs -pr | grep -Fx "$MR_FIFO_PID" >/dev/null; then
-      kill "$MR_FIFO_PID" 2>/dev/null || true
-    fi
-    wait "$MR_FIFO_PID" 2>/dev/null || true
+    stop_child "$MR_FIFO_PID" || true
     unset MR_FIFO_PID
   fi
   if [[ -n ${MR_CHX_STAGE:-} ]]; then

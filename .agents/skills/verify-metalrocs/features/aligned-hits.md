@@ -80,10 +80,7 @@ unset MR_FIFO_PID
 
 if [[ -z ${MR_URL:-} || -z ${MR_SERVER_PID:-} ]] || ! jobs -pr | grep -Fx "$MR_SERVER_PID" >/dev/null; then
   if [[ -n ${MR_SERVER_PID:-} ]]; then
-    if jobs -pr | grep -Fx "$MR_SERVER_PID" >/dev/null; then
-      kill "$MR_SERVER_PID" 2>/dev/null || true
-    fi
-    wait "$MR_SERVER_PID" 2>/dev/null || true
+    stop_child "$MR_SERVER_PID" || true
     unset MR_SERVER_PID
   fi
   MR_URL=
@@ -259,7 +256,12 @@ probe.write_text(
             "execution_count": None,
             "metadata": {},
             "outputs": [],
-            "source": ["import py3Dmol, rdkit\n"],
+            "source": [
+                "try:\n",
+                "    import py3Dmol, rdkit\n",
+                "except ImportError as exc:\n",
+                "    raise RuntimeError(\"METALROCS_PROBE_\" + \"IMPORT_ERROR: \" + str(exc)) from None\n",
+            ],
         }],
         "metadata": {},
         "nbformat": 4,
@@ -296,10 +298,7 @@ for name in py_kernels:
     detail = (res.stderr or res.stdout).strip().splitlines()
     msg = detail[-1] if detail else f"exit {res.returncode}"
     log_lines.append(f"cmd: {shlex.join(cmd)} -> rc={res.returncode}: {msg}")
-    is_import_err = (
-        any(tok in combined for tok in ("ModuleNotFoundError", "ImportError"))
-        and not any(tok in combined for tok in ("Timeout", "DeadKernelError", "NoSuchKernel"))
-    )
+    is_import_err = "METALROCS_PROBE_IMPORT_ERROR:" in combined
     if not is_import_err:
         had_non_import_error = True
     summaries.append(f"{name}: {msg}")
@@ -382,7 +381,7 @@ print(f"runscript metalrocs_viewer.py query.sdf 2 {url}")
 
 ## Gotchas
 
-- `--source` must preserve the record order and heavy-atom counts used to prepare the archive (for `--group-by` archives, pass the flat input SDF and keep grouped shards on matching `source_id` `0x80000013` so `_record_index` resolves cleanly). Aligning an atom subset requires applying the transform to the original molecule in Python.
+- `--source` must preserve the record order and heavy-atom counts used to prepare each archive (for `--group-by` archives, pass the flat input SDF used for each archive; CLI and HTTP export resolve `_record_index` against each shard's supplied source, while matching `source_id` `0x80000013` is required when combining grouped shards through `ShapeSet.concat` to preserve `_record_index`). Aligning an atom subset requires applying the transform to the original molecule in Python.
 - All three aligned-SDF paths (`write_aligned_sdf`, CLI `--sdf`, and HTTP `aligned_sdf`) emit `mol_index`, `conf_id`, shape/color/combo Tanimotos, and (when exclusions are present) `clash_overlap`. `write_aligned_sdf` additionally writes `overlap`, `color_overlap`, Tversky, and `scaled_color` tags, whereas CLI and HTTP exports additionally write `rank`, `score`, `query_index`, and `shard_index`.
 - PyMOL's `run` command can treat surrounding quotes as part of the path. The generated Python console command passes the literal path to `cmd.run`.
 - Viewer integration needs a real PyMOL, ChimeraX, or `py3Dmol` + JupyterLab installation (not installed by `uv sync --extra rdkit --extra parquet`). Record missing applications in `$MR_EVIDENCE/viewer-prereqs.txt`.

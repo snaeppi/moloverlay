@@ -19,10 +19,7 @@ First verify a single resident archive started without `--source` (confirming `s
 
 ```bash
 if [[ -n ${MR_SERVER_PID:-} ]]; then
-  if jobs -pr | grep -Fx "$MR_SERVER_PID" >/dev/null; then
-    kill "$MR_SERVER_PID" 2>/dev/null || true
-  fi
-  wait "$MR_SERVER_PID" 2>/dev/null || true
+  stop_child "$MR_SERVER_PID" || true
   unset MR_SERVER_PID MR_URL
 fi
 MR_RESIDENT=("$MR_CLI" serve "$MR_WORK/library.mrocs" --host 127.0.0.1 --port 0)
@@ -73,8 +70,7 @@ assert st400 == 400 and "source" in err["error"].lower()
 print("resident single-archive HTTP verified")
 ' "$MR_WORK" "$MR_EVIDENCE" "$MR_URL"
 
-kill "$MR_SERVER_PID" 2>/dev/null || true
-wait "$MR_SERVER_PID" 2>/dev/null || true
+stop_child "$MR_SERVER_PID" || true
 unset MR_SERVER_PID
 if record http-resident-closed "${MR_CURL[@]}" "$MR_URL/health"; then
   exit 1
