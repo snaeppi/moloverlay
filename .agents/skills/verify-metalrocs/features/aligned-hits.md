@@ -105,9 +105,10 @@ record aligned-python-and-readback "$MR_PY" -c '
 import csv
 import json
 import sys
+from http.client import HTTPConnection
 from io import BytesIO
 from pathlib import Path
-from urllib.request import Request, urlopen
+from urllib.parse import urlparse
 import numpy as np
 from rdkit import Chem
 from metalrocs import ShapeQuery, ShapeSet, overlay, write_aligned_sdf
@@ -177,8 +178,16 @@ req_body = json.dumps({
     "sdf": (work / "query.sdf").read_text(), "top_k": 2, "aligned_sdf": True,
     "exclusions": [[*map(float, expected[0]), 1.5, 1.0]], "clash_weight": 0.0,
 }).encode()
-with urlopen(Request(f"{url}/screen", data=req_body, headers={"Content-Type": "application/json"}), timeout=15) as resp:
-    http_data = json.load(resp)
+parsed = urlparse(url)
+conn = HTTPConnection(parsed.hostname, parsed.port, timeout=15)
+try:
+    conn.request("POST", "/screen", body=req_body, headers={"Content-Type": "application/json"})
+    resp = conn.getresponse()
+    raw = resp.read()
+    assert resp.status == 200, (resp.status, raw.decode(errors="replace"))
+    http_data = json.loads(raw)
+finally:
+    conn.close()
 (evidence / "aligned-http.sdf").write_text(http_data["aligned_sdf"])
 http_mols = list(Chem.ForwardSDMolSupplier(BytesIO(http_data["aligned_sdf"].encode()), removeHs=False))
 assert len(http_mols) == 2 and http_mols[0].GetProp("_Name") == "matched-diol"
