@@ -224,33 +224,47 @@ def log_output(label, stdout, stderr):
             log_lines.extend(text.splitlines())
 
 def probe_jlab(jupyter):
+    candidates = []
     jlab_bin = shutil.which("jupyter-lab")
     if jlab_bin:
-        log_lines.append(f"cmd: command -v jupyter-lab -> {jlab_bin}")
-        return f"available ({jlab_bin})"
-    if not jupyter:
+        candidates.append((jlab_bin, [jlab_bin, "--version"], "jupyter-lab --version", True))
+    if jupyter:
+        candidates.append((f"{jupyter} lab", [jupyter, "lab", "--version"], "jupyter lab --version", False))
+    if not candidates:
         log_lines.append("cmd: command -v jupyter-lab -> not found")
         return "MISSING prerequisite (docs/cookbook.md notebook recipe)"
-    lab_cmd = [jupyter, "lab", "--version"]
-    try:
-        lab = subprocess.run(lab_cmd, capture_output=True, timeout=10)
-    except subprocess.TimeoutExpired as exc:
-        log_lines.append(f"cmd: {shlex.join(lab_cmd)} -> timeout after 10s")
-        log_output("jupyter lab --version timeout", exc.stdout, exc.stderr)
-        return "BLOCKED: jupyter lab check failed (timeout after 10s; see notebook-probe.log)"
-    except Exception as exc:
-        log_lines.append(f"cmd: {shlex.join(lab_cmd)} -> error: {exc}")
-        log_output("jupyter lab --version", getattr(exc, "stdout", None), getattr(exc, "stderr", None))
-        return f"BLOCKED: jupyter lab check failed ({exc}; see notebook-probe.log)"
-    if lab.returncode != 0:
+    summaries = []
+    had_blocked = False
+    for display, lab_cmd, label, is_direct in candidates:
+        try:
+            lab = subprocess.run(lab_cmd, capture_output=True, timeout=10)
+        except subprocess.TimeoutExpired as exc:
+            log_lines.append(f"cmd: {shlex.join(lab_cmd)} -> timeout after 10s")
+            log_output(f"{label} timeout", exc.stdout, exc.stderr)
+            summaries.append(f"{label}: timeout after 10s")
+            had_blocked = True
+            continue
+        except Exception as exc:
+            log_lines.append(f"cmd: {shlex.join(lab_cmd)} -> error: {exc}")
+            log_output(label, getattr(exc, "stdout", None), getattr(exc, "stderr", None))
+            summaries.append(f"{label}: {exc}")
+            had_blocked = True
+            continue
+        if lab.returncode == 0:
+            lab_out = (_as_text(lab.stdout).strip() or _as_text(lab.stderr).strip()).splitlines()
+            log_lines.append(f"cmd: {shlex.join(lab_cmd)} -> ok ({lab_out[-1] if lab_out else lab.returncode})")
+            return f"available ({display})"
         detail = (_as_text(lab.stderr).strip() or _as_text(lab.stdout).strip()).splitlines()
         msg = detail[-1] if detail else f"exit {lab.returncode}"
         log_lines.append(f"cmd: {shlex.join(lab_cmd)} -> rc={lab.returncode}: {msg}")
-        log_output("jupyter lab --version", lab.stdout, lab.stderr)
-        return f"MISSING prerequisite: jupyter lab unavailable ({msg}; docs/cookbook.md notebook recipe; see notebook-probe.log)"
-    lab_out = (_as_text(lab.stdout).strip() or _as_text(lab.stderr).strip()).splitlines()
-    log_lines.append(f"cmd: {shlex.join(lab_cmd)} -> ok ({lab_out[-1] if lab_out else lab.returncode})")
-    return f"available ({jupyter} lab)"
+        log_output(label, lab.stdout, lab.stderr)
+        summaries.append(f"{label}: {msg}")
+        if is_direct:
+            had_blocked = True
+    summary = "; ".join(summaries)
+    if had_blocked:
+        return f"BLOCKED: jupyter lab check failed ({summary}; see notebook-probe.log)"
+    return f"MISSING prerequisite: jupyter lab unavailable ({summary}; docs/cookbook.md notebook recipe; see notebook-probe.log)"
 
 def probe_kernel(jupyter):
     if not jupyter:
@@ -435,6 +449,8 @@ PY
     cd "$MR_CHX_STAGE"
     record aligned-chimerax env \
       TMPDIR="$MR_CHX_STAGE" \
+      NO_PROXY="127.0.0.1,localhost${NO_PROXY:+,$NO_PROXY}" \
+      no_proxy="127.0.0.1,localhost${no_proxy:+,$no_proxy}" \
       MR_CHX_STAGE="$MR_CHX_STAGE" \
       MR_CHX_URL="${MR_URL:?}" \
       MR_CHX_CXC="$MR_EVIDENCE/chimerax.cxc" \
