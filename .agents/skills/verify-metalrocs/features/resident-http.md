@@ -18,6 +18,13 @@ Start `metalrocs serve` with one resident archive or multiple shards on disk and
 First verify a single resident archive started without `--source` (confirming `shard_path: null` and `400` on `aligned_sdf: true`), tear it down cleanly, then start a multi-shard server with `--source` and run health, screening, `.sq`/exclusion, error-code, live-refresh, and `503`-recovery checks. Bind to loopback port `0` so the OS chooses an unused port.
 
 ```bash
+if [[ -n ${MR_SERVER_PID:-} ]]; then
+  if jobs -pr | grep -Fx "$MR_SERVER_PID" >/dev/null; then
+    kill "$MR_SERVER_PID" 2>/dev/null || true
+  fi
+  wait "$MR_SERVER_PID" 2>/dev/null || true
+  unset MR_SERVER_PID MR_URL
+fi
 MR_RESIDENT=("$MR_CLI" serve "$MR_WORK/library.mrocs" --host 127.0.0.1 --port 0)
 printf '%q ' "${MR_RESIDENT[@]}" > "$MR_EVIDENCE/serve-resident.command"
 printf '\n' >> "$MR_EVIDENCE/serve-resident.command"

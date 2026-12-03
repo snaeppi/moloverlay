@@ -40,6 +40,10 @@ cleanup() {
     wait "$MR_FIFO_PID" 2>/dev/null || true
     unset MR_FIFO_PID
   fi
+  if [[ -n ${MR_CHX_STAGE:-} ]]; then
+    rm -rf -- "$MR_CHX_STAGE"
+    unset MR_CHX_STAGE
+  fi
   rm -rf -- "$MR_WORK"
 }
 trap cleanup EXIT
@@ -122,6 +126,7 @@ The exit trap runs on success or failure. To confirm teardown before leaving the
 ```bash
 cleanup
 test ! -e "$MR_WORK"
+test -z "${MR_CHX_STAGE:-}"
 test -s "$MR_EVIDENCE/revision.txt"
 test -s "$MR_EVIDENCE/doctor.stdout"
 printf 'Evidence retained in %s\n' "$MR_EVIDENCE"
