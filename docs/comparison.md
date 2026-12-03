@@ -2,7 +2,7 @@
 
 | Tool | Workflow |
 | --- | --- |
-| metal-rocs | Python API, `metalrocs` CLI, and HTTP server for sharded overlay, fixed-pose scoring, and screening on Apple Silicon. It uses RDKit-compatible default shape and color scoring. |
+| metal-rocs | Python API for sharded overlay, fixed-pose scoring (`score` / `score_batch`), and screening on Apple Silicon, plus the `metalrocs` CLI and HTTP server for archive preparation and pose-search screening. It uses RDKit-compatible default shape and color scoring. |
 | [RDKit `rdShapeAlign`](https://www.rdkit.org/docs/source/rdkit.Chem.rdShapeAlign.html) | CPU alignment and fixed-pose scoring for molecular pairs. It provides the reference for metal-rocs score agreement. |
 | [OpenEye FastROCS](https://docs.eyesopen.com/toolkits/python/fastrocstk/) | Commercial GPU toolkit with a shape database API on supported NVIDIA hardware. Check the toolkit's scoring and color force-field settings when comparing results. |
 | [ROSHAMBO](https://github.com/molecularinformatics/roshambo) and [ROSHAMBO2](https://github.com/molecularinformatics/roshambo2) | GPU molecular shape-overlay tools for CUDA. ROSHAMBO2 uses the Grant–Pickup Gaussian shape model. |

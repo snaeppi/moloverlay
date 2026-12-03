@@ -14,7 +14,7 @@ Prepare an archive once so subsequent screens can reuse the packed conformers. L
 ## How to get to it (user POV)
 
 - In a terminal, run `metalrocs prepare INPUT OUTPUT`. Pass `--shard-size N` to a non-existing `OUTPUT` directory for shards, `--group-by _Name` (or a property name) for multi-conformer SDF grouping, `--force-field mills-dean` or a JSON file, `--gaussian exact`, `--shape-only`, `--workers N`, or `--skip-invalid`.
-- In Python, call `ShapeSet.from_sdf`, `ShapeSet.iter_sdf`, `ShapeSet.from_rdkit`, `ShapeSet.iter_rdkit`, or `ShapeSet.from_arrays`, combine same-source sets with `ShapeSet.concat`, and round-trip via `save` and `ShapeSet.load` (`ShapeQuery.load` for `.sq` archives).
+- In Python, call `ShapeSet.from_sdf`, `ShapeSet.iter_sdf`, `ShapeSet.from_rdkit`, `ShapeSet.iter_rdkit`, or `ShapeSet.from_arrays`, combine same-source sets with `ShapeSet.concat`, and round-trip libraries via `ShapeSet.save` and `ShapeSet.load` (and single-conformer queries via `ShapeQuery.save` and `ShapeQuery.load` for `.sq` archives).
 
 ## Driving it with the CLI and Python
 
