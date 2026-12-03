@@ -188,50 +188,79 @@ Probe external desktop and notebook prerequisites cleanly, then keep the service
 
 ```bash
 chx=$(ls -d /Applications/ChimeraX*.app/Contents/MacOS/ChimeraX 2>/dev/null | head -n 1 || command -v chimerax || true)
+jlab=$(command -v jupyter-lab 2>/dev/null || (command -v jupyter >/dev/null && jupyter lab --version >/dev/null 2>&1 && echo "$(command -v jupyter) lab") || true)
+nb_kernel=$("$MR_PY" -c '
+import json, shutil, subprocess, sys
+candidates = []
+jupyter = shutil.which("jupyter")
+if jupyter:
+    try:
+        specs = json.loads(subprocess.check_output([jupyter, "kernelspec", "list", "--json"], text=True, stderr=subprocess.DEVNULL))
+        for name, entry in sorted(specs.get("kernelspecs", {}).items()):
+            spec = entry.get("spec") or {}
+            argv = spec.get("argv") or []
+            if spec.get("language", "").lower() == "python" and argv and argv[0]:
+                candidates.append((name, argv[0]))
+    except Exception:
+        pass
+for label, py in [("python3", shutil.which("python3")), ("verify-venv", sys.executable)]:
+    if py and all(py != existing for _, existing in candidates):
+        candidates.append((label, py))
+for name, py in candidates:
+    try:
+        res = subprocess.run([py, "-c", "import py3Dmol, rdkit"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+        if res.returncode == 0:
+            print(f"{name} ({py})")
+            break
+    except Exception:
+        pass
+' || true)
 {
   command -v pymol >/dev/null && echo "pymol: available ($(command -v pymol))" || echo "pymol: MISSING prerequisite (scripts/metalrocs_viewer.py)"
   [[ -n $chx ]] && echo "chimerax: available ($chx)" || echo "chimerax: MISSING prerequisite (scripts/metalrocs_viewer.py)"
-  "$MR_PY" -c "import py3Dmol" 2>/dev/null && echo "py3Dmol: available" || echo "py3Dmol: MISSING prerequisite (docs/cookbook.md notebook recipe)"
+  [[ -n $jlab ]] && echo "jupyter-lab: available ($jlab)" || echo "jupyter-lab: MISSING prerequisite (docs/cookbook.md notebook recipe)"
+  [[ -n $nb_kernel ]] && echo "py3Dmol+rdkit kernel: available ($nb_kernel)" || echo "py3Dmol+rdkit kernel: MISSING prerequisite (docs/cookbook.md notebook recipe)"
 } | tee "$MR_EVIDENCE/viewer-prereqs.txt"
 
+cp "$MR_REPO/scripts/metalrocs_viewer.py" "$MR_WORK/metalrocs_viewer.py"
 if [[ -n ${chx:-} ]]; then
   cat > "$MR_WORK/chimerax_verify.py" <<'PY'
 import os
-import shlex
+import shutil
 from pathlib import Path
 import numpy as np
 from chimerax.atomic import AtomicStructure
-from chimerax.core.commands import StringArg, run
+from chimerax.core.commands import run
 
-script_path = os.environ["MR_CHX_SCRIPT"]
-query_path = os.environ["MR_CHX_QUERY"]
+os.chdir(os.environ["MR_CHX_WORK"])
 url = os.environ["MR_CHX_URL"]
-cxc_path = os.environ["MR_CHX_CXC"]
-out_png = os.environ["MR_CHX_PNG"]
-out_log = os.environ["MR_CHX_LOG"]
-
-args_str = shlex.join([query_path, "2", url])
-Path(cxc_path).write_text(
-    f"runscript {StringArg.unparse(script_path)} {args_str}\nhide #3 models\nview\n",
+Path("chimerax.cxc").write_text(
+    f"runscript metalrocs_viewer.py query.sdf 2 {url}\nhide #3 models\nview\n",
     encoding="utf-8",
 )
-run(session, f"open {StringArg.unparse(cxc_path)}")
+run(session, "open chimerax.cxc")
 models = session.models.list(type=AtomicStructure)
 names = [m.name for m in models]
 assert names == ["query-diol", "matched-diol", "cyclohexane"], names
 err = float(np.max(np.abs(models[1].atoms.coords - models[0].atoms.coords)))
 assert err < 0.001, err
-run(session, f"save {StringArg.unparse(out_png)} width 640 height 420")
-Path(out_log).write_text(f"models={names}\nmax_coord_err={err:.6f} A\n", encoding="utf-8")
+run(session, "save chimerax-overlay.png width 640 height 420")
+shutil.copy2("chimerax.cxc", os.environ["MR_CHX_CXC"])
+shutil.copy2("chimerax-overlay.png", os.environ["MR_CHX_PNG"])
+Path(os.environ["MR_CHX_LOG"]).write_text(
+    f"models={names}\nmax_coord_err={err:.6f} A\n", encoding="utf-8"
+)
 PY
-  record aligned-chimerax env \
-    MR_CHX_SCRIPT="$MR_REPO/scripts/metalrocs_viewer.py" \
-    MR_CHX_QUERY="$MR_WORK/query.sdf" \
-    MR_CHX_URL="${MR_URL:?}" \
-    MR_CHX_CXC="$MR_EVIDENCE/chimerax.cxc" \
-    MR_CHX_PNG="$MR_EVIDENCE/chimerax-overlay.png" \
-    MR_CHX_LOG="$MR_EVIDENCE/chimerax-readback.txt" \
-    "$chx" --exit "$MR_WORK/chimerax_verify.py"
+  (
+    cd "$MR_WORK"
+    record aligned-chimerax env \
+      MR_CHX_WORK="$MR_WORK" \
+      MR_CHX_URL="${MR_URL:?}" \
+      MR_CHX_CXC="$MR_EVIDENCE/chimerax.cxc" \
+      MR_CHX_PNG="$MR_EVIDENCE/chimerax-overlay.png" \
+      MR_CHX_LOG="$MR_EVIDENCE/chimerax-readback.txt" \
+      "$chx" --exit chimerax_verify.py
+  )
   test -s "$MR_EVIDENCE/chimerax-readback.txt"
   test -s "$MR_EVIDENCE/chimerax-overlay.png"
   cat "$MR_EVIDENCE/chimerax-readback.txt"
@@ -239,18 +268,16 @@ fi
 
 "$MR_PY" -c '
 import shlex, sys
-script, query, url = sys.argv[1:]
+script, query, work, url = sys.argv[1:5]
 print(f"/cmd.run({script!r})")
 print(f"metalrocs_screen {query!r}, 2, {url}")
-q = chr(34)
-quoted_script = f"{q}{script}{q}" if any(c.isspace() for c in script) else script
-runscript_args = shlex.join([query, "2", url])
-print(f"runscript {quoted_script} {runscript_args}")
-' "$MR_REPO/scripts/metalrocs_viewer.py" "$MR_WORK/query.sdf" "${MR_URL:?}"
+print(f"# Start ChimeraX from {shlex.quote(work)}, then run:")
+print(f"runscript metalrocs_viewer.py query.sdf 2 {url}")
+' "$MR_REPO/scripts/metalrocs_viewer.py" "$MR_WORK/query.sdf" "$MR_WORK" "${MR_URL:?}"
 ```
 
 - **PyMOL.** Require the three objects `metalrocs_query`, `metalrocs_hit_001`, and `metalrocs_hit_002`. To automate, put the two commands in `$MR_EVIDENCE/pymol.pml` and run `pymol -ck "$MR_EVIDENCE/pymol.pml"`. Read the query and top hit coordinates with `cmd.get_coords` and compare within `0.001 Å`. Use query sticks and hit spheres so both are visible in the saved PNG. Retain the command file, object and coordinate readback, and image.
-- **ChimeraX.** In a fresh session, require `query-diol` followed by `matched-diol` and `cyclohexane` in hit rank order. Hide the second hit (`#3`) and check the first hit superimposes on the query. Note that the automated verification passes `$MR_WORK/chimerax_verify.py` as a positional file argument with `MR_CHX_*` environment variables (letting ChimeraX quote the script path with `StringArg.unparse` instead of `--script` shell-splitting), generates `$MR_EVIDENCE/chimerax.cxc` using `StringArg.unparse` for the script path and `shlex.join` for arguments, executes the `.cxc` via `open`, checks `session.models.list(type=AtomicStructure)` and `atoms.coords` within `0.001 Å`, and saves `$MR_EVIDENCE/chimerax-overlay.png` plus `$MR_EVIDENCE/chimerax-readback.txt` (`--offscreen` on macOS lacks EGL for `save` PNG capture). The UCSF desktop app requires its own license. [ChimeraX downloads](https://www.rbvi.ucsf.edu/chimerax/download.html)
+- **ChimeraX.** In a fresh session, require `query-diol` followed by `matched-diol` and `cyclohexane` in hit rank order. Hide the second hit (`#3`) and check the first hit superimposes on the query. Note that the automated verification copies `metalrocs_viewer.py` into `$MR_WORK` and launches ChimeraX from `$MR_WORK` using relative basenames (`chimerax_verify.py`, `metalrocs_viewer.py`, `query.sdf`, `chimerax.cxc`, `chimerax-overlay.png`) with `MR_CHX_*` environment variables so paths containing spaces, apostrophes, or double quotes never reach ChimeraX's filename parsers, then copies the retained artifacts to `$MR_EVIDENCE` (`--offscreen` on macOS lacks EGL for `save` PNG capture). The UCSF desktop app requires its own license. [ChimeraX downloads](https://www.rbvi.ucsf.edu/chimerax/download.html)
 - **Notebook.** Copy the retained query and CLI export into a disposable notebook directory as `query.sdf` and `hits.sdf`. Execute the py3Dmol recipe in a kernel with RDKit and py3Dmol. Check that the first record is `matched-diol` and its coordinates match the query within `0.001 Å`. Open the executed notebook in JupyterLab and check that its canvas shows blue query bonds and orange hit atoms. Retain the executed `.ipynb` and browser screenshot. [Notebook recipe](../../../../docs/cookbook.md#view-the-top-hit-in-a-notebook)
 
 ## Gotchas
