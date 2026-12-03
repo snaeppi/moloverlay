@@ -209,9 +209,9 @@ def finish(status):
 def _as_text(data):
     if not data:
         return ""
-    if isinstance(data, bytes):
+    if isinstance(data, (bytes, bytearray)):
         return data.decode("utf-8", errors="replace")
-    return data
+    return data if isinstance(data, str) else str(data)
 
 def log_output(label, stdout, stderr):
     for stream_name, raw in (("stdout", stdout), ("stderr", stderr)):
@@ -228,38 +228,58 @@ if not jupyter:
 ver_cmd = [jupyter, "nbconvert", "--version"]
 try:
     ver = subprocess.run(ver_cmd, capture_output=True, text=True, timeout=10)
+except subprocess.TimeoutExpired as exc:
+    log_lines.append(f"cmd: {shlex.join(ver_cmd)} -> timeout after 10s")
+    log_output("nbconvert --version timeout", exc.stdout, exc.stderr)
+    finish("BLOCKED: jupyter nbconvert check failed (timeout after 10s; see notebook-probe.log)")
 except Exception as exc:
     log_lines.append(f"cmd: {shlex.join(ver_cmd)} -> error: {exc}")
+    log_output("nbconvert --version", getattr(exc, "stdout", None), getattr(exc, "stderr", None))
     finish(f"BLOCKED: jupyter nbconvert check failed ({exc}; see notebook-probe.log)")
 if ver.returncode != 0:
-    detail = (ver.stderr or ver.stdout).strip().splitlines()
+    detail = (_as_text(ver.stderr).strip() or _as_text(ver.stdout).strip()).splitlines()
     msg = detail[-1] if detail else f"exit {ver.returncode}"
     log_lines.append(f"cmd: {shlex.join(ver_cmd)} -> rc={ver.returncode}: {msg}")
     log_output("nbconvert --version", ver.stdout, ver.stderr)
     finish(f"MISSING prerequisite: jupyter nbconvert unavailable ({msg}; see notebook-probe.log)")
-ver_out = (ver.stdout or ver.stderr).strip().splitlines()
+ver_out = (_as_text(ver.stdout).strip() or _as_text(ver.stderr).strip()).splitlines()
 log_lines.append(f"cmd: {shlex.join(ver_cmd)} -> ok ({ver_out[-1] if ver_out else ver.returncode})")
 
 spec_cmd = [jupyter, "kernelspec", "list", "--json"]
+sp = None
 try:
     sp = subprocess.run(spec_cmd, capture_output=True, text=True, timeout=10)
     if sp.returncode != 0:
-        detail = (sp.stderr or sp.stdout).strip().splitlines()
+        detail = (_as_text(sp.stderr).strip() or _as_text(sp.stdout).strip()).splitlines()
         msg = detail[-1] if detail else f"exit {sp.returncode}"
         log_lines.append(f"cmd: {shlex.join(spec_cmd)} -> rc={sp.returncode}: {msg}")
         log_output("kernelspec list", sp.stdout, sp.stderr)
         finish(f"BLOCKED: jupyter kernelspec list failed ({msg}; see notebook-probe.log)")
     specs = json.loads(sp.stdout)
+    kernelspecs = specs.get("kernelspecs") if isinstance(specs, dict) else None
+    if not isinstance(kernelspecs, dict):
+        raise ValueError("missing kernelspecs object")
+    py_kernels = [
+        name for name, entry in sorted(kernelspecs.items())
+        if isinstance(entry, dict)
+        and isinstance(entry.get("spec"), dict)
+        and str(entry["spec"].get("language") or "").lower() == "python"
+    ]
+except subprocess.TimeoutExpired as exc:
+    log_lines.append(f"cmd: {shlex.join(spec_cmd)} -> timeout after 10s")
+    log_output("kernelspec list timeout", exc.stdout, exc.stderr)
+    finish("BLOCKED: jupyter kernelspec list failed (timeout after 10s; see notebook-probe.log)")
 except Exception as exc:
     log_lines.append(f"cmd: {shlex.join(spec_cmd)} -> error: {exc}")
+    if sp is not None:
+        log_output("kernelspec list", sp.stdout, sp.stderr)
+    else:
+        log_output("kernelspec list", getattr(exc, "stdout", None), getattr(exc, "stderr", None))
     finish(f"BLOCKED: jupyter kernelspec list failed ({exc}; see notebook-probe.log)")
 
-py_kernels = [
-    name for name, entry in sorted(specs.get("kernelspecs", {}).items())
-    if (entry.get("spec") or {}).get("language", "").lower() == "python"
-]
 if not py_kernels:
     log_lines.append(f"cmd: {shlex.join(spec_cmd)} -> 0 Python kernelspecs")
+    log_output("kernelspec list", sp.stdout, sp.stderr)
     finish("MISSING prerequisite: no Python kernelspecs registered (see notebook-probe.log)")
 log_lines.append(f"cmd: {shlex.join(spec_cmd)} -> ok ({len(py_kernels)} Python kernelspecs: {py_kernels})")
 
@@ -305,6 +325,7 @@ for name in py_kernels:
         continue
     except Exception as exc:
         log_lines.append(f"cmd: {shlex.join(cmd)} -> error: {exc}")
+        log_output(name, getattr(exc, "stdout", None), getattr(exc, "stderr", None))
         summaries.append(f"{name}: {exc}")
         had_non_import_error = True
         continue
@@ -312,7 +333,7 @@ for name in py_kernels:
         log_lines.append(f"cmd: {shlex.join(cmd)} -> ok")
         finish(f"available ({name})")
     combined = "\n".join(part for part in (res.stderr, res.stdout) if part)
-    detail = (res.stderr or res.stdout).strip().splitlines()
+    detail = (_as_text(res.stderr).strip() or _as_text(res.stdout).strip()).splitlines()
     msg = detail[-1] if detail else f"exit {res.returncode}"
     log_lines.append(f"cmd: {shlex.join(cmd)} -> rc={res.returncode}: {msg}")
     log_output(name, res.stdout, res.stderr)
