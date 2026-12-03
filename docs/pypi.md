@@ -10,7 +10,7 @@ Use an Apple Silicon Mac with macOS 13 or later and Python 3.11 through 3.14.
 python -m pip install 'metal-rocs[rdkit]'
 ```
 
-The `rdkit` extra enables SDF and RDKit molecule input and output. Install `metal-rocs` for NumPy-based workflows that use prepared `.mrocs` files.
+The `rdkit` extra enables SDF and RDKit molecule input and output, and `parquet` adds Parquet score-table export. Install `metal-rocs` for NumPy-based workflows that use prepared `.mrocs` files.
 
 ## Screen a library
 
@@ -22,4 +22,4 @@ metalrocs screen query.sdf library.mrocs --top-k 10 --csv hits.csv \
 	--sdf hits.sdf --source library.sdf.gz
 ```
 
-Use `metalrocs serve --help` to run a resident screening server. In Python, use `ShapeSet` to prepare or load conformers, `overlay` to align them, and `screen` to get ranked hits.
+Use `metalrocs serve --help` to run a single-archive resident or multi-shard screening server. In Python, use `ShapeSet` to prepare or load conformer libraries, `ShapeQuery` to wrap a single conformer or load a saved `.sq` query, `overlay` to align conformers, and `screen` to get ranked hits.

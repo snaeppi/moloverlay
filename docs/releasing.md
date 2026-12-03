@@ -8,7 +8,7 @@ OUT_DIR="$release_dir" ./scripts/build-wheels.sh
 uvx twine check --strict "$release_dir"/*
 ```
 
-The build script produces a source distribution and macOS 13+ arm64 wheels for CPython 3.11 through 3.14. It rebuilds a wheel from the source distribution, checks the installed files and native dependencies, and tests the wheels in clean environments. The package description uses [docs/pypi.md](pypi.md) so it can be read without access to the GitHub repository.
+The build script produces a source distribution and macOS 13+ arm64 wheels for CPython 3.11 through 3.14. It rebuilds a wheel from the source distribution, checks the installed files and native dependencies, and tests the wheels in clean environments (installing `[rdkit]`, so optional Parquet tests skip during wheel verification). The package description uses [docs/pypi.md](pypi.md) so it can be read without access to the GitHub repository.
 
 ## Publish to PyPI
 

@@ -7,8 +7,8 @@ Work is organized into five tracks and executed in stages separated by whether w
 | Track | Focus | Needs quiet GPU? | Main dependencies |
 | --- | --- | --- | --- |
 | [Track A](#track-a-data-format-metadata-and-scoring-metrics) | 16 KB-aligned `.mrocs` + `mmap`, molecule metadata, Tversky & `ScaledColor` | No | Complete; provides schema fields for Track B and Track C `mmap` |
-| [Track B](#track-b-search-algorithms-and-scientific-features) | `ShapeQuery`, color force fields, exclusion volumes, subshape, custom starts, electrostatics | No (baseline perf) | Core features complete; follow-up helpers and optional color-gradient climb |
-| [Track C](#track-c-large-scale-screening-cli-and-fastrocs-server) | Chunked `top_k`, `all_vs_all`, sharded `mmap`, CLI, persistent HTTP server | No | Core features complete; follow-up Track B wiring and scale fixes |
+| [Track B](#track-b-search-algorithms-and-scientific-features) | `ShapeQuery`, color force fields, exclusion volumes, subshape, custom starts, electrostatics | No (baseline perf) | Core features and Stage 1 workflow helpers complete; GPU electrostatic transforms and optional color-gradient climb remain |
+| [Track C](#track-c-large-scale-screening-cli-and-fastrocs-server) | Chunked `top_k`, `all_vs_all`, sharded `mmap`, CLI, persistent HTTP server | No | Complete |
 | [Track D](#track-d-kernel-optimization-and-precision-modes) | Idle-GPU baselines, float32 kernel tuning, function constants, precision decisions, async streaming | **Yes** (timing & tuning) | Runs opportunistically on an idle machine after major kernel changes |
 | [Track E](#track-e-documentation-benchmarks-visuals-and-distribution) | `benchmarks/README.md`, plots, user docs, validation studies, PyPI/conda-forge, CPU CI | Mixed (**Yes** for final timing runs & perf plots; No for validation & packaging) | Advances continuously alongside other tracks |
 
@@ -16,7 +16,7 @@ Work is organized into five tracks and executed in stages separated by whether w
 
 | Stage | Focus | Needs idle GPU? | Main deliverables |
 | --- | --- | --- | --- |
-| [Stage 1](#stage-1-track-b-and-track-c-integration-and-screening-ergonomics) (Complete) | Track B and Track C integration & ergonomics | No | Wire `ShapeQuery`/Track B into `screen`, CLI, and `serve`; multi-conformer SDF grouping; `O(K)` aligned-SDF export; lift chunk clamp & speed up RRF |
+| [Stage 1](#stage-1-track-b-and-track-c-integration-and-screening-ergonomics) (Complete) | Track B and Track C integration & ergonomics | No | Wire `ShapeQuery`/Track B into `screen`, CLI, and `serve`; multi-conformer SDF grouping; `O(K log K)` aligned-SDF export; lift chunk clamp & speed up RRF |
 | [Stage 2](#stage-2-scientific-validation-kernel-prototypes-and-benchmark-tooling) | Scientific validation, new kernels & plot tooling | No | LIT-PCBA, Mills-Dean/exclusions/consensus/ESP ablations; correctness-tested kernel refactors & optional color-gradient climb; extended benchmark/plot scripts |
 | [Stage 3](#stage-3-idle-gpu-performance-audit-kernel-tuning-and-final-plots) | Idle-GPU perf audit, tuning & final docs plots | **Yes** | Post-Track B regression check, A/B tune function constants & exclusion lane split, `serve.py` scaling runs, clean headline reports & regenerated SVGs |
 | [Stage 4](#stage-4-packaging-hardening-pypi-conda-forge-and-cpu-ci) | Packaging portability, PyPI, conda-forge & CPU CI | No | Replace `#embed` via CMake, CPU-only GitHub Actions CI, publish wheels/sdist to PyPI, update repo install docs, submit conda-forge feedstock |
@@ -30,7 +30,7 @@ Work is organized into five tracks and executed in stages separated by whether w
 - [x] Expose Track B options in `metalrocs` (`prepare` `--force-field`, `--gaussian`, `--group-by`; `screen` `.sq` query loading, automatic matching of database `force_field`/`gaussian` for SDF/CXSMILES queries, `--starts`, `--clash-weight`, `--w-shape`/`--w-color`, `--rrf-k`, iteration limits) and `serve` (multi-shard libraries, Track B query parameters, threaded HTTP handling with a GPU lock so `/health` does not block).
 - [x] Add multi-conformer SDF grouping (`group_by="_Name"` or an SD property) in `ShapeSet.from_sdf`, `ShapeSet.iter_sdf`, and `metalrocs prepare` so `from_sdf` and single-archive `prepare` keep all matching records under one `mol_index` while streaming `iter_sdf` and `prepare --shard-size` coalesce consecutive matching records under one `mol_index` within the same shard and reject nonconsecutive repeated keys.
 - [x] Add RDKit-boundary workflow helpers: `ShapeQuery.with_receptor`, an RDKit partial-charge wrapper for `electrostatic_score`, and public `ColorForceField` JSON serialization.
-- [x] Remove large-library CPU/dispatch bottlenecks: lift the 65,536-pair `_PAIR_BUDGET` clamp in `screen`, use `np.argpartition` in `_rank_scores` and `knn`, double-buffer `all_vs_all`, replace the linear `--source` scan on aligned-SDF export with an `O(K)` byte-offset index, and accelerate exact RRF beyond per-row Python/SQLite inserts.
+- [x] Remove large-library CPU/dispatch bottlenecks: lift the 65,536-pair `_PAIR_BUDGET` clamp in `screen`, use `np.argpartition` in `_rank_scores`, `_rank_rrf`, and `knn`, double-buffer `all_vs_all`, replace the linear `--source` scan on aligned-SDF export by looking up the selected hits in an embedded per-conformer byte-offset index and sorting those hits by source offset in `O(K log K)` (`1` seek per hit up to 64 KiB, `2` seeks when stream-verifying larger spans) for indexed binary `.mrocs` archives backed by regular uncompressed inputs (falling back to scanning span-less archives, `.npz`, compressed streams, or FIFOs), and accelerate exact RRF with spooled binary merges instead of per-row Python/SQLite inserts.
 
 ### Stage 2: Scientific validation, kernel prototypes, and benchmark tooling
 
@@ -67,7 +67,7 @@ Work is organized into five tracks and executed in stages separated by whether w
 
 ## Completed milestones
 
-Items 1 to 7 are complete on `main` (`PR #1` to `PR #9`, `PR #13` to `PR #15`).
+Items 1 to 7 are the pre-track milestones complete on `main` (`PR #1` to `PR #9`, `PR #13` to `PR #15`); later completed work through Stage 1 (`PR #24` to `PR #26`) is checked below in Tracks A through E.
 
 1. **Setup slice** (`PR #1`): shape-only Metal overlay, RDKit parity tests, and the initial benchmark harness against RDKit.
 2. **Color features and TanimotoCombo** (`PR #2`): five pharmacophore feature families matching RDKit `PubChemShape.cpp` defaults and color Tanimoto scoring at the best shape pose (`opt_param = 1.0`; joint `opt_param` search completed in item 7).
@@ -92,7 +92,7 @@ Items 1 to 7 are complete on `main` (`PR #1` to `PR #9`, `PR #13` to `PR #15`).
 
 Extend the `ShapeSet` storage format and scoring surface so large persisted databases are self-contained, zero-copy capable on Apple Silicon, and ready for richer color models.
 
-- [x] **Versioned, 16 KB-aligned `.mrocs` files.** Save aligned arrays, load read-only mapped host views, and read legacy `.npz` archives. The directory reserves section IDs for color force-field descriptors and per-atom and per-feature weights and radii. [ShapeSet file format](design.md#shapeset-file-format)
+- [x] **Versioned, 16 KB-aligned `.mrocs` files.** Save aligned arrays, load read-only mapped host views, and read legacy `.npz` archives. The directory implements sections `11`, `12`, and `14` through `18` (plus skippable sections `0x80000001`, `0x80000010`, `0x80000011`, and `0x80000013`), reserving section `13` for atom radii. [ShapeSet file format](design.md#shapeset-file-format)
 - [x] **Molecule metadata in `ShapeSet`.** Save optional names and identifiers in `molecule_names`, keyed by `mol_index`, and retain them when selecting or reindexing conformers.
 - [x] **Extended metrics and SDF export.** Expose `color_overlap`, the shape, color, and combo variants of RefTversky and FitTversky, ScaledColor, and weighted Tanimoto combos on both score result types. Export aligned conformers and score properties with `write_aligned_sdf`.
 
@@ -106,7 +106,7 @@ Expand from RDKit `rdShapeAlign` parity to a full ROCS feature set. Implement ea
 - [x] **Custom and fragment starts.** Refine the input pose or user-supplied transforms. Seed additional starts at query atoms, features, or ring centers.
 - [x] **Exact Gaussian mode.** `gaussian="exact"` uses the full-range exponential for shape and color. The default uses the RDKit-compatible PubChem approximation and cutoff.
 - [x] **3D electrostatic rescoring.** `electrostatic_score` computes the signed ESP-Sim Gaussian Tanimoto for fixed poses using supplied partial charges.
-- [x] **Workflow helpers (Stage 1).** Add `ShapeQuery.with_receptor` for pocket extraction at the RDKit boundary, `electrostatic_score_rdkit` for partial-charge assignment and rescoring, and public JSON serialization on `ColorForceField`.
+- [x] **Workflow helpers (Stage 1).** `ShapeQuery.with_receptor` extracts pocket exclusions at the RDKit boundary, `electrostatic_score_rdkit` computes or reads partial charges and rescores aligned poses, and `ColorForceField` exposes public JSON serialization.
 - [ ] **GPU-side electrostatic pose transforms (Stage 2).** Move per-fit coordinate transforms into `esp_score`.
 - [ ] **Joint shape and color gradient climb (Stage 2).** Add an opt-in search mode that includes the analytic color Gaussian gradient inside the line search, beyond RDKit's shape-gradient-only climb.
 
@@ -120,10 +120,10 @@ Turn `metal-rocs` into a practical end-to-end virtual screening engine that take
 - [x] **All-vs-all and k-NN 3D similarity.** `all_vs_all` streams directed conformer similarity blocks, and `knn` streams the best neighbors per conformer. Both omit transforms.
 - [x] **Zero-copy `mmap` and sharded out-of-core libraries.** Bind the aligned atom, feature, and offset sections as Metal buffers when supported. Sharded screening overlaps submission and result collection using the same pipeline as `overlay_shards`.
 - [x] **CLI (`metalrocs`).** `prepare` converts 3D SDF and CXSMILES inputs into archives. `screen` writes CSV or Parquet score tables and aligned SDF hits.
-- [x] **Persistent HTTP server (`metalrocs serve`).** Keep one prepared library resident for local or LAN queries. View aligned hits in Jupyter with the cookbook recipe. Viewer macros and latency measurements are tracked in Track E. [Screening guide](screening.md)
-- [x] **Track B integration in `screen`, CLI, and `serve` (Stage 1).** Support `ShapeQuery`, `starts`, `clash_weight`, `max_preiters`, `max_postiters`, and `clash_overlap` in `screen` and `_submit_overlay_range`; add `--force-field`, `--gaussian`, `.sq` queries, auto-matched query preparation, and Track B search flags to `metalrocs`; add sharded serving, Track B query parameters, and non-blocking `/health` (`ThreadingHTTPServer` with a GPU lock) to `metalrocs serve`.
-- [x] **Multi-conformer SDF grouping (Stage 1).** Support `group_by` (`_Name` or an SD property) in `ShapeSet.from_sdf`, `ShapeSet.iter_sdf`, and `metalrocs prepare` so full loads keep all matching records under one `mol_index` and streaming shard preparation keeps consecutive matching records under one `mol_index` and within the same shard.
-- [x] **Large-library screening and export scalability (Stage 1).** Lift the 65,536-pair `_PAIR_BUDGET` clamp in `screen`, switch full `argsort` to `argpartition` in `_rank_scores` and `knn`, double-buffer `all_vs_all`, speed up exact RRF beyond per-row Python/SQLite inserts, and add an `O(K)` byte-offset index for `--source` aligned-SDF export.
+- [x] **HTTP server (`metalrocs serve`).** Serve one resident library in memory or multiple shards on disk for local or LAN queries. Desktop viewer macros (`scripts/metalrocs_viewer.py` for PyMOL and ChimeraX) and the Jupyter notebook recipe are complete in Track E; latency measurements are tracked in Stage 3. [Screening guide](screening.md)
+- [x] **Track B integration in `screen`, CLI, and `serve` (Stage 1).** `screen` and `_submit_overlay_range` support `ShapeQuery`, `starts`, `clash_weight`, `max_preiters`, `max_postiters`, and `clash_overlap`; `metalrocs` supports `--force-field`, `--gaussian`, `.sq` queries, auto-matched query preparation, and Track B search flags; `metalrocs serve` supports multi-shard serving, Track B query parameters, and non-blocking `/health` (`ThreadingHTTPServer` with a GPU lock).
+- [x] **Multi-conformer SDF grouping (Stage 1).** `ShapeSet.from_sdf`, `ShapeSet.iter_sdf`, and `metalrocs prepare` support `group_by` (`_Name` or an SD property): full loads keep all matching records under one `mol_index`, while streaming `iter_sdf` and `prepare --shard-size` coalesce consecutive matching records under one `mol_index` within the same shard and reject nonconsecutive repeated keys.
+- [x] **Large-library screening and export scalability (Stage 1).** `screen` lifts the 65,536-pair clamp via `_DEFAULT_CHUNK_SIZE`, `_rank_scores`, `_rank_rrf`, and `knn` use `np.argpartition`, `all_vs_all` shares double-buffered GPU submission, exact RRF uses spooled binary merges instead of SQLite inserts, and `--source` aligned-SDF export looks up selected hits in an embedded per-conformer byte-offset index and sorts those hits by source offset in `O(K log K)` (`1` seek per hit up to 64 KiB, `2` seeks when stream-verifying larger spans) for indexed binary `.mrocs` archives backed by regular uncompressed inputs.
 
 ## Track D: Kernel optimization and precision modes
 
@@ -180,5 +180,5 @@ Make `metal-rocs` easy to understand, verify, reproduce, and install.
 
 - **No conformer generation.** Porting RDKit `ETKDGv3` and force-field minimization is an order of magnitude larger than `metal-rocs` and would turn a focused FastROCS engine into a general cheminformatics library. Conformer generation stays offline (RDKit, OMEGA, or external tools) and feeds `metal-rocs` via `ShapeSet.save` and `ShapeSet.load`.
 - **RDKit stays at the Python boundary.** The C++ extension (`_core.mm`) never links `libRDKit*.dylib`, keeping wheels portable across RDKit versions and Python environments.
-- **Minimal core dependencies.** Core installation requires only `numpy`. RDKit, CLI/server dependencies, plotting, and 3D visualization helpers stay optional extras.
-- **No M5/M6 tensor-core rewrite for Gaussian overlay.** Metal 4 Neural Accelerators target dense matrix multiplication tiles, which fit `K = 3` nonlinear `exp(-gamma * d^2)` pair loops with a 4.5 Å cutoff and sequential line searches poorly. Future Apple Silicon gains come from regular SIMD ALU throughput, occupancy, and `half2` packing.
+- **Minimal core dependencies.** Core installation requires only `numpy`. RDKit and Parquet (`pyarrow`) stay optional extras; plotting and notebook 3D visualization stay outside core package dependencies.
+- **No M5/M6 tensor-core rewrite for Gaussian overlay.** Metal 4 Neural Accelerators target dense matrix multiplication tiles, which fit `K = 3` nonlinear `exp(-gamma * d^2)` pair loops with a 4.5 Å cutoff and sequential line searches poorly. Future Apple Silicon gains come from regular `float32` SIMD ALU throughput and occupancy.

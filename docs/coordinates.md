@@ -12,9 +12,9 @@ For a column vector `p`, apply `R @ p + t`. For a NumPy array with one point per
 aligned_xyz = input_xyz @ T[:3, :3].T + T[:3, 3]
 ```
 
-Use `scores.transform[k]` for database row `k` from `overlay`. Use `scores.transform[q, k]` for row `k` and query `q` from `overlay_batch`. `score` and `score_batch` return identity transforms for fixed input poses. All four functions return `None` for the transform when you set `scores_only=True`.
+Use `scores.transform[k]` for database row `k` from `overlay`. Use `scores.transform[q, k]` for row `k` and query `q` from `overlay_batch` or `overlay_shards`, and `hit.transform` from `screen(..., transforms=True)`. `score` and `score_batch` return identity transforms for fixed input poses. Those functions return `None` for transforms when you set `scores_only=True` (`transforms=False` in `screen`).
 
-`initial_poses` accepts matrices in the same fit-to-query direction. `starts="current"` starts at the identity. Enter `ShapeQuery` feature positions and receptor exclusion centers in the query's input coordinate system.
+`initial_poses`, `electrostatic_score`, and `electrostatic_score_rdkit` accept matrices in the same fit-to-query direction. `starts="current"` starts at the identity. Enter `ShapeQuery` feature positions, exclusion centers, and the receptor molecule passed to `ShapeQuery.with_receptor` in the query's input coordinate system.
 
 ## What `ShapeSet.frame` represents
 

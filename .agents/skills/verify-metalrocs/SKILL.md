@@ -1,6 +1,6 @@
 ---
 name: verify-metalrocs
-description: Verify the MetalROCS Python API, screening CLI, or resident HTTP service on real Apple Silicon. Use for changes to library preparation, hit ranking, pose scoring, alignment, or SDF export and viewer integration.
+description: Verify the MetalROCS Python API, screening CLI, or HTTP service on real Apple Silicon. Use for changes to library preparation, hit ranking, pose scoring, alignment, custom ShapeQuery/ColorForceField/electrostatics workflows, or SDF export and viewer integration.
 ---
 
 # Verify MetalROCS
@@ -22,17 +22,45 @@ MR_TMP=${TMPDIR:-/tmp}
 MR_WORK=$(mktemp -d "${MR_TMP%/}/metalrocs-verify.XXXXXXXX")
 MR_PY="$MR_WORK/venv/bin/python"
 MR_CLI="$MR_WORK/venv/bin/metalrocs"
+unset MR_SERVER_PID MR_FIFO_PID MR_URL MR_CHX_STAGE MR_CHX_STAGE_OWNER
+
+stop_child() {
+  local pid=$1 result=0 waited=0
+  if jobs -p | grep -Fx "$pid" >/dev/null; then
+    kill -TERM "$pid" 2>/dev/null || true
+    kill -CONT "$pid" 2>/dev/null || true
+  fi
+  while jobs -p | grep -Fx "$pid" >/dev/null; do
+    waited=1
+    result=0
+    wait "$pid" 2>/dev/null || result=$?
+    if jobs -ps | grep -Fx "$pid" >/dev/null; then
+      kill -TERM "$pid" 2>/dev/null || true
+      kill -CONT "$pid" 2>/dev/null || true
+      sleep 0.05
+    fi
+  done
+  if (( ! waited )); then
+    wait "$pid" 2>/dev/null || result=$?
+  fi
+  return "$result"
+}
 
 cleanup() {
   local result=0
   if [[ -n ${MR_SERVER_PID:-} ]]; then
-    if jobs -pr | grep -Fx "$MR_SERVER_PID" >/dev/null; then
-      kill "$MR_SERVER_PID" 2>/dev/null || true
-    fi
-    wait "$MR_SERVER_PID" 2>/dev/null || result=$?
+    stop_child "$MR_SERVER_PID" || result=$?
     printf '%s\n' "$result" > "$MR_EVIDENCE/serve.exit"
     unset MR_SERVER_PID
   fi
+  if [[ -n ${MR_FIFO_PID:-} ]]; then
+    stop_child "$MR_FIFO_PID" || true
+    unset MR_FIFO_PID
+  fi
+  if [[ -n ${MR_CHX_STAGE:-} && ${MR_CHX_STAGE_OWNER:-} == "$MR_WORK" && ! -L $MR_CHX_STAGE && -f $MR_CHX_STAGE/.metalrocs-verify-stage ]]; then
+    rm -rf -- "$MR_CHX_STAGE"
+  fi
+  unset MR_CHX_STAGE MR_CHX_STAGE_OWNER
   rm -rf -- "$MR_WORK"
 }
 trap cleanup EXIT
@@ -100,11 +128,11 @@ cat "$MR_EVIDENCE/doctor.stdout"
 
 ## Drive
 
-Run the matching recipe from the [feature map](features/README.md). `record` gives each short-lived command its own macOS PTY and preserves the raw stdout and stderr separately for machine-readable output. Use distinct labels when capturing multiple invocations. The long-lived `serve` command runs directly as a child of the same shell.
+Run the matching recipe from the [feature map](features/README.md). `record` gives each short-lived command its own macOS PTY and preserves the raw stdout and stderr separately for machine-readable output. Use distinct labels when capturing multiple invocations. The long-lived `serve` command runs directly as a child of the same shell. When a journey starts more than one server instance in one shell, stop the earlier server (`stop_child "$MR_SERVER_PID" || true`, confirm its port stops responding, and unset `MR_SERVER_PID`) before starting the next with a distinct `serve.*.stderr` log file.
 
 ## Evidence
 
-Use the printed `.audit/verify-metalrocs/run.XXXXXXXX/` path. Each recorded command writes `.command`, `.stdout`, `.stderr`, and `.exit`. Include the relevant feature ID and entry point in the handoff. Keep the original fixtures and the CSV, Parquet, SDF, or HTTP response used to check the outcome. Reopen generated archives with the public `ShapeSet.load` API and parse exported SDF coordinates and score properties with RDKit. For viewer journeys, save the command log and a screenshot with the query and hit objects visible.
+Use the printed `.audit/verify-metalrocs/run.XXXXXXXX/` path. Each recorded command writes `.command`, `.stdout`, `.stderr`, and `.exit`. Include the relevant feature ID and entry point in the handoff. Keep the original fixtures and the CSV, Parquet, SDF, or HTTP response used to check the outcome. Reopen generated archives with `ShapeSet.load` for `.mrocs`/`.npz` libraries (using `mmap=False` for legacy `.npz`) and `ShapeQuery.load` for `.sq` query archives, and parse exported SDF coordinates and score properties with RDKit. For viewer journeys, probe desktop/notebook prerequisites explicitly; when available, save the command log and a screenshot with the query and hit objects visible, and otherwise record the missing application as a blocked prerequisite.
 
 Drive public entry points against the real Metal backend. Use mocks only at an existing external production boundary. If a journey uses a dry-run or test mode, check the affected files, requests, or other side effects explicitly. Record unmet preconditions and their attempted commands as failed journeys.
 
@@ -113,11 +141,19 @@ Drive public entry points against the real Metal backend. Use mocks only at an e
 The exit trap runs on success or failure. To confirm teardown before leaving the shell, run the following and check the journey's evidence files in the printed directory. For HTTP, the owned server must have exited and its port must stop responding.
 
 ```bash
+MR_CLEANUP_CHX_STAGE=${MR_CHX_STAGE:-}
 cleanup
 test ! -e "$MR_WORK"
+if [[ -n $MR_CLEANUP_CHX_STAGE ]]; then
+  test ! -e "$MR_CLEANUP_CHX_STAGE"
+  test ! -L "$MR_CLEANUP_CHX_STAGE"
+fi
+test -z "${MR_CHX_STAGE:-}"
+test -z "${MR_CHX_STAGE_OWNER:-}"
 test -s "$MR_EVIDENCE/revision.txt"
 test -s "$MR_EVIDENCE/doctor.stdout"
 printf 'Evidence retained in %s\n' "$MR_EVIDENCE"
+unset MR_CLEANUP_CHX_STAGE
 trap - EXIT INT TERM
 ```
 

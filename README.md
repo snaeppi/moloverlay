@@ -10,13 +10,13 @@ The blue query is crystallographic benzamidine. The orange probe is a 4-ethoxy a
 
 ## Install
 
-On Apple Silicon with macOS 13 or later and Python 3.11 or later, install from source in a virtual environment. The build uses Git and the Xcode command line tools.
+On Apple Silicon with macOS 13 or later and Python 3.11 or later, install from source in a virtual environment. The build uses Git and the Xcode command line tools (Clang 19+ / Xcode 16.3+ for `#embed`).
 
 ```sh
 python -m pip install "metal-rocs[rdkit] @ git+https://github.com/snaeppi/metal-rocs.git"
 ```
 
-The `rdkit` extra enables SDF and RDKit molecule I/O. Omit `[rdkit]` if you already have prepared `.mrocs` inputs. [Getting started](docs/getting-started.md)
+The `rdkit` extra enables SDF and RDKit molecule I/O, and the optional `parquet` extra enables Parquet score tables. Omit extras if you only use NumPy and prepared `.mrocs` inputs. [Getting started](docs/getting-started.md)
 
 ## API at a glance
 
@@ -24,14 +24,17 @@ The `rdkit` extra enables SDF and RDKit molecule I/O. Omit `[rdkit]` if you alre
 | --- | --- |
 | `ShapeSet.from_rdkit`, `ShapeSet.from_sdf`, `ShapeSet.from_arrays` | Prepare 3D conformers once |
 | `ShapeSet.save`, `ShapeSet.load` | Reuse prepared libraries from disk |
-| `ColorForceField` | Set color types, SMARTS, radii, and interactions |
-| `ShapeQuery` | Combine aligned ligands, edit pharmacophores, and score receptor clashes |
-| `electrostatic_score`, `electrostatic_score_rdkit` | Rescore aligned poses from atomic partial charges |
+| `ColorForceField` | Set color types, SMARTS, radii, interactions, and JSON I/O |
+| `ShapeQuery` | Combine aligned ligands, edit pharmacophores, and extract/score receptor exclusions |
+| `electrostatic_score`, `electrostatic_score_rdkit` | Rescore aligned poses using supplied, Gasteiger, or MMFF94 partial charges |
 | `overlay`, `overlay_batch` | Align each conformer to one or more queries |
 | `score`, `score_batch` | Score existing poses in a common coordinate system |
 | `overlay_shards` | Load and score a library one archive at a time |
+| `screen` | Rank a resident or sharded library with max, mean, or RRF fusion |
+| `all_vs_all`, `knn` | Stream directed conformer similarity matrices or top-k neighbors |
 | `Scores.best_per_molecule` | Keep the highest-scoring conformer for each molecule |
 | `apply_transform`, `write_aligned_sdf` | Apply an alignment or export selected poses with scores |
+| `device_name` | Inspect the active Apple Silicon GPU name |
 
 For a query `ShapeSet` with one conformer and a sequence of 3D RDKit molecules in `molecules`, apply the top-ranked conformer's transform to a copy of its source molecule.
 
