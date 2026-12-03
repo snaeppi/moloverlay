@@ -190,27 +190,55 @@ Probe external desktop and notebook prerequisites cleanly, then keep the service
 chx=$(ls -d /Applications/ChimeraX*.app/Contents/MacOS/ChimeraX 2>/dev/null | head -n 1 || command -v chimerax || true)
 jlab=$(command -v jupyter-lab 2>/dev/null || (command -v jupyter >/dev/null && jupyter lab --version >/dev/null 2>&1 && echo "$(command -v jupyter) lab") || true)
 nb_kernel=$("$MR_PY" -c '
-import json, shutil, subprocess
+import json, shutil, subprocess, sys
+from pathlib import Path
 jupyter = shutil.which("jupyter")
 if not jupyter:
     raise SystemExit(0)
 try:
+    if subprocess.run([jupyter, "nbconvert", "--version"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10).returncode != 0:
+        raise SystemExit(0)
     specs = json.loads(subprocess.check_output([jupyter, "kernelspec", "list", "--json"], text=True, stderr=subprocess.DEVNULL))
 except Exception:
     raise SystemExit(0)
+probe = Path(sys.argv[1]) / "probe-kernel.ipynb"
+probe.write_text(
+    json.dumps({
+        "cells": [{
+            "cell_type": "code",
+            "execution_count": None,
+            "metadata": {},
+            "outputs": [],
+            "source": ["import py3Dmol, rdkit\n"],
+        }],
+        "metadata": {},
+        "nbformat": 4,
+        "nbformat_minor": 5,
+    }),
+    encoding="utf-8",
+)
 for name, entry in sorted(specs.get("kernelspecs", {}).items()):
     spec = entry.get("spec") or {}
-    argv = spec.get("argv") or []
-    if spec.get("language", "").lower() != "python" or not argv or not argv[0]:
+    if spec.get("language", "").lower() != "python":
         continue
     try:
-        res = subprocess.run([argv[0], "-c", "import py3Dmol, rdkit"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+        res = subprocess.run(
+            [
+                jupyter, "nbconvert", "--to", "notebook", "--execute",
+                f"--ExecutePreprocessor.kernel_name={name}",
+                "--ExecutePreprocessor.timeout=15",
+                "--stdout", str(probe),
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=30,
+        )
         if res.returncode == 0:
-            print(f"{name} ({argv[0]})")
+            print(name)
             break
     except Exception:
         pass
-' || true)
+' "$MR_WORK" || true)
 {
   command -v pymol >/dev/null && echo "pymol: available ($(command -v pymol))" || echo "pymol: MISSING prerequisite (scripts/metalrocs_viewer.py)"
   [[ -n $chx ]] && echo "chimerax: available ($chx)" || echo "chimerax: MISSING prerequisite (scripts/metalrocs_viewer.py)"
