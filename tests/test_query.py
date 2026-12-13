@@ -348,3 +348,75 @@ def test_with_receptor_filters_by_cutoff_handles_metals_and_validates(tmp_path):
         checked = target_query.with_receptor(shifted_all_rec.GetMol())
         assert checked.exclusions is not None
         np.testing.assert_allclose(checked.exclusions[:, :3], boundary_pts, rtol=0.0, atol=0.0)
+
+
+@pytest.mark.parametrize("gaussian", ["pubchem", "exact"])
+@pytest.mark.parametrize("n_exclusions", [1, 2, 7, 65])
+def test_exclusion_lane_splitting_and_specialization_match_oracle(gaussian, n_exclusions):
+    from metalrocs import ColorForceField
+    from metalrocs._color import KAPPA, P
+
+    rng = np.random.default_rng(314 + n_exclusions)
+    q_coords = rng.normal(scale=1.5, size=(12, 3))
+    q_radii = rng.uniform(1.4, 1.8, size=12)
+    f_coords = q_coords[:10] + rng.normal(scale=0.15, size=(10, 3))
+    f_radii = q_radii[:10]
+    excl_coords = q_coords[0] + rng.normal(scale=1.2, size=(n_exclusions, 3))
+    excl_radii = rng.uniform(1.3, 1.8, size=n_exclusions)
+    excl_weights = rng.uniform(0.3, 1.5, size=n_exclusions)
+
+    ff = ColorForceField.mills_dean()
+    q_feat_coords = q_coords[:4]
+    f_feat_coords = f_coords[:4]
+    feat_types = [1, 2, 3, 6]
+
+    q_shape = ShapeSet.from_arrays(
+        q_coords, q_radii, atom_weights=rng.uniform(0.5, 1.5, size=12),
+        feature_coords=q_feat_coords, feature_types=feat_types,
+        feature_weights=[1.0, 0.8, 1.2, 0.5], force_field=ff, gaussian=gaussian,
+    )
+    f_shape = ShapeSet.from_arrays(
+        f_coords, f_radii, atom_weights=rng.uniform(0.5, 1.5, size=10),
+        feature_coords=f_feat_coords, feature_types=feat_types,
+        force_field=ff, gaussian=gaussian,
+    )
+    query = ShapeQuery(q_shape).with_exclusions(excl_coords, excl_radii, weights=excl_weights)
+
+    def pair_overlap_f64(a_xyz, a_r, a_w, b_xyz, b_r, b_w):
+        aa = KAPPA / np.square(a_r)[:, None]
+        ab = KAPPA / np.square(b_r)[None, :]
+        d2 = np.square(a_xyz[:, None, :] - b_xyz[None, :, :]).sum(axis=-1)
+        s = aa + ab
+        g = aa * ab / s
+        if gaussian == "exact":
+            e = np.exp(-g * d2)
+        else:
+            e = np.where(d2 < 4.5**2, (1.0 - g * d2 / 1024.0) ** 1024, 0.0)
+        return float((a_w[:, None] * b_w[None, :] * (P**2) * (np.pi / s) ** 1.5 * e).sum())
+
+    fixed = score(query, f_shape)
+    expected_clash = pair_overlap_f64(
+        f_coords, f_radii, f_shape.atom_weights.astype(np.float64),
+        excl_coords, excl_radii, excl_weights,
+    )
+    expected_ov = pair_overlap_f64(
+        f_coords, f_radii, f_shape.atom_weights.astype(np.float64),
+        q_coords, q_radii, q_shape.atom_weights.astype(np.float64),
+    )
+    np.testing.assert_allclose(fixed.clash_overlap[0], expected_clash, rtol=2e-5)
+    np.testing.assert_allclose(fixed.overlap[0], expected_ov, rtol=2e-5)
+
+    res = overlay(query, f_shape, starts="current", opt_param=0.5, clash_weight=0.75)
+    tf = res.transform[0].astype(np.float64)
+    moved_f = f_coords @ tf[:3, :3].T + tf[:3, 3]
+    moved_clash = pair_overlap_f64(
+        moved_f, f_radii, f_shape.atom_weights.astype(np.float64),
+        excl_coords, excl_radii, excl_weights,
+    )
+    moved_ov = pair_overlap_f64(
+        moved_f, f_radii, f_shape.atom_weights.astype(np.float64),
+        q_coords, q_radii, q_shape.atom_weights.astype(np.float64),
+    )
+    np.testing.assert_allclose(res.clash_overlap[0], moved_clash, rtol=2e-5)
+    np.testing.assert_allclose(res.overlap[0], moved_ov, rtol=2e-5)
+    assert (moved_ov - 0.75 * moved_clash) >= (expected_ov - 0.75 * expected_clash) - 1e-3

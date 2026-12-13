@@ -15,9 +15,11 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -32,22 +34,18 @@ const char kKernelSource[] = {
     , 0};
 
 constexpr NSUInteger kSimdWidth = 32;
-
-struct Gpu {
-  id<MTLDevice> device;
-  id<MTLCommandQueue> queue;
-  id<MTLComputePipelineState> self_overlap;
-  id<MTLComputePipelineState> self_color;
-  id<MTLComputePipelineState> score_pair;
-  id<MTLComputePipelineState> overlay;
-  id<MTLComputePipelineState> esp_self;
-  id<MTLComputePipelineState> esp_score;
-};
+constexpr uint32_t kSpecExact = 1u << 0;
+constexpr uint32_t kSpecWeightedAtoms = 1u << 1;
+constexpr uint32_t kSpecHasExclusions = 1u << 2;
+constexpr uint32_t kSpecHasClashPenalty = 1u << 3;
+constexpr uint32_t kSpecCustomColor = 1u << 4;
 
 id<MTLComputePipelineState> pipeline(id<MTLDevice> device, id<MTLLibrary> library,
                                      NSString *name) {
   NSError *error = nil;
   id<MTLFunction> function = [library newFunctionWithName:name];
+  if (!function)
+    throw std::runtime_error(std::string("missing Metal function: ") + name.UTF8String);
   id<MTLComputePipelineState> state = [device newComputePipelineStateWithFunction:function
                                                                             error:&error];
   if (!state)
@@ -56,30 +54,91 @@ id<MTLComputePipelineState> pipeline(id<MTLDevice> device, id<MTLLibrary> librar
   return state;
 }
 
-Gpu make_gpu() {
-  Gpu gpu;
-  gpu.device = MTLCreateSystemDefaultDevice();
-  if (!gpu.device) throw std::runtime_error("no Metal device");
-  gpu.queue = [gpu.device newCommandQueue];
-  NSError *error = nil;
-  id<MTLLibrary> library = [gpu.device newLibraryWithSource:@(kKernelSource)
-                                                    options:nil
+id<MTLComputePipelineState> specialized_pipeline(id<MTLDevice> device, id<MTLLibrary> library,
+                                                 NSString *name, uint32_t key) {
+  @autoreleasepool {
+    MTLFunctionConstantValues *values = [MTLFunctionConstantValues new];
+    bool exact = (key & kSpecExact) != 0u;
+    bool weighted = (key & kSpecWeightedAtoms) != 0u;
+    bool has_exclusions = (key & kSpecHasExclusions) != 0u;
+    bool has_clash_penalty = (key & kSpecHasClashPenalty) != 0u;
+    bool custom_color = (key & kSpecCustomColor) != 0u;
+    [values setConstantValue:&exact type:MTLDataTypeBool atIndex:0];
+    [values setConstantValue:&weighted type:MTLDataTypeBool atIndex:1];
+    [values setConstantValue:&has_exclusions type:MTLDataTypeBool atIndex:2];
+    [values setConstantValue:&has_clash_penalty type:MTLDataTypeBool atIndex:3];
+    [values setConstantValue:&custom_color type:MTLDataTypeBool atIndex:4];
+    NSError *error = nil;
+    id<MTLFunction> function = [library newFunctionWithName:name
+                                             constantValues:values
                                                       error:&error];
-  if (!library)
+    if (!function)
+      throw std::runtime_error(std::string("function specialization failed: ") +
+                               error.localizedDescription.UTF8String);
+    id<MTLComputePipelineState> state = [device newComputePipelineStateWithFunction:function
+                                                                              error:&error];
+    if (!state)
+      throw std::runtime_error(std::string("pipeline failed: ") +
+                               error.localizedDescription.UTF8String);
+    return state;
+  }
+}
+
+struct Gpu {
+  id<MTLDevice> device;
+  id<MTLCommandQueue> queue;
+  id<MTLLibrary> library;
+  id<MTLComputePipelineState> self_overlap;
+  id<MTLComputePipelineState> self_color;
+  id<MTLComputePipelineState> esp_self;
+  id<MTLComputePipelineState> esp_score;
+  std::mutex pipeline_mutex;
+  std::unordered_map<uint32_t, id<MTLComputePipelineState>> score_pipelines;
+  std::unordered_map<uint32_t, id<MTLComputePipelineState>> overlay_pipelines;
+
+  id<MTLComputePipelineState> score_pipeline(uint32_t key) {
+    std::lock_guard<std::mutex> lock(pipeline_mutex);
+    auto it = score_pipelines.find(key);
+    if (it != score_pipelines.end()) return it->second;
+    id<MTLComputePipelineState> state = specialized_pipeline(device, library, @"score_pair", key);
+    score_pipelines.emplace(key, state);
+    return state;
+  }
+
+  id<MTLComputePipelineState> overlay_pipeline(uint32_t key) {
+    std::lock_guard<std::mutex> lock(pipeline_mutex);
+    auto it = overlay_pipelines.find(key);
+    if (it != overlay_pipelines.end()) return it->second;
+    id<MTLComputePipelineState> state = specialized_pipeline(device, library, @"overlay", key);
+    overlay_pipelines.emplace(key, state);
+    return state;
+  }
+};
+
+std::unique_ptr<Gpu> make_gpu() {
+  auto gpu = std::make_unique<Gpu>();
+  gpu->device = MTLCreateSystemDefaultDevice();
+  if (!gpu->device) throw std::runtime_error("no Metal device");
+  gpu->queue = [gpu->device newCommandQueue];
+  NSError *error = nil;
+  gpu->library = [gpu->device newLibraryWithSource:@(kKernelSource)
+                                           options:nil
+                                             error:&error];
+  if (!gpu->library)
     throw std::runtime_error(std::string("Metal compile failed: ") +
                              error.localizedDescription.UTF8String);
-  gpu.self_overlap = pipeline(gpu.device, library, @"self_overlap");
-  gpu.self_color = pipeline(gpu.device, library, @"self_color");
-  gpu.score_pair = pipeline(gpu.device, library, @"score_pair");
-  gpu.overlay = pipeline(gpu.device, library, @"overlay");
-  gpu.esp_self = pipeline(gpu.device, library, @"esp_self");
-  gpu.esp_score = pipeline(gpu.device, library, @"esp_score");
+  gpu->self_overlap = pipeline(gpu->device, gpu->library, @"self_overlap");
+  gpu->self_color = pipeline(gpu->device, gpu->library, @"self_color");
+  gpu->esp_self = pipeline(gpu->device, gpu->library, @"esp_self");
+  gpu->esp_score = pipeline(gpu->device, gpu->library, @"esp_score");
+  gpu->score_pipelines.emplace(0u, specialized_pipeline(gpu->device, gpu->library, @"score_pair", 0u));
+  gpu->overlay_pipelines.emplace(0u, specialized_pipeline(gpu->device, gpu->library, @"overlay", 0u));
   return gpu;
 }
 
 Gpu &gpu() {
-  static Gpu instance = make_gpu();
-  return instance;
+  static std::unique_ptr<Gpu> instance = make_gpu();
+  return *instance;
 }
 
 using Points = nb::ndarray<const float, nb::numpy, nb::shape<-1, 4>, nb::c_contig, nb::device::cpu>;
@@ -982,7 +1041,11 @@ class Shapes {
     id<MTLBuffer> excluded = exclusions && atom.n_exclusions
         ? upload(exclusions->data(), exclusions->nbytes()) : atoms_;
     id<MTLBuffer> out_clash = atom.n_exclusions ? buffer(total * sizeof(float)) : nil;
-    ScoreParams params{static_cast<uint32_t>(count_), exact_ ? 1u : 0u, color_flags(query), atom};
+    uint32_t c_flags = color_flags(query);
+    uint32_t spec_key = spec_flags(exact_, atom.weight_flags != 0u, atom.n_exclusions != 0u, false,
+                                   c_flags != 0u);
+    id<MTLComputePipelineState> state = gpu().score_pipeline(spec_key);
+    ScoreParams params{static_cast<uint32_t>(count_), exact_ ? 1u : 0u, c_flags, atom};
     run(^(id<MTLComputeCommandEncoder> encoder) {
       [encoder setBuffer:query.atoms_ offset:0 atIndex:0];
       [encoder setBuffer:query.offsets_ offset:0 atIndex:1];
@@ -1001,7 +1064,7 @@ class Shapes {
       [encoder setBuffer:out_color_overlap offset:0 atIndex:14];
       encode_color(encoder, query, 15);
       encode_atoms(encoder, query, excluded, out_clash ?: out_overlap, 18);
-      dispatch_simdgroups(encoder, gpu().score_pair, count_, query.count_);
+      dispatch_simdgroups(encoder, state, count_, query.count_);
     });
     return {to_numpy(out_shape, {query.count_, count_}),
             to_numpy(out_color, {query.count_, count_}),
@@ -1075,9 +1138,14 @@ class Shapes {
       id<MTLBuffer> excluded = exclusions && atom.n_exclusions
           ? upload(exclusions->data(), exclusions->nbytes()) : atoms_;
       id<MTLBuffer> out_clash = atom.n_exclusions ? buffer(total * sizeof(float)) : nil;
+      uint32_t c_flags = color_flags(query);
+      uint32_t spec_key = spec_flags(exact_, atom.weight_flags != 0u, atom.n_exclusions != 0u,
+                                     atom.n_exclusions != 0u && atom.clash_weight > 0.0f,
+                                     c_flags != 0u);
+      id<MTLComputePipelineState> state = gpu().overlay_pipeline(spec_key);
       OverlayParams params{static_cast<uint32_t>(n_db), opt_param, scores_only ? 0u : 1u,
                            collect_stats ? 1u : 0u, pre_iters, post_iters, exact_ ? 1u : 0u,
-                           start_mode, start_count, start_stride, color_flags(query), query.ring_type_, atom};
+                           start_mode, start_count, start_stride, c_flags, query.ring_type_, atom};
 
       id<MTLCommandBuffer> command = submit(^(id<MTLComputeCommandEncoder> encoder) {
         [encoder setBuffer:query.atoms_ offset:0 atIndex:0];
@@ -1102,7 +1170,7 @@ class Shapes {
         encode_color(encoder, query, 19);
         encode_atoms(encoder, query, excluded, out_clash ?: out_overlap, 22);
         [encoder setBuffer:out_start ?: out_steps offset:0 atIndex:26];
-        dispatch_simdgroups(encoder, gpu().overlay, n_db, n_q);
+        dispatch_simdgroups(encoder, state, n_db, n_q);
       });
 
       return {command, n_q, n_db, q_start, db_start, query.meta_, meta_, out_shape,
@@ -1113,6 +1181,14 @@ class Shapes {
   }
 
  private:
+  static uint32_t spec_flags(bool exact, bool weighted_atoms, bool has_exclusions,
+                             bool has_clash_penalty, bool custom_color) {
+    return (exact ? kSpecExact : 0u) | (weighted_atoms ? kSpecWeightedAtoms : 0u) |
+           (has_exclusions ? kSpecHasExclusions : 0u) |
+           (has_clash_penalty ? kSpecHasClashPenalty : 0u) |
+           (custom_color ? kSpecCustomColor : 0u);
+  }
+
   uint32_t color_flags(const Shapes &query) const {
     return (color_model_ ? 1u : 0u) | (query.feature_params_ ? 2u : 0u) |
            (feature_params_ ? 4u : 0u);
