@@ -112,6 +112,17 @@ struct OverlayParams {
   uint start_mode, start_count, start_stride;
   uint color_flags, ring_type;
   AtomSettings atom;
+  uint out_q_offset, out_db_offset, out_stride;
+  uint batch_base, batch_stride, n_slices;
+};
+
+struct PartialBest {
+  float4 q;
+  float4 t_ov;
+  float metric;
+  float color;
+  uint start;
+  uint evaluations;
 };
 
 struct ScoreParams {
@@ -726,75 +737,38 @@ inline Search unpack(Kept k) {
 // threadgroup size, and each SIMD group keeps its starts in its own row of threadgroup memory.
 constant uint kSimdGroups = 2;
 
-[[max_total_threads_per_threadgroup(kSimdGroups * 32)]]
-kernel void overlay(device const float4 *query_atoms [[buffer(0)]],
-                    device const uint *query_offsets [[buffer(1)]],
-                    device const float4 *query_features [[buffer(2)]],
-                    device const uint *query_feature_offsets [[buffer(3)]],
-                    device const ConformerMeta *query_meta [[buffer(4)]],
-                    device const float4 *atoms [[buffer(5)]],
-                    device const uint *offsets [[buffer(6)]],
-                    device const float4 *features [[buffer(7)]],
-                    device const uint *feature_offsets [[buffer(8)]],
-                    device const ConformerMeta *db_meta [[buffer(9)]],
-                    device float *out_shape [[buffer(10)]],
-                    device float *out_color [[buffer(11)]],
-                    device float *out_overlap [[buffer(12)]],
-                    device Pose *out_pose [[buffer(13)]],
-                    device uint *out_evaluations [[buffer(14)]],
-                    device uint *out_steps [[buffer(15)]],
-                    constant OverlayParams &params [[buffer(16)]],
-                    device float *out_color_overlap [[buffer(17)]],
-                    device const Pose *start_poses [[buffer(18)]],
-                    device const float2 *query_feature_params [[buffer(19)]],
-                    device const float2 *feature_params [[buffer(20)]],
-                    device const float *color_model [[buffer(21)]],
-                    device const float *query_atom_weights [[buffer(22)]],
-                    device const float *atom_weights [[buffer(23)]],
-                    device const Exclusion *exclusions [[buffer(24)]],
-                    device float *out_clash [[buffer(25)]],
-                    device uint *out_start [[buffer(26)]],
-                    uint2 gid [[thread_position_in_grid]],
-                    uint lane [[thread_index_in_simdgroup]],
-                    uint group [[simdgroup_index_in_threadgroup]]) {
-  threadgroup Kept kept[kSimdGroups][16];
-  threadgroup float kept_score[kSimdGroups][16];
-  uint k = gid.x / 32, q = gid.y;
-  if (k >= params.n_db) return;
-  ulong idx = ulong(q) * ulong(params.n_db) + ulong(k);
-  const ConformerMeta qm = query_meta[q];
-  const ConformerMeta dm = db_meta[k];
-  uint q_begin = query_offsets[q], n_query = query_offsets[q + 1] - q_begin;
-  device const float4 *q_atoms = query_atoms + q_begin;
-  uint begin = offsets[k];
-  uint end = offsets[k + 1];
-  Lanes lanes = lanes_of(end - begin, n_query, kHasClashPenalty ? params.atom.n_exclusions : 0u, lane);
-  AtomParameters atom = {kWeightedAtoms && (params.atom.weight_flags & 1u) ? query_atom_weights + q_begin : nullptr,
-                         kWeightedAtoms && (params.atom.weight_flags & 2u) ? atom_weights : nullptr,
-                         exclusions, params.atom, kExact};
+inline PartialBest run_overlay_batches(
+    device const float4 *q_atoms, uint n_query,
+    device const float4 *query_features, uint qf_begin, uint qf_end,
+    const ConformerMeta qm,
+    device const float4 *atoms, uint begin,
+    device const float4 *features, uint f_begin, uint f_end,
+    const ConformerMeta dm,
+    const Lanes lanes, const AtomParameters atom, const ColorParameters color,
+    device const Pose *start_poses, constant OverlayParams &params,
+    ulong out_idx, uint batch_begin, uint batch_end,
+    uint lane, uint group,
+    threadgroup Kept (&kept)[kSimdGroups][16],
+    threadgroup float (&kept_score)[kSimdGroups][16]) {
   bool wide = ((qm.interacting_types_and_degenerate | dm.interacting_types_and_degenerate) & 1u) != 0u;
   float sum_self = qm.self_overlap + dm.self_overlap;
   bool shared_color = (qm.feature_mask & dm.interacting_types_and_degenerate) != 0u;
   bool use_color = (params.opt_param < 1.0f) && shared_color;
-  uint qf_begin = query_feature_offsets[q], qf_end = query_feature_offsets[q + 1];
-  ColorParameters color = kCustomColor
-      ? color_parameters(params.color_flags, color_model, query_feature_params, feature_params)
-      : ColorParameters{nullptr, nullptr, nullptr};
-  uint f_begin = feature_offsets[k], f_end = feature_offsets[k + 1];
   float sum_color = qm.self_color + dm.self_color;
   bool provided = params.start_count != 0;
   bool current = params.start_mode == 1;
   bool atom_starts = params.start_mode == 2;
   bool feature_starts = params.start_mode == 3 || params.start_mode == 4;
   bool ring_starts = params.start_mode == 4;
-  uint n_batches = provided ? 1 + (params.start_count - 1) / 16
-                            : 1 + (atom_starts ? n_query : feature_starts ? qf_end - qf_begin : 0);
+
   uint count = 0;
   Search best = {-1.0f, {float4(1, 0, 0, 0), float3(0)}};
   uint best_start = 0;
   float best_metric = -INFINITY;
   float best_color = 0.0f;
-  for (uint batch = 0; batch < n_batches; ++batch) {
+  bool has_best = false;
+
+  for (uint batch = batch_begin; batch < batch_end; ++batch) {
     uint start_base = batch * 16;
     uint n_starts = provided ? min(16u, params.start_count - start_base)
                              : current ? 1u : wide ? 16u : 4u;
@@ -806,12 +780,11 @@ kernel void overlay(device const float4 *query_atoms [[buffer(0)]],
       if (ring_starts && uint(center.w) != params.ring_type) continue;
       anchor = center.xyz;
     }
-    // Cycle 0 runs on every start and keeps where each one stopped.
     float prelim = 0.0f;
     for (uint s = 0; s < n_starts; ++s) {
       Rigid start = {kStarts[s], anchor};
       if (provided) {
-        Pose input = start_poses[idx * params.start_stride + start_base + s];
+        Pose input = start_poses[out_idx * params.start_stride + start_base + s];
         start = rigid_of(relative_start(qm.frame, dm.frame, input));
       } else if (current) {
         start = rigid_of(relative_pose(qm.frame, dm.frame));
@@ -859,7 +832,6 @@ kernel void overlay(device const float4 *query_atoms [[buffer(0)]],
     }
     simdgroup_barrier(mem_flags::mem_threadgroup);
 
-    // When every start scores zero, keep all starts for the second cycle.
     for (uint s = 0; s < n_starts; ++s) {
       if (prelim > 0.0f && kept_score[group][s] <= kCycle1ScoreRatio * prelim) continue;
       Search search = unpack(kept[group][s]);
@@ -878,11 +850,10 @@ kernel void overlay(device const float4 *query_atoms [[buffer(0)]],
         metric = combined_score(search.overlap + penalty, sum_self, cv, sum_color, params.opt_param)
                  - penalty / sum_self;
       }
-      bool better = metric > best_metric;
-      if (!better && best_metric == 0.0f && metric == 0.0f && search.overlap > best.overlap) {
-        better = true;
-      }
+      bool better = !has_best || (metric > best_metric) ||
+                    (best_metric == 0.0f && metric == 0.0f && search.overlap > best.overlap);
       if (better) {
+        has_best = true;
         best_metric = metric;
         best = search;
         best_start = start_base + s;
@@ -891,38 +862,267 @@ kernel void overlay(device const float4 *query_atoms [[buffer(0)]],
     }
     simdgroup_barrier(mem_flags::mem_threadgroup);
   }
-  Pose best_p = pose_of(best.at);
+  return {best.at.q, float4(best.at.t, best.overlap), best_metric, best_color, best_start, count};
+}
+
+inline void write_overlay_output(
+    const PartialBest winner,
+    device const float4 *q_atoms, uint n_query,
+    device const float4 *query_features, uint qf_begin, uint qf_end,
+    const ConformerMeta qm,
+    device const float4 *atoms, uint begin,
+    device const float4 *features, uint f_begin, uint f_end,
+    const ConformerMeta dm,
+    const Lanes lanes, const AtomParameters atom, const ColorParameters color,
+    device const Pose *start_poses, constant OverlayParams &params,
+    ulong out_idx, uint lane,
+    device float *out_shape, device float *out_color, device float *out_overlap,
+    device Pose *out_pose, device uint *out_evaluations, device uint *out_steps,
+    device float *out_color_overlap, device float *out_clash, device uint *out_start) {
+  float sum_self = qm.self_overlap + dm.self_overlap;
+  bool shared_color = (qm.feature_mask & dm.interacting_types_and_degenerate) != 0u;
+  bool use_color = (params.opt_param < 1.0f) && shared_color;
+  float sum_color = qm.self_color + dm.self_color;
+  bool provided = params.start_count != 0;
+  bool current = params.start_mode == 1;
+
+  Rigid best_at = {winner.q, winner.t_ov.xyz};
+  Pose best_p = pose_of(best_at);
+  float best_color = winner.color;
   if (!use_color && shared_color) {
     best_color = color_sum(query_features, qf_begin, qf_end, features, f_begin, f_end, best_p, lane,
                            kExact, kCustomColor, color);
   }
   float final_overlap = kHasClashPenalty
       ? overlap_sum(q_atoms, n_query, atoms, begin, lanes, best_p, atom, kExact, kWeightedAtoms)
-      : best.overlap;
+      : winner.t_ov.w;
   float final_clash = kHasExclusions
       ? clash_sum(atoms, begin, lanes, best_p, atom, kExact, kWeightedAtoms)
       : 0.0f;
   if (lane == 0) {
-    out_shape[idx] = clamped_tanimoto(final_overlap, sum_self);
-    out_color[idx] = clamped_tanimoto(best_color, sum_color);
-    out_overlap[idx] = final_overlap;
-    if (kHasExclusions) out_clash[idx] = final_clash;
-    out_color_overlap[idx] = best_color;
+    out_shape[out_idx] = clamped_tanimoto(final_overlap, sum_self);
+    out_color[out_idx] = clamped_tanimoto(best_color, sum_color);
+    out_overlap[out_idx] = final_overlap;
+    if (kHasExclusions) out_clash[out_idx] = final_clash;
+    out_color_overlap[out_idx] = best_color;
     if (params.write_transform != 0u) {
       if (provided) {
-        Pose input = start_poses[idx * params.start_stride + best_start];
+        Pose input = start_poses[out_idx * params.start_stride + winner.start];
         Rigid start = rigid_of(relative_start(qm.frame, dm.frame, input));
-        out_pose[idx] = refinement_pose(best.at, start);
-        out_start[idx] = best_start;
+        out_pose[out_idx] = refinement_pose(best_at, start);
+        out_start[out_idx] = winner.start;
       } else if (current) {
-        out_pose[idx] = refinement_pose(best.at, rigid_of(relative_pose(qm.frame, dm.frame)));
+        out_pose[out_idx] = refinement_pose(best_at, rigid_of(relative_pose(qm.frame, dm.frame)));
       } else {
-        out_pose[idx] = best_p;
+        out_pose[out_idx] = best_p;
       }
     }
     if (params.write_stats != 0u) {
-      out_evaluations[idx] = count;
-      out_steps[idx] = lanes.steps;
+      out_evaluations[out_idx] = winner.evaluations;
+      out_steps[out_idx] = lanes.steps;
     }
   }
+}
+
+inline uint overlay_batch_count(constant OverlayParams &params, uint n_query, uint n_qfeat) {
+  if (params.start_count != 0u) return 1u + (params.start_count - 1u) / 16u;
+  if (params.start_mode == 2u) return 1u + n_query;
+  if (params.start_mode == 3u || params.start_mode == 4u) return 1u + n_qfeat;
+  return 1u;
+}
+
+[[max_total_threads_per_threadgroup(kSimdGroups * 32)]]
+kernel void overlay(device const float4 *query_atoms [[buffer(0)]],
+                    device const uint *query_offsets [[buffer(1)]],
+                    device const float4 *query_features [[buffer(2)]],
+                    device const uint *query_feature_offsets [[buffer(3)]],
+                    device const ConformerMeta *query_meta [[buffer(4)]],
+                    device const float4 *atoms [[buffer(5)]],
+                    device const uint *offsets [[buffer(6)]],
+                    device const float4 *features [[buffer(7)]],
+                    device const uint *feature_offsets [[buffer(8)]],
+                    device const ConformerMeta *db_meta [[buffer(9)]],
+                    device float *out_shape [[buffer(10)]],
+                    device float *out_color [[buffer(11)]],
+                    device float *out_overlap [[buffer(12)]],
+                    device Pose *out_pose [[buffer(13)]],
+                    device uint *out_evaluations [[buffer(14)]],
+                    device uint *out_steps [[buffer(15)]],
+                    constant OverlayParams &params [[buffer(16)]],
+                    device float *out_color_overlap [[buffer(17)]],
+                    device const Pose *start_poses [[buffer(18)]],
+                    device const float2 *query_feature_params [[buffer(19)]],
+                    device const float2 *feature_params [[buffer(20)]],
+                    device const float *color_model [[buffer(21)]],
+                    device const float *query_atom_weights [[buffer(22)]],
+                    device const float *atom_weights [[buffer(23)]],
+                    device const Exclusion *exclusions [[buffer(24)]],
+                    device float *out_clash [[buffer(25)]],
+                    device uint *out_start [[buffer(26)]],
+                    uint2 gid [[thread_position_in_grid]],
+                    uint lane [[thread_index_in_simdgroup]],
+                    uint group [[simdgroup_index_in_threadgroup]]) {
+  threadgroup Kept kept[kSimdGroups][16];
+  threadgroup float kept_score[kSimdGroups][16];
+  uint k = gid.x / 32, q = gid.y;
+  if (k >= params.n_db) return;
+  ulong out_idx = ulong(params.out_q_offset + q) * ulong(params.out_stride) + ulong(params.out_db_offset + k);
+  const ConformerMeta qm = query_meta[q];
+  const ConformerMeta dm = db_meta[k];
+  uint q_begin = query_offsets[q], n_query = query_offsets[q + 1] - q_begin;
+  device const float4 *q_atoms = query_atoms + q_begin;
+  uint begin = offsets[k];
+  uint end = offsets[k + 1];
+  Lanes lanes = lanes_of(end - begin, n_query, kHasClashPenalty ? params.atom.n_exclusions : 0u, lane);
+  AtomParameters atom = {kWeightedAtoms && (params.atom.weight_flags & 1u) ? query_atom_weights + q_begin : nullptr,
+                         kWeightedAtoms && (params.atom.weight_flags & 2u) ? atom_weights : nullptr,
+                         exclusions, params.atom, kExact};
+  uint qf_begin = query_feature_offsets[q], qf_end = query_feature_offsets[q + 1];
+  ColorParameters color = kCustomColor
+      ? color_parameters(params.color_flags, color_model, query_feature_params, feature_params)
+      : ColorParameters{nullptr, nullptr, nullptr};
+  uint f_begin = feature_offsets[k], f_end = feature_offsets[k + 1];
+  uint n_batches = overlay_batch_count(params, n_query, qf_end - qf_begin);
+  PartialBest winner = run_overlay_batches(
+      q_atoms, n_query, query_features, qf_begin, qf_end, qm,
+      atoms, begin, features, f_begin, f_end, dm,
+      lanes, atom, color, start_poses, params, out_idx, 0u, n_batches,
+      lane, group, kept, kept_score);
+  write_overlay_output(
+      winner, q_atoms, n_query, query_features, qf_begin, qf_end, qm,
+      atoms, begin, features, f_begin, f_end, dm,
+      lanes, atom, color, start_poses, params, out_idx, lane,
+      out_shape, out_color, out_overlap, out_pose, out_evaluations, out_steps,
+      out_color_overlap, out_clash, out_start);
+}
+
+[[max_total_threads_per_threadgroup(kSimdGroups * 32)]]
+kernel void overlay_partial(device const float4 *query_atoms [[buffer(0)]],
+                            device const uint *query_offsets [[buffer(1)]],
+                            device const float4 *query_features [[buffer(2)]],
+                            device const uint *query_feature_offsets [[buffer(3)]],
+                            device const ConformerMeta *query_meta [[buffer(4)]],
+                            device const float4 *atoms [[buffer(5)]],
+                            device const uint *offsets [[buffer(6)]],
+                            device const float4 *features [[buffer(7)]],
+                            device const uint *feature_offsets [[buffer(8)]],
+                            device const ConformerMeta *db_meta [[buffer(9)]],
+                            constant OverlayParams &params [[buffer(16)]],
+                            device const Pose *start_poses [[buffer(18)]],
+                            device const float2 *query_feature_params [[buffer(19)]],
+                            device const float2 *feature_params [[buffer(20)]],
+                            device const float *color_model [[buffer(21)]],
+                            device const float *query_atom_weights [[buffer(22)]],
+                            device const float *atom_weights [[buffer(23)]],
+                            device const Exclusion *exclusions [[buffer(24)]],
+                            device PartialBest *out_partials [[buffer(27)]],
+                            uint3 gid [[thread_position_in_grid]],
+                            uint lane [[thread_index_in_simdgroup]],
+                            uint group [[simdgroup_index_in_threadgroup]]) {
+  threadgroup Kept kept[kSimdGroups][16];
+  threadgroup float kept_score[kSimdGroups][16];
+  uint k = gid.x / 32, q = gid.y;
+  if (k >= params.n_db) return;
+  uint slice = params.batch_base + gid.z;
+  ulong out_idx = ulong(params.out_q_offset + q) * ulong(params.out_stride) + ulong(params.out_db_offset + k);
+  const ConformerMeta qm = query_meta[q];
+  const ConformerMeta dm = db_meta[k];
+  uint q_begin = query_offsets[q], n_query = query_offsets[q + 1] - q_begin;
+  device const float4 *q_atoms = query_atoms + q_begin;
+  uint begin = offsets[k];
+  uint end = offsets[k + 1];
+  Lanes lanes = lanes_of(end - begin, n_query, kHasClashPenalty ? params.atom.n_exclusions : 0u, lane);
+  AtomParameters atom = {kWeightedAtoms && (params.atom.weight_flags & 1u) ? query_atom_weights + q_begin : nullptr,
+                         kWeightedAtoms && (params.atom.weight_flags & 2u) ? atom_weights : nullptr,
+                         exclusions, params.atom, kExact};
+  uint qf_begin = query_feature_offsets[q], qf_end = query_feature_offsets[q + 1];
+  ColorParameters color = kCustomColor
+      ? color_parameters(params.color_flags, color_model, query_feature_params, feature_params)
+      : ColorParameters{nullptr, nullptr, nullptr};
+  uint f_begin = feature_offsets[k], f_end = feature_offsets[k + 1];
+  uint n_batches = overlay_batch_count(params, n_query, qf_end - qf_begin);
+  uint b_begin = slice * params.batch_stride;
+  uint b_end = min(b_begin + params.batch_stride, n_batches);
+  PartialBest part = run_overlay_batches(
+      q_atoms, n_query, query_features, qf_begin, qf_end, qm,
+      atoms, begin, features, f_begin, f_end, dm,
+      lanes, atom, color, start_poses, params, out_idx, b_begin, b_end,
+      lane, group, kept, kept_score);
+  if (lane == 0) {
+    ulong part_idx = (ulong(q) * ulong(params.n_db) + ulong(k)) * ulong(params.n_slices) + ulong(slice);
+    out_partials[part_idx] = part;
+  }
+}
+
+kernel void overlay_reduce(device const float4 *query_atoms [[buffer(0)]],
+                           device const uint *query_offsets [[buffer(1)]],
+                           device const float4 *query_features [[buffer(2)]],
+                           device const uint *query_feature_offsets [[buffer(3)]],
+                           device const ConformerMeta *query_meta [[buffer(4)]],
+                           device const float4 *atoms [[buffer(5)]],
+                           device const uint *offsets [[buffer(6)]],
+                           device const float4 *features [[buffer(7)]],
+                           device const uint *feature_offsets [[buffer(8)]],
+                           device const ConformerMeta *db_meta [[buffer(9)]],
+                           device float *out_shape [[buffer(10)]],
+                           device float *out_color [[buffer(11)]],
+                           device float *out_overlap [[buffer(12)]],
+                           device Pose *out_pose [[buffer(13)]],
+                           device uint *out_evaluations [[buffer(14)]],
+                           device uint *out_steps [[buffer(15)]],
+                           constant OverlayParams &params [[buffer(16)]],
+                           device float *out_color_overlap [[buffer(17)]],
+                           device const Pose *start_poses [[buffer(18)]],
+                           device const float2 *query_feature_params [[buffer(19)]],
+                           device const float2 *feature_params [[buffer(20)]],
+                           device const float *color_model [[buffer(21)]],
+                           device const float *query_atom_weights [[buffer(22)]],
+                           device const float *atom_weights [[buffer(23)]],
+                           device const Exclusion *exclusions [[buffer(24)]],
+                           device float *out_clash [[buffer(25)]],
+                           device uint *out_start [[buffer(26)]],
+                           device const PartialBest *partials [[buffer(27)]],
+                           uint2 gid [[thread_position_in_grid]],
+                           uint lane [[thread_index_in_simdgroup]]) {
+  uint k = gid.x / 32, q = gid.y;
+  if (k >= params.n_db) return;
+  ulong out_idx = ulong(params.out_q_offset + q) * ulong(params.out_stride) + ulong(params.out_db_offset + k);
+  ulong part_base = (ulong(q) * ulong(params.n_db) + ulong(k)) * ulong(params.n_slices);
+  PartialBest winner = {float4(1, 0, 0, 0), float4(0, 0, 0, -1.0f), -INFINITY, 0.0f, 0u, 0u};
+  bool has_best = false;
+  uint total_evals = 0u;
+  for (uint s = 0; s < params.n_slices; ++s) {
+    PartialBest part = partials[part_base + s];
+    total_evals += part.evaluations;
+    if (part.evaluations == 0u) continue;
+    bool better = !has_best || (part.metric > winner.metric) ||
+                  (winner.metric == 0.0f && part.metric == 0.0f && part.t_ov.w > winner.t_ov.w);
+    if (better) {
+      has_best = true;
+      winner = part;
+    }
+  }
+  winner.evaluations = total_evals;
+
+  const ConformerMeta qm = query_meta[q];
+  const ConformerMeta dm = db_meta[k];
+  uint q_begin = query_offsets[q], n_query = query_offsets[q + 1] - q_begin;
+  device const float4 *q_atoms = query_atoms + q_begin;
+  uint begin = offsets[k];
+  uint end = offsets[k + 1];
+  Lanes lanes = lanes_of(end - begin, n_query, kHasClashPenalty ? params.atom.n_exclusions : 0u, lane);
+  AtomParameters atom = {kWeightedAtoms && (params.atom.weight_flags & 1u) ? query_atom_weights + q_begin : nullptr,
+                         kWeightedAtoms && (params.atom.weight_flags & 2u) ? atom_weights : nullptr,
+                         exclusions, params.atom, kExact};
+  uint qf_begin = query_feature_offsets[q], qf_end = query_feature_offsets[q + 1];
+  ColorParameters color = kCustomColor
+      ? color_parameters(params.color_flags, color_model, query_feature_params, feature_params)
+      : ColorParameters{nullptr, nullptr, nullptr};
+  uint f_begin = feature_offsets[k], f_end = feature_offsets[k + 1];
+  write_overlay_output(
+      winner, q_atoms, n_query, query_features, qf_begin, qf_end, qm,
+      atoms, begin, features, f_begin, f_end, dm,
+      lanes, atom, color, start_poses, params, out_idx, lane,
+      out_shape, out_color, out_overlap, out_pose, out_evaluations, out_steps,
+      out_color_overlap, out_clash, out_start);
 }

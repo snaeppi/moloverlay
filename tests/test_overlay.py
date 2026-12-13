@@ -624,3 +624,74 @@ def test_search_telemetry(mols):
     np.testing.assert_array_equal(transform, ref.transform)
     assert np.all(evaluations > 0)
     assert np.all(steps > 0)
+
+
+def test_chunked_and_parallel_multi_batch_starts_exactness_and_tiling():
+    rng = np.random.default_rng(2026)
+    small_q = ShapeSet.from_arrays(
+        [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0]],
+        [1.5, 1.5],
+        feature_coords=[[0.0, 0.0, 0.0]],
+        feature_types=[3],
+    )
+    large_coords = rng.uniform(-12.0, 12.0, size=(38, 3))
+    large_q = ShapeSet.from_arrays(
+        large_coords,
+        np.full(38, 1.5),
+        feature_coords=large_coords[:20],
+        feature_types=[1 if i % 2 == 0 else 3 for i in range(20)],
+    )
+    queries = ShapeSet.concat([small_q, large_q], reindex_molecules=True)
+    frag_coords = large_coords[-1] + np.array([[0.0, 0.0, 0.0], [1.4, 0.0, 0.0], [0.0, 1.4, 0.0]])
+    fragment = ShapeSet.from_arrays(
+        frag_coords,
+        [1.5, 1.5, 1.5],
+        feature_coords=[large_coords[-1]],
+        feature_types=[3],
+    )
+
+    for mode in ("atoms", "features", "rings"):
+        batch = overlay_batch(queries, fragment, starts=mode, opt_param=0.5)
+        for qi in range(len(queries)):
+            single = overlay(queries[qi], fragment, starts=mode, opt_param=0.5)
+            np.testing.assert_array_equal(batch.shape_tanimoto[qi], single.shape_tanimoto)
+            np.testing.assert_array_equal(batch.color_tanimoto[qi], single.color_tanimoto)
+            np.testing.assert_array_equal(batch.overlap[qi], single.overlap)
+            np.testing.assert_array_equal(batch.transform[qi], single.transform)
+
+    poses = np.broadcast_to(np.eye(4), (1, 1, 160, 4, 4)).copy()
+    poses[0, 0, :, :3, 3] = rng.uniform(-15.0, 15.0, size=(160, 3))
+    poses[0, 0, 143, :3, 3] = 0.0
+    many_starts = overlay_batch(large_q, large_q, initial_poses=poses, max_preiters=0, max_postiters=0)
+    np.testing.assert_allclose(many_starts.shape_tanimoto, 1.0, atol=1e-6)
+    np.testing.assert_allclose(many_starts.transform[0, 0], np.eye(4), atol=1e-6)
+
+    large_db = ShapeSet.concat([fragment] * 2000, reindex_molecules=True)
+    tiled = overlay(large_q, large_db, starts="atoms", max_preiters=2, max_postiters=4, scores_only=True)
+    ref = overlay(large_q, fragment, starts="atoms", max_preiters=2, max_postiters=4, scores_only=True)
+    assert tiled.shape_tanimoto.shape == (2000,)
+    np.testing.assert_array_equal(tiled.shape_tanimoto, np.full(2000, ref.shape_tanimoto[0]))
+    np.testing.assert_array_equal(tiled.color_tanimoto, np.full(2000, ref.color_tanimoto[0]))
+
+    four_atom_q = ShapeSet.from_arrays(large_coords[:4], np.full(4, 1.5))
+    many_db = ShapeSet.concat([fragment] * 15000, reindex_molecules=True)
+    tiled_single_slice = overlay(
+        four_atom_q, many_db, starts="atoms", max_preiters=1, max_postiters=1, scores_only=True
+    )
+    ref_single_slice = overlay(
+        four_atom_q, fragment, starts="atoms", max_preiters=1, max_postiters=1, scores_only=True
+    )
+    np.testing.assert_array_equal(
+        tiled_single_slice.shape_tanimoto, np.full(15000, ref_single_slice.shape_tanimoto[0])
+    )
+
+    pair_poses = np.broadcast_to(np.eye(4), (2, 3, 25, 4, 4)).copy()
+    pair_poses[:, :, :, :3, 3] = rng.uniform(-12.0, 12.0, size=(2, 3, 25, 3))
+    pair_poses[0, 1, 22, :3, 3] = 0.0
+    pair_poses[1, 2, 19, :3, 3] = 0.0
+    db3 = ShapeSet.concat([small_q, small_q, large_q], reindex_molecules=True)
+    pair_res = overlay_batch(queries, db3, initial_poses=pair_poses, max_preiters=0, max_postiters=0)
+    np.testing.assert_allclose(pair_res.shape_tanimoto[0, 1], 1.0, atol=1e-6)
+    np.testing.assert_allclose(pair_res.transform[0, 1], np.eye(4), atol=1e-6)
+    np.testing.assert_allclose(pair_res.shape_tanimoto[1, 2], 1.0, atol=1e-6)
+    np.testing.assert_allclose(pair_res.transform[1, 2], np.eye(4), atol=1e-6)
