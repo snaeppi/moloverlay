@@ -38,7 +38,7 @@ _REQUEST_FIELDS = {
     "sdf", "sq", "exclusions",
     "top_k", "by", "fusion", "rrf_k",
     "opt_param", "w_shape", "w_color",
-    "starts", "clash_weight", "max_preiters", "max_postiters",
+    "starts", "clash_weight", "color_gradient", "max_preiters", "max_postiters",
     "per_molecule", "transforms", "aligned_sdf",
 }
 
@@ -426,7 +426,7 @@ def _screen_request(request: object) -> tuple[str, object, np.ndarray | None, di
         value = options.get(name, 10 if name == "max_preiters" else 30)
         if type(value) is not int or not 0 <= value <= _MAX_ITERS:
             raise ValueError(f"{name} must be an integer in [0, {_MAX_ITERS}]")
-    for flag in ("per_molecule", "transforms", "aligned_sdf"):
+    for flag in ("color_gradient", "per_molecule", "transforms", "aligned_sdf"):
         if flag in options and type(options[flag]) is not bool:
             raise ValueError(f"{flag} must be a boolean")
     return kind, payload, exclusions, options

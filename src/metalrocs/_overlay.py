@@ -247,12 +247,15 @@ def overlay(
     starts: _Starts = "inertial",
     initial_poses: np.ndarray | None = None,
     clash_weight: float = 0.0,
+    color_gradient: bool = False,
     scores_only: bool = False,
 ) -> Scores:
     """Find the pose of each database conformer that best overlays the query's shape and color.
 
     The search matches RDKit ``rdShapeAlign.AlignShapes``, start pruning included,
     ranking poses by ``opt_param * shape_tanimoto + (1 - opt_param) * color_tanimoto``.
+    Pass ``color_gradient=True`` with ``opt_param < 1.0`` to include the analytic
+    color Gaussian gradient inside the line search.
     ``max_preiters`` limits the search on every start. ``max_postiters`` limits
     the refinement on the starts that survive pruning.
     ``starts="current"`` refines the input pose. Explicit ``initial_poses``
@@ -266,7 +269,7 @@ def overlay(
     return _first(overlay_batch(
         query, database, opt_param=opt_param, max_preiters=max_preiters,
         max_postiters=max_postiters, starts=starts, initial_poses=initial_poses,
-        clash_weight=clash_weight, scores_only=scores_only,
+        clash_weight=clash_weight, color_gradient=color_gradient, scores_only=scores_only,
     ))
 
 
@@ -280,6 +283,7 @@ def overlay_batch(
     starts: _Starts = "inertial",
     initial_poses: np.ndarray | None = None,
     clash_weight: float = 0.0,
+    color_gradient: bool = False,
     scores_only: bool = False,
 ) -> Scores:
     """Overlay ``queries`` onto ``database`` in one GPU dispatch, ranking poses by ``opt_param``.
@@ -288,10 +292,13 @@ def overlay_batch(
     query atom, feature, or ring-feature centers. ``initial_poses`` accepts
     shared matrices or ``(Q, N, S, 4, 4)`` matrices for individual pairs.
     ``clash_weight`` subtracts weighted pocket overlap from the search objective
-    when the query is a ``ShapeQuery`` with exclusions.
+    when the query is a ``ShapeQuery`` with exclusions. Pass ``color_gradient=True``
+    with ``opt_param < 1.0`` to include the analytic color Gaussian gradient in the
+    line search.
     Pass ``scores_only=True`` to omit allocating and computing ``(Q, N, 4, 4)`` transforms.
     """
     opt = _check_opt_param(opt_param)
+    use_color_grad = _check_bool(color_gradient, "color_gradient")
     pre, post = _check_iterations(max_preiters, max_postiters)
     mode = _start_mode(starts)
     queries, exclusions = _query_data(queries)
@@ -300,6 +307,7 @@ def overlay_batch(
     _check_force_fields(queries, database)
     result = database._gpu.overlay(
         queries._gpu, opt, scores_only, False, pre, post, mode, poses, count, exclusions, penalty,
+        use_color_grad,
     )
     return _overlay_scores(queries, database, result)
 
@@ -313,6 +321,7 @@ def overlay_shards(
     max_postiters: int = 30,
     starts: _Starts = "inertial",
     clash_weight: float = 0.0,
+    color_gradient: bool = False,
     scores_only: bool = False,
     mmap: bool = True,
 ) -> Iterator[tuple[ShapeSet, Scores]]:
@@ -323,6 +332,7 @@ def overlay_shards(
     Pass ``mmap=False`` to load legacy archives.
     """
     opt = _check_opt_param(opt_param)
+    use_color_grad = _check_bool(color_gradient, "color_gradient")
     pre, post = _check_iterations(max_preiters, max_postiters)
     mode = _start_mode(starts)
     queries, exclusions = _query_data(queries)
@@ -334,7 +344,7 @@ def overlay_shards(
             _check_force_fields(queries, database)
             yield database, database._gpu._submit_overlay(
                 queries._gpu, opt, scores_only, False, pre, post, mode,
-                exclusions=exclusions, clash_weight=penalty,
+                exclusions=exclusions, clash_weight=penalty, color_gradient=use_color_grad,
             )
 
     for database, result in _finish_overlays(submit_shards()):
@@ -398,6 +408,12 @@ def _check_combo_weights(w_shape: float, w_color: float) -> tuple[float, float]:
     if not (np.isfinite(shape) and np.isfinite(color)) or abs(shape) + abs(color) > float(np.finfo(np.float32).max):
         raise ValueError("combo weights must have a finite absolute sum within float32 range")
     return shape, color
+
+
+def _check_bool(value: object, name: str) -> bool:
+    if isinstance(value, (bool, np.bool_)):
+        return bool(value)
+    raise ValueError(f"{name} must be a boolean")
 
 
 def _check_opt_param(opt_param: float) -> float:

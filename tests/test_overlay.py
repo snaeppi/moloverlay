@@ -695,3 +695,126 @@ def test_chunked_and_parallel_multi_batch_starts_exactness_and_tiling():
     np.testing.assert_allclose(pair_res.transform[0, 1], np.eye(4), atol=1e-6)
     np.testing.assert_allclose(pair_res.shape_tanimoto[1, 2], 1.0, atol=1e-6)
     np.testing.assert_allclose(pair_res.transform[1, 2], np.eye(4), atol=1e-6)
+
+
+@pytest.mark.parametrize("gaussian", ["pubchem", "exact"])
+@pytest.mark.parametrize("opt_param", [0.5, 0.0])
+def test_color_gradient_climb_aligns_shape_symmetric_pharmacophores(gaussian, opt_param):
+    from metalrocs import ColorForceField, ShapeQuery
+
+    atoms = np.array([[0.0, 0.0, 0.0]])
+    radii = [1.7]
+    q_feats = np.array([[1.6, 0.0, 0.0], [0.0, 1.6, 0.0]])
+    theta = np.deg2rad(35.0)
+    rot_z = np.array([
+        [np.cos(theta), -np.sin(theta), 0.0],
+        [np.sin(theta), np.cos(theta), 0.0],
+        [0.0, 0.0, 1.0],
+    ])
+    f_feats = q_feats @ rot_z.T
+
+    for ff in (None, ColorForceField.mills_dean()):
+        q_types = [1, 2] if ff is None else [1, 6]
+        f_weights = None if ff is None else [1.4, 0.8]
+        f_radii = None if ff is None else [1.1, 1.35]
+        q_set = ShapeSet.from_arrays(
+            atoms, radii, feature_coords=q_feats, feature_types=q_types,
+            feature_weights=f_weights, feature_radii=f_radii,
+            force_field=ff, gaussian=gaussian,
+        )
+        f_set = ShapeSet.from_arrays(
+            atoms, radii, feature_coords=f_feats, feature_types=q_types,
+            feature_weights=f_weights, feature_radii=f_radii,
+            force_field=ff, gaussian=gaussian,
+        )
+
+        shape_only_climb = overlay(
+            q_set, f_set, starts="current", opt_param=opt_param, color_gradient=False
+        )
+        joint_climb = overlay(
+            q_set, f_set, starts="current", opt_param=opt_param, color_gradient=True
+        )
+        assert shape_only_climb.color_tanimoto[0] < 0.7
+        assert joint_climb.color_tanimoto[0] > 0.995
+        assert joint_climb.shape_tanimoto[0] > 0.995
+
+        tf = joint_climb.transform[0].astype(np.float64)
+        moved_atoms = atoms @ tf[:3, :3].T + tf[:3, 3]
+        moved_feats = f_feats @ tf[:3, :3].T + tf[:3, 3]
+        moved_set = ShapeSet.from_arrays(
+            moved_atoms, radii, feature_coords=moved_feats, feature_types=q_types,
+            feature_weights=f_weights, feature_radii=f_radii,
+            force_field=ff, gaussian=gaussian,
+        )
+        rescored = score(q_set, moved_set)
+        np.testing.assert_allclose(joint_climb.shape_tanimoto, rescored.shape_tanimoto, atol=1e-4)
+        np.testing.assert_allclose(joint_climb.color_tanimoto, rescored.color_tanimoto, atol=1e-4)
+        np.testing.assert_allclose(joint_climb.overlap, rescored.overlap, rtol=1e-4)
+        np.testing.assert_allclose(joint_climb.color_overlap, rescored.color_overlap, rtol=1e-4)
+
+        lean = overlay(
+            q_set, f_set, starts="current", opt_param=opt_param,
+            color_gradient=True, scores_only=True,
+        )
+        assert lean.transform is None
+        np.testing.assert_array_equal(lean.shape_tanimoto, joint_climb.shape_tanimoto)
+        np.testing.assert_array_equal(lean.color_tanimoto, joint_climb.color_tanimoto)
+
+    q_excl = ShapeQuery(
+        ShapeSet.from_arrays(atoms, radii, feature_coords=q_feats, feature_types=[1, 2], gaussian=gaussian)
+    ).with_exclusions([[0.8, 0.0, 0.0]], [1.5], weights=[0.5])
+    f_plain = ShapeSet.from_arrays(atoms, radii, feature_coords=f_feats, feature_types=[1, 2], gaussian=gaussian)
+    with_clash = overlay(
+        q_excl, f_plain, starts="current", opt_param=opt_param, clash_weight=0.5, color_gradient=True
+    )
+    tf = with_clash.transform[0].astype(np.float64)
+    rescored_clash = score(
+        q_excl,
+        ShapeSet.from_arrays(
+            atoms @ tf[:3, :3].T + tf[:3, 3], radii,
+            feature_coords=f_feats @ tf[:3, :3].T + tf[:3, 3], feature_types=[1, 2],
+            gaussian=gaussian,
+        ),
+    )
+    np.testing.assert_allclose(with_clash.overlap, rescored_clash.overlap, rtol=1e-4)
+    np.testing.assert_allclose(with_clash.color_overlap, rescored_clash.color_overlap, rtol=1e-4)
+    np.testing.assert_allclose(with_clash.clash_overlap, rescored_clash.clash_overlap, rtol=1e-4)
+
+
+def test_color_gradient_edge_cases_and_validation(mols, tmp_path):
+    from metalrocs import screen
+
+    q = ShapeSet.from_rdkit([mols[0]], conf_ids=[0])
+    db = ShapeSet.from_rdkit(mols[:5], conf_ids=[0] * 5)
+
+    same_opt1 = overlay(q, db, opt_param=1.0, color_gradient=True)
+    base_opt1 = overlay(q, db, opt_param=1.0, color_gradient=False)
+    np.testing.assert_array_equal(same_opt1.shape_tanimoto, base_opt1.shape_tanimoto)
+    np.testing.assert_array_equal(same_opt1.color_tanimoto, base_opt1.color_tanimoto)
+    np.testing.assert_array_equal(same_opt1.transform, base_opt1.transform)
+
+    benzene = ShapeSet.from_rdkit([embed("c1ccccc1", 1)])
+    ethanol = ShapeSet.from_rdkit([embed("CCO", 1)])
+    disjoint_cg = overlay(benzene, ethanol, opt_param=0.5, color_gradient=True)
+    disjoint_base = overlay(benzene, ethanol, opt_param=0.5, color_gradient=False)
+    np.testing.assert_array_equal(disjoint_cg.shape_tanimoto, disjoint_base.shape_tanimoto)
+    assert disjoint_cg.color_tanimoto.tolist() == [0.0]
+
+    shard_path = tmp_path / "db.mrocs"
+    db.save(shard_path)
+    expected = overlay(q, db, opt_param=0.5, color_gradient=True)
+    _, sharded = next(overlay_shards(q, [shard_path], opt_param=0.5, color_gradient=True))
+    np.testing.assert_array_equal(sharded.shape_tanimoto[0], expected.shape_tanimoto)
+    np.testing.assert_array_equal(sharded.color_tanimoto[0], expected.color_tanimoto)
+
+    hits = screen(q, db, top_k=5, opt_param=0.5, color_gradient=True, transforms=True)
+    top = hits[0]
+    np.testing.assert_allclose(top.shape_tanimoto, expected.shape_tanimoto[top.conf_index], atol=1e-6)
+    np.testing.assert_allclose(top.color_tanimoto, expected.color_tanimoto[top.conf_index], atol=1e-6)
+    np.testing.assert_allclose(top.transform, expected.transform[top.conf_index], atol=1e-6)
+
+    for bad in ("true", 1, None):
+        with pytest.raises(ValueError, match="color_gradient"):
+            overlay(q, db, color_gradient=bad)
+        with pytest.raises(ValueError, match="color_gradient"):
+            screen(q, db, color_gradient=bad)

@@ -40,6 +40,7 @@ constexpr uint32_t kSpecWeightedAtoms = 1u << 1;
 constexpr uint32_t kSpecHasExclusions = 1u << 2;
 constexpr uint32_t kSpecHasClashPenalty = 1u << 3;
 constexpr uint32_t kSpecCustomColor = 1u << 4;
+constexpr uint32_t kSpecColorGradient = 1u << 5;
 
 id<MTLComputePipelineState> pipeline(id<MTLDevice> device, id<MTLLibrary> library,
                                      NSString *name) {
@@ -64,11 +65,13 @@ id<MTLComputePipelineState> specialized_pipeline(id<MTLDevice> device, id<MTLLib
     bool has_exclusions = (key & kSpecHasExclusions) != 0u;
     bool has_clash_penalty = (key & kSpecHasClashPenalty) != 0u;
     bool custom_color = (key & kSpecCustomColor) != 0u;
+    bool color_gradient = (key & kSpecColorGradient) != 0u;
     [values setConstantValue:&exact type:MTLDataTypeBool atIndex:0];
     [values setConstantValue:&weighted type:MTLDataTypeBool atIndex:1];
     [values setConstantValue:&has_exclusions type:MTLDataTypeBool atIndex:2];
     [values setConstantValue:&has_clash_penalty type:MTLDataTypeBool atIndex:3];
     [values setConstantValue:&custom_color type:MTLDataTypeBool atIndex:4];
+    [values setConstantValue:&color_gradient type:MTLDataTypeBool atIndex:5];
     NSError *error = nil;
     id<MTLFunction> function = [library newFunctionWithName:name
                                              constantValues:values
@@ -1112,26 +1115,29 @@ class Shapes {
   OverlayResult overlay(const Shapes &query, float opt_param, bool scores_only,
                         bool collect_stats, uint32_t pre_iters, uint32_t post_iters,
                         uint32_t start_mode, std::optional<PoseRows> poses, uint32_t start_count,
-                        std::optional<Exclusions> exclusions, float clash_weight) const {
+                        std::optional<Exclusions> exclusions, float clash_weight,
+                        bool color_gradient = false) const {
     return submit_overlay(query, opt_param, scores_only, collect_stats, pre_iters, post_iters,
-                          start_mode, poses, start_count, exclusions, clash_weight).result();
+                          start_mode, poses, start_count, exclusions, clash_weight, color_gradient)
+        .result();
   }
 
   PendingOverlay submit_overlay(const Shapes &query, float opt_param, bool scores_only,
                                 bool collect_stats, uint32_t pre_iters, uint32_t post_iters,
                                 uint32_t start_mode, std::optional<PoseRows> poses,
                                 uint32_t start_count, std::optional<Exclusions> exclusions,
-                                float clash_weight) const {
+                                float clash_weight, bool color_gradient = false) const {
     return submit_overlay_range(query, 0, query.count_, 0, count_, opt_param, scores_only,
                                 collect_stats, pre_iters, post_iters, start_mode, poses,
-                                start_count, exclusions, clash_weight);
+                                start_count, exclusions, clash_weight, color_gradient);
   }
 
   PendingOverlay submit_overlay_range(
       const Shapes &query, size_t q_start, size_t n_q, size_t db_start, size_t n_db,
       float opt_param, bool scores_only, bool collect_stats, uint32_t pre_iters,
       uint32_t post_iters, uint32_t start_mode, std::optional<PoseRows> poses,
-      uint32_t start_count, std::optional<Exclusions> exclusions, float clash_weight) const {
+      uint32_t start_count, std::optional<Exclusions> exclusions, float clash_weight,
+      bool color_gradient = false) const {
     if (exact_ != query.exact_) throw std::invalid_argument("Gaussian modes must match");
     if (pre_iters > UINT32_MAX - post_iters)
       throw std::invalid_argument("total optimizer iterations exceed uint32 range");
@@ -1177,7 +1183,7 @@ class Shapes {
       uint32_t c_flags = color_flags(query);
       uint32_t spec_key = spec_flags(exact_, atom.weight_flags != 0u, atom.n_exclusions != 0u,
                                      atom.n_exclusions != 0u && atom.clash_weight > 0.0f,
-                                     c_flags != 0u);
+                                     c_flags != 0u, color_gradient && opt_param < 1.0f);
       uint32_t max_batches = max_start_batches(query, q_start, n_q, start_mode, start_count);
       OverlayParams base_params{
           static_cast<uint32_t>(n_db), opt_param, scores_only ? 0u : 1u,
@@ -1334,11 +1340,13 @@ class Shapes {
 
  private:
   static uint32_t spec_flags(bool exact, bool weighted_atoms, bool has_exclusions,
-                             bool has_clash_penalty, bool custom_color) {
+                             bool has_clash_penalty, bool custom_color,
+                             bool color_gradient = false) {
     return (exact ? kSpecExact : 0u) | (weighted_atoms ? kSpecWeightedAtoms : 0u) |
            (has_exclusions ? kSpecHasExclusions : 0u) |
            (has_clash_penalty ? kSpecHasClashPenalty : 0u) |
-           (custom_color ? kSpecCustomColor : 0u);
+           (custom_color ? kSpecCustomColor : 0u) |
+           (color_gradient ? kSpecColorGradient : 0u);
   }
 
   static uint32_t max_start_batches(const Shapes &query, size_t q_start, size_t n_q,
@@ -1449,16 +1457,19 @@ NB_MODULE(_core, m) {
            nb::arg("scores_only") = false, nb::arg("collect_stats") = false,
            nb::arg("max_preiters") = 10, nb::arg("max_postiters") = 30,
            nb::arg("start_mode") = 0, nb::arg("initial_poses") = nb::none(), nb::arg("start_count") = 0,
-           nb::arg("exclusions") = nb::none(), nb::arg("clash_weight") = 0.0f)
+           nb::arg("exclusions") = nb::none(), nb::arg("clash_weight") = 0.0f,
+           nb::arg("color_gradient") = false)
       .def("_submit_overlay", &Shapes::submit_overlay, nb::arg("query"), nb::arg("opt_param"),
            nb::arg("scores_only"), nb::arg("collect_stats") = false,
            nb::arg("max_preiters") = 10, nb::arg("max_postiters") = 30,
            nb::arg("start_mode") = 0, nb::arg("initial_poses") = nb::none(), nb::arg("start_count") = 0,
-           nb::arg("exclusions") = nb::none(), nb::arg("clash_weight") = 0.0f)
+           nb::arg("exclusions") = nb::none(), nb::arg("clash_weight") = 0.0f,
+           nb::arg("color_gradient") = false)
       .def("_submit_overlay_range", &Shapes::submit_overlay_range,
            nb::arg("query"), nb::arg("q_start"), nb::arg("n_q"), nb::arg("db_start"), nb::arg("n_db"),
            nb::arg("opt_param"), nb::arg("scores_only"), nb::arg("collect_stats") = false,
            nb::arg("max_preiters") = 10, nb::arg("max_postiters") = 30,
            nb::arg("start_mode") = 0, nb::arg("initial_poses") = nb::none(), nb::arg("start_count") = 0,
-           nb::arg("exclusions") = nb::none(), nb::arg("clash_weight") = 0.0f);
+           nb::arg("exclusions") = nb::none(), nb::arg("clash_weight") = 0.0f,
+           nb::arg("color_gradient") = false);
 }
