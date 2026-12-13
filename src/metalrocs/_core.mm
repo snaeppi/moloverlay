@@ -42,6 +42,10 @@ constexpr uint32_t kSpecHasClashPenalty = 1u << 3;
 constexpr uint32_t kSpecCustomColor = 1u << 4;
 constexpr uint32_t kSpecColorGradient = 1u << 5;
 
+std::string error_text(NSError *error) {
+  return error && error.localizedDescription ? error.localizedDescription.UTF8String : "unknown error";
+}
+
 id<MTLComputePipelineState> pipeline(id<MTLDevice> device, id<MTLLibrary> library,
                                      NSString *name) {
   NSError *error = nil;
@@ -51,8 +55,7 @@ id<MTLComputePipelineState> pipeline(id<MTLDevice> device, id<MTLLibrary> librar
   id<MTLComputePipelineState> state = [device newComputePipelineStateWithFunction:function
                                                                             error:&error];
   if (!state)
-    throw std::runtime_error(std::string("pipeline failed: ") +
-                             error.localizedDescription.UTF8String);
+    throw std::runtime_error("pipeline failed: " + error_text(error));
   return state;
 }
 
@@ -77,13 +80,11 @@ id<MTLComputePipelineState> specialized_pipeline(id<MTLDevice> device, id<MTLLib
                                              constantValues:values
                                                       error:&error];
     if (!function)
-      throw std::runtime_error(std::string("function specialization failed: ") +
-                               error.localizedDescription.UTF8String);
+      throw std::runtime_error("function specialization failed: " + error_text(error));
     id<MTLComputePipelineState> state = [device newComputePipelineStateWithFunction:function
                                                                               error:&error];
     if (!state)
-      throw std::runtime_error(std::string("pipeline failed: ") +
-                               error.localizedDescription.UTF8String);
+      throw std::runtime_error("pipeline failed: " + error_text(error));
     return state;
   }
 }
