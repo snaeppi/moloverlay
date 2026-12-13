@@ -321,14 +321,17 @@ def run(packages, cases, rounds, labels=None):
                 proc.wait()
 
     is_track_b = any(case in TRACK_B_CASES or case in SCREEN_CASES for case in cases)
-    return {
-        "kind": "track-b" if is_track_b else "track-d",
+    versions = {
+        "numpy": np.__version__,
+        "python": platform.python_version(),
+    }
+    if len(packages) == 1 and packages[0] == ACTIVE_PACKAGE:
+        versions["metal-rocs"] = _git_describe()
+    else:
+        versions["runner_commit"] = _git_describe()
+    report = {
         "date": date.today().isoformat(),
-        "versions": {
-            "metal-rocs": _git_describe(),
-            "numpy": np.__version__,
-            "python": platform.python_version(),
-        },
+        "versions": versions,
         "machine": {
             "chip": _chip_name(),
             "macos": platform.mac_ver()[0],
@@ -339,6 +342,9 @@ def run(packages, cases, rounds, labels=None):
         "rounds": rounds,
         "runs": results,
     }
+    if is_track_b:
+        report["kind"] = "track-b"
+    return report
 
 
 if __name__ == "__main__":
@@ -359,6 +365,6 @@ if __name__ == "__main__":
         cases = tuple(args.cases) if args.cases is not None else SUITES[args.suite]
         if len(set(packages)) != len(packages) or args.rounds < 1:
             parser.error("use distinct package directories and at least one round")
-        if args.labels is not None and len(args.labels) != len(packages):
-            parser.error("supply one label per package")
+        if args.labels is not None and (len(args.labels) != len(packages) or len(set(args.labels)) != len(args.labels)):
+            parser.error("supply one distinct label per package")
         print(json.dumps(run(packages, cases, args.rounds, labels=args.labels), indent=2))

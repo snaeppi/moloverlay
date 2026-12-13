@@ -43,6 +43,7 @@ def _write_stage2_fixtures(results: Path) -> None:
         ],
     }))
     (results / "2026-12-13-track-b.json").write_text(json.dumps({
+        "kind": "track-b",
         "date": "2026-12-13",
         "versions": {"metal-rocs": "abc1234"},
         "machine": {"chip": "Apple M4 Pro"},
@@ -52,14 +53,19 @@ def _write_stage2_fixtures(results: Path) -> None:
                 "scores-only": [{"seconds": 0.50, "work": 500_000, "errors": 0}],
             },
             "candidate": {
+                "load": [{"seconds": 0.01, "work": 60_000_000, "errors": 0}],
                 "scores-only": [
                     {"seconds": 0.40, "work": 500_000, "errors": 0},
                     {"seconds": 0.41, "work": 500_000, "errors": 0},
                 ],
-                "weighted-color": [{"seconds": 0.45, "work": 500_000, "errors": 0}],
+                "weighted-color": [
+                    {"seconds": 0.44, "work": 500_000, "errors": 0},
+                    {"seconds": 0.46, "work": 500_000, "errors": 0},
+                ],
                 "color-grad": [{"seconds": 0.62, "work": 500_000, "errors": 0}],
                 "exclusions": [{"seconds": 0.30, "work": 180_000, "errors": 0}],
                 "starts-atoms": [{"seconds": 0.12, "work": 2_000, "errors": 0}],
+                "starts-features": [{"seconds": 0.08, "work": 2_000, "errors": 0}],
                 "exact": [{"seconds": 0.44, "work": 500_000, "errors": 0}],
                 "esp": [{"seconds": 0.05, "work": 5_000, "errors": 0}],
                 "screen-64k": [{"seconds": 2.4, "work": 1_050_000, "errors": 0}],
@@ -178,7 +184,7 @@ def test_stage2_report_kinds_and_index_headlines(tmp_path) -> None:
 
     text = readme.read_text()
     assert "| resident-http | Apple M4 Pro | `abc1234` | 2 sizes up to 1,000,000 confs, 785.0 ms warm |" in text
-    assert "| track-b | Apple M4 Pro | `abc1234` | 10 modes, 1,234,756 pairs/s |" in text
+    assert "| track-b | Apple M4 Pro | `abc1234` | 11 modes, 1,234,756 pairs/s |" in text
     assert "| validation | Apple M4 Pro | `abc1234` | LIT-PCBA, 2 targets, 5 modes, mean AUC 0.600 |" in text
     assert "| validation | Apple M4 Pro | `abc1234` | DUD-E, 1 targets, 5 modes, mean AUC 0.780 |" in text
     assert "| external-comparison | Apple M4 Pro | `abc1234` | CDPL max diff 3.20e-07, ESP-Sim max diff 8.40e-07 |" in text
@@ -212,26 +218,67 @@ def test_plot_renders_stage2_figures_deterministically(tmp_path) -> None:
         assert raw1 == raw2, f"{name} is not deterministic"
 
 
-def test_track_d_cli_rejects_mismatched_labels() -> None:
+def test_track_d_cli_rejects_mismatched_and_duplicate_labels(tmp_path) -> None:
     proc = subprocess.run(
         [sys.executable, str(BENCHMARKS / "track_d.py"), "--labels", "a", "b"],
         capture_output=True, text=True,
     )
     assert proc.returncode != 0
-    assert "one label per package" in proc.stderr
+    assert "distinct label" in proc.stderr
+
+    pkg_a = tmp_path / "a"
+    pkg_b = tmp_path / "b"
+    pkg_a.mkdir()
+    pkg_b.mkdir()
+    dup = subprocess.run(
+        [sys.executable, str(BENCHMARKS / "track_d.py"), str(pkg_a), str(pkg_b), "--labels", "same", "same"],
+        capture_output=True, text=True,
+    )
+    assert dup.returncode != 0
+    assert "distinct label" in dup.stderr
 
 
-def test_reports_track_b_rates_selects_last_variant_by_default() -> None:
+def test_reports_and_index_handle_empty_and_edge_case_reports(tmp_path) -> None:
     spec = importlib.util.spec_from_file_location("bench_reports", BENCHMARKS / "reports.py")
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
+
+    assert mod.track_b_rates({"runs": {}}) == ("", {})
     report = {
         "runs": {
             "base": {"scores-only": [{"seconds": 1.0, "work": 100, "errors": 0}]},
-            "head": {"scores-only": [{"seconds": 0.5, "work": 100, "errors": 0}]},
+            "head": {
+                "load": [{"seconds": 0.01, "work": 50_000_000, "errors": 0}],
+                "scores-only": [{"seconds": 0.5, "work": 100, "errors": 0}],
+            },
         }
     }
     variant, summary = mod.track_b_rates(report)
     assert variant == "head"
+    assert list(summary) == ["scores-only"]
     assert summary["scores-only"]["median_rate"] == pytest.approx(200.0)
+
+    for name in ("index.py", "reports.py"):
+        shutil.copy(BENCHMARKS / name, tmp_path)
+    results = tmp_path / "results"
+    results.mkdir()
+    (results / "2026-12-13-empty-track-b.json").write_text(json.dumps({
+        "kind": "track-b",
+        "runs": {},
+    }))
+    (results / "2026-12-13-reordered-validation.json").write_text(json.dumps({
+        "kind": "validation",
+        "dataset": "Custom",
+        "methods": ["mills_dean_opt05", "pubchem_opt1"],
+        "targets": [
+            {"target": "t1", "methods": {"mills_dean_opt05": {"roc_auc": 0.90, "ef_1pct": 10.0}}},
+            {"target": "t2", "methods": {"pubchem_opt1": {"roc_auc": 0.70, "ef_1pct": 5.0}}},
+        ],
+    }))
+    readme = tmp_path / "README.md"
+    readme.write_text("# Benchmarks\n\n<!-- begin results index -->\n<!-- end results index -->\n")
+    assert run_index(tmp_path).returncode == 0
+    text = readme.read_text()
+    assert "| track-b | - | - | see report |" in text
+    assert "| validation | - | - | Custom, 2 targets, 2 modes, mean AUC 0.700 |" in text

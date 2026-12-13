@@ -13,7 +13,7 @@ import statistics
 import sys
 from pathlib import Path
 
-from reports import read_reports, track_b_rates
+from reports import read_reports, track_b_rates, validation_baseline
 
 HERE = Path(__file__).parent
 RESULTS = HERE / "results"
@@ -46,14 +46,24 @@ def headline(report: dict, kind: str) -> str:
         _, summary = track_b_rates(report)
         if not summary:
             return "see report"
-        ref = summary.get("scores-only") or next(iter(summary.values()))
-        return f"{len(summary)} modes, {ref['median_rate']:,.0f} pairs/s"
+        ref_key = "scores-only" if "scores-only" in summary else next(iter(summary))
+        unit = "fits/s" if ref_key == "esp" else "pairs/s"
+        return f"{len(summary)} modes, {summary[ref_key]['median_rate']:,.0f} {unit}"
     if kind == "validation":
         dataset = report.get("dataset", "dataset")
-        targets = report["targets"]
-        methods = report.get("methods") or list(targets[0]["methods"])
-        baseline = methods[0]
-        mean_auc = statistics.mean(row["methods"][baseline]["roc_auc"] for row in targets)
+        targets = report.get("targets") or []
+        baseline = validation_baseline(report)
+        if not targets or baseline is None:
+            return "see report"
+        methods = report.get("methods") or list(targets[0].get("methods", ()))
+        aucs = [
+            row["methods"][baseline]["roc_auc"]
+            for row in targets
+            if baseline in row.get("methods", {})
+        ]
+        if not aucs:
+            return "see report"
+        mean_auc = statistics.mean(aucs)
         return f"{dataset}, {len(targets)} targets, {len(methods)} modes, mean AUC {mean_auc:.3f}"
     if kind == "external-comparison":
         parts = []

@@ -8,6 +8,7 @@ TRACK_B_CASE_NAMES = frozenset({
     "weighted-color", "color-grad", "exclusions", "starts-atoms", "starts-features",
     "exact", "esp", "screen-64k", "screen-256k", "screen-1m",
 })
+TRACK_B_RATE_CASES = TRACK_B_CASE_NAMES | frozenset({"scores-only", "joint"})
 
 
 @dataclass(frozen=True)
@@ -70,18 +71,33 @@ def rdkit_align_only_rates(pool: dict) -> list[float]:
     ]
 
 
-def track_b_rates(report: dict, variant: str | None = None) -> tuple[str, dict[str, dict[str, float]]]:
-    runs = report["runs"]
+def track_b_rates(
+    report: dict,
+    variant: str | None = None,
+    *,
+    rate_cases_only: bool = True,
+) -> tuple[str, dict[str, dict[str, float]]]:
+    runs = report.get("runs")
+    if not isinstance(runs, dict) or not runs:
+        return "", {}
     chosen = variant if variant is not None else list(runs)[-1]
-    cases = runs[chosen]
+    cases = runs.get(chosen)
+    if not isinstance(cases, dict):
+        return chosen, {}
     summary = {}
     for case, samples in cases.items():
+        if rate_cases_only and case not in TRACK_B_RATE_CASES:
+            continue
         if not samples:
             continue
-        rates = [row["work"] / row["seconds"] for row in samples if row.get("seconds", 0) > 0]
-        times_ms = [row["seconds"] * 1000.0 for row in samples]
-        if not rates:
+        valid = [
+            row for row in samples
+            if isinstance(row, dict) and row.get("seconds", 0) > 0 and "work" in row
+        ]
+        if not valid:
             continue
+        rates = [row["work"] / row["seconds"] for row in valid]
+        times_ms = [row["seconds"] * 1000.0 for row in valid]
         summary[case] = {
             "median_rate": statistics.median(rates),
             "min_rate": min(rates),
@@ -89,6 +105,21 @@ def track_b_rates(report: dict, variant: str | None = None) -> tuple[str, dict[s
             "median_ms": statistics.median(times_ms),
             "min_ms": min(times_ms),
             "max_ms": max(times_ms),
-            "work": float(samples[0]["work"]),
+            "work": float(valid[0]["work"]),
         }
     return chosen, summary
+
+
+def validation_baseline(report: dict) -> str | None:
+    targets = report.get("targets") or []
+    if not targets:
+        return None
+    methods = report.get("methods") or list(targets[0].get("methods", ()))
+    if not methods:
+        return None
+    if "pubchem_opt1" in methods and any("pubchem_opt1" in row.get("methods", {}) for row in targets):
+        return "pubchem_opt1"
+    for method in methods:
+        if any(method in row.get("methods", {}) for row in targets):
+            return method
+    return None

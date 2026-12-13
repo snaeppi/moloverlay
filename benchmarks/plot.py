@@ -17,7 +17,7 @@ matplotlib.rcParams["svg.hashsalt"] = "metal-rocs"
 import matplotlib.pyplot as plt
 import numpy as np
 
-from reports import Report, rdkit_align_only_rates, read_reports, track_b_rates
+from reports import Report, rdkit_align_only_rates, read_reports, track_b_rates, validation_baseline
 
 HERE = Path(__file__).parent
 RESULTS = HERE / "results"
@@ -328,11 +328,13 @@ def progression(theme: dict, reports: list[Report]):
 
 
 def _fmt_count(value: float) -> str:
-    if value >= 1_000_000:
+    if value >= 999_500:
         return f"{value / 1_000_000:.1f}M".replace(".0M", "M")
     if value >= 1_000:
+        if value < 10_000:
+            return f"{value / 1_000:.1f}k".replace(".0k", "k")
         return f"{value / 1_000:.0f}k"
-    return str(int(value))
+    return str(int(round(value)))
 
 
 def resident_http(theme: dict, source: Report):
@@ -360,7 +362,8 @@ def resident_http(theme: dict, source: Report):
     left.set_ylim(bottom=0)
     style(left, theme, grid_axis="y")
     left.legend(frameon=False, fontsize=8.5, loc="upper left", labelcolor=theme["text"])
-    title(left, theme, "Resident HTTP latency", f"top_k={report['request']['top_k']}, loopback POST /screen")
+    top_k = report.get("request", {}).get("top_k", "?")
+    title(left, theme, "Resident HTTP latency", f"top_k={top_k}, loopback POST /screen")
 
     width = 0.26
     right.bar(x - width, archive_mib, width=width, color=theme["muted"], label="Archive size")
@@ -471,14 +474,18 @@ def lit_pcba_enrichment(theme: dict, source: Report):
 
 def validation_ablations(theme: dict, sources: list[Report]):
     datasets = []
+    baselines = []
     for entry in sources:
         data = entry.data
-        rows = data["targets"]
-        methods = data.get("methods") or list(rows[0]["methods"])
-        baseline = "pubchem_opt1" if "pubchem_opt1" in methods else methods[0]
+        rows = data.get("targets") or []
+        baseline = validation_baseline(data)
+        if not rows or baseline is None:
+            continue
+        methods = data.get("methods") or list(rows[0].get("methods", ()))
         others = [m for m in methods if m != baseline]
         if not others:
             continue
+        baselines.append(baseline)
         datasets.append((data.get("dataset", entry.path.stem), baseline, others, rows))
 
     all_methods = []
@@ -529,9 +536,11 @@ def validation_ablations(theme: dict, sources: list[Report]):
             )
 
     method_labels = [METHOD_LABELS.get(m, m) for m in all_methods]
+    unique_baselines = list(dict.fromkeys(baselines))
+    base_label = METHOD_LABELS.get(unique_baselines[0], unique_baselines[0]) if len(unique_baselines) == 1 else "baseline"
     for ax, xlabel, heading in (
-        (left, "mean delta ROC-AUC vs PubChem (opt=1.0)", "ROC-AUC change across ablations"),
-        (right, "mean delta EF1% vs PubChem (opt=1.0)", "EF1% change across ablations"),
+        (left, f"mean delta ROC-AUC vs {base_label}", "ROC-AUC change across ablations"),
+        (right, f"mean delta EF1% vs {base_label}", "EF1% change across ablations"),
     ):
         ax.axvline(0.0, color=theme["text"], linewidth=0.8, alpha=0.6)
         ax.set_yticks(y, method_labels if ax is left else [""] * len(all_methods), fontsize=8.5)
@@ -594,7 +603,7 @@ def main() -> int:
         figures.append(("dude-residuals", residuals, with_histograms[-1]))
     if resident_http_runs:
         figures.append(("resident-http", resident_http, resident_http_runs[-1]))
-    if track_b_runs:
+    if track_b_runs and track_b_rates(track_b_runs[-1].data)[1]:
         figures.append(("track-b", track_b_throughput, track_b_runs[-1]))
     if lit_pcba_runs:
         figures.append(("lit-pcba", lit_pcba_enrichment, lit_pcba_runs[-1]))
