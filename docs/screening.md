@@ -27,7 +27,7 @@ metalrocs screen query.sdf shards/*.mrocs --top-k 25 --csv hits.csv
 
 Use one `--source` for shards prepared from the same library. For shards from separate inputs, repeat `--source` in archive order. Pass `--group-by _Name` or `--group-by PROPERTY` on SDF inputs to group conformers under one molecule index (disallowed on CXSMILES). In single-archive preparation all matching records share an index; with `--shard-size`, matching retained records must be consecutive to stay in one molecule index and shard (with `--skip-invalid`, skipped records do not split a group), and nonconsecutive repeated keys fail with an error and exit status `2` (`ShapeSet.iter_sdf` raises `ValueError` in Python). Use `--no-mmap` to include legacy `.npz` archives.
 
-`metalrocs prepare` accepts `--force-field mills-dean` or a custom JSON file path (cannot be combined with `--shape-only`), `--gaussian exact`, `--group-by`, `--workers`, and `--skip-invalid`. `metalrocs screen` accepts SDF, 3D CXSMILES, prepared archives (`.mrocs` or `.npz`), and `.sq` `ShapeQuery` files as `QUERY`, automatically matches the database `force_field` and `gaussian` mode when preparing SDF or CXSMILES queries, and exposes `--by`, `--fusion`, `--opt-param`, `--starts`, `--clash-weight`, `--w-shape`, `--w-color`, `--rrf-k`, `--max-preiters`, `--max-postiters`, and `--per-conformer`. When the query carries pocket exclusions, `clash_overlap` is written to the CSV, Parquet, and aligned SDF outputs.
+`metalrocs prepare` accepts `--force-field mills-dean` or a custom JSON file path (cannot be combined with `--shape-only`), `--gaussian exact`, `--group-by`, `--workers`, and `--skip-invalid`. `metalrocs screen` accepts SDF, 3D CXSMILES, prepared archives (`.mrocs` or `.npz`), and `.sq` `ShapeQuery` files as `QUERY`, automatically matches the database `force_field` and `gaussian` mode when preparing SDF or CXSMILES queries, and exposes `--by`, `--fusion`, `--opt-param`, `--color-gradient`, `--starts`, `--clash-weight`, `--w-shape`, `--w-color`, `--rrf-k`, `--max-preiters`, `--max-postiters`, and `--per-conformer`. When the query carries pocket exclusions, `clash_overlap` is written to the CSV, Parquet, and aligned SDF outputs.
 
 ## Rank and compare conformers in Python
 
@@ -48,7 +48,7 @@ The default keeps one hit per molecule. Set `per_molecule=False` to rank conform
 
 - `fusion="max"` takes each conformer's highest score across query conformers. `fusion="mean"` takes its average score. The highest scoring query provides the pose.
 - `fusion="rrf"` ranks the whole library for each query and adds the reciprocal rank contributions (`1 / (rrf_k + rank)`). With molecule reduction enabled, each query contributes the molecule's best conformer. The best rank provides the pose. Exact RRF uses temporary disk space for the per-query rankings.
-- `by` selects the ranking metric, `opt_param` controls how shape and color influence pose search, and `w_shape` / `w_color` scale `by="combo"` scores.
+- `by` selects the ranking metric, `opt_param` controls how shape and color influence pose search, `color_gradient=True` adds the analytic color gradient to the line search when `opt_param < 1.0`, and `w_shape` / `w_color` scale `by="combo"` scores.
 - `starts`, `clash_weight`, `max_preiters`, `max_postiters`, `chunk_size`, and `mmap` mirror the search and archive-loading controls.
 
 Use `all_vs_all(database)` to iterate directed similarity blocks as `(query_slice, fit_slice, scores)`. Use `knn(database, 10)` to iterate `(query_slice, neighbor_indices, scores)` with each query's own conformer excluded.
@@ -76,7 +76,7 @@ python -c 'import json; from pathlib import Path; print(json.dumps({"sdf": Path(
 	| curl --json @- http://127.0.0.1:8765/screen
 ```
 
-The response has a `hits` array in rank order (including `"clash_overlap"` when querying with exclusions). Use `by`, `fusion`, `rrf_k`, `opt_param`, `w_shape`, `w_color`, `starts`, `clash_weight`, `max_preiters`, `max_postiters`, and `per_molecule` as in Python. Pass `exclusions` as a JSON list of `[x, y, z, radius, weight]` rows with a single SDF query; `exclusions` cannot be combined with `sq`. Request `"transforms": true` for the 4×4 transform on each hit. `GET /health` returns the total conformer count.
+The response has a `hits` array in rank order (including `"clash_overlap"` when querying with exclusions). Use `by`, `fusion`, `rrf_k`, `opt_param`, `color_gradient`, `w_shape`, `w_color`, `starts`, `clash_weight`, `max_preiters`, `max_postiters`, and `per_molecule` as in Python. Pass `exclusions` as a JSON list of `[x, y, z, radius, weight]` rows with a single SDF query; `exclusions` cannot be combined with `sq`. Request `"transforms": true` for the 4×4 transform on each hit. `GET /health` returns the total conformer count.
 
 ## Inspect aligned hits
 

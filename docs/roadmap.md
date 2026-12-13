@@ -7,7 +7,7 @@ Work is organized into five tracks and executed in stages separated by whether w
 | Track | Focus | Needs quiet GPU? | Main dependencies |
 | --- | --- | --- | --- |
 | [Track A](#track-a-data-format-metadata-and-scoring-metrics) | 16 KB-aligned `.mrocs` + `mmap`, molecule metadata, Tversky & `ScaledColor` | No | Complete; provides schema fields for Track B and Track C `mmap` |
-| [Track B](#track-b-search-algorithms-and-scientific-features) | `ShapeQuery`, color force fields, exclusion volumes, subshape, custom starts, electrostatics | No (baseline perf) | Core features and Stage 1 workflow helpers complete; GPU electrostatic transforms and optional color-gradient climb remain |
+| [Track B](#track-b-search-algorithms-and-scientific-features) | `ShapeQuery`, color force fields, exclusion volumes, subshape, custom starts, electrostatics | No (baseline perf) | Complete through Stage 2 (including GPU electrostatic transforms and opt-in color-gradient climb) |
 | [Track C](#track-c-large-scale-screening-cli-and-fastrocs-server) | Chunked `top_k`, `all_vs_all`, sharded `mmap`, CLI, persistent HTTP server | No | Complete |
 | [Track D](#track-d-kernel-optimization-and-precision-modes) | Idle-GPU baselines, float32 kernel tuning, function constants, precision decisions, async streaming | **Yes** (timing & tuning) | Runs opportunistically on an idle machine after major kernel changes |
 | [Track E](#track-e-documentation-benchmarks-visuals-and-distribution) | `benchmarks/README.md`, plots, user docs, validation studies, PyPI/conda-forge, CPU CI | Mixed (**Yes** for final timing runs & perf plots; No for validation & packaging) | Advances continuously alongside other tracks |
@@ -17,7 +17,7 @@ Work is organized into five tracks and executed in stages separated by whether w
 | Stage | Focus | Needs idle GPU? | Main deliverables |
 | --- | --- | --- | --- |
 | [Stage 1](#stage-1-track-b-and-track-c-integration-and-screening-ergonomics) (Complete) | Track B and Track C integration & ergonomics | No | Wire `ShapeQuery`/Track B into `screen`, CLI, and `serve`; multi-conformer SDF grouping; `O(K log K)` aligned-SDF export; lift chunk clamp & speed up RRF |
-| [Stage 2](#stage-2-scientific-validation-kernel-prototypes-and-benchmark-tooling) | Scientific validation, new kernels & plot tooling | No | LIT-PCBA, Mills-Dean/exclusions/consensus/ESP ablations; correctness-tested kernel refactors & optional color-gradient climb; extended benchmark/plot scripts |
+| [Stage 2](#stage-2-scientific-validation-kernel-prototypes-and-benchmark-tooling) (Complete) | Scientific validation, new kernels & plot tooling | No | LIT-PCBA, Mills-Dean/exclusions/consensus/ESP ablations; correctness-tested kernel refactors & optional color-gradient climb; extended benchmark/plot scripts |
 | [Stage 3](#stage-3-idle-gpu-performance-audit-kernel-tuning-and-final-plots) | Idle-GPU perf audit, tuning & final docs plots | **Yes** | Post-Track B regression check, A/B tune function constants & exclusion lane split, `serve.py` scaling runs, clean headline reports & regenerated SVGs |
 | [Stage 4](#stage-4-packaging-hardening-pypi-conda-forge-and-cpu-ci) | Packaging portability, PyPI, conda-forge & CPU CI | No | Replace `#embed` via CMake, CPU-only GitHub Actions CI, publish wheels/sdist to PyPI, update repo install docs, submit conda-forge feedstock |
 | [Stage 5](#stage-5-multi-chip-profiling-and-architecture-tuning) | Multi-chip profiling & `kSimdGroups` tuning | **Yes** (+ M1–M3 hardware) | Collect M1/M2/M3 and M4 Max/Ultra `run.py` reports; parameterize `kSimdGroups` if profiling warrants it |
@@ -34,11 +34,11 @@ Work is organized into five tracks and executed in stages separated by whether w
 
 ### Stage 2: Scientific validation, kernel prototypes, and benchmark tooling
 
-*Not blocked on an idle GPU.* Enrichment metrics and oracle parity checks are deterministic and do not depend on quiet GPU timings.
+*Complete.* Enrichment metrics and oracle parity checks are deterministic and do not depend on quiet GPU timings.
 
-- Run deterministic virtual screening studies (Track E): LIT-PCBA, Mills-Dean and receptor exclusion-volume ablations on DUD-E and LIT-PCBA, consensus query and electrostatic rescoring validation on aligned hits, and `gaussian="exact"` comparison against external engines.
-- Implement and oracle-test kernel work at baseline performance (Track B / Track D): split receptor exclusions across `lanes.groups` in `overlap_gradient`, add Metal `MTLFunctionConstantValues` pipeline specialization for `overlay` and `score_pair`, move per-fit transforms into `esp_score`, chunk or parallelize large `starts="atoms"|"features"` dispatches for GPU watchdog safety, and optionally prototype opt-in joint shape+color gradient optimization.
-- Prepare measurement and plotting scripts for Stage 3: add Track B and `screen` chunk-size cases to `benchmarks/track_d.py`, and extend `benchmarks/reports.py`, `benchmarks/index.py`, and `benchmarks/plot.py` to index and render resident HTTP scaling, Track B mode throughput, and LIT-PCBA/ablation figures (rendering the Stage 2 scientific figures immediately).
+- [x] Run deterministic virtual screening studies (Track E): LIT-PCBA (`6` multi-template targets, `116,001` molecules, zero subsampling), Mills-Dean and receptor exclusion-volume ablations on DUD-E (`8` diverse targets, `112,760` molecules) and LIT-PCBA, consensus query vs multi-template RRF and electrostatic rescoring validation on aligned hits, and `gaussian="exact"` / ESP comparisons against `CDPKit 1.3.0` (`CDPL.Shape`) and `espsim 0.0.1`.
+- [x] Implement and oracle-test kernel work at baseline performance (Track B / Track D): split receptor exclusions across `lanes.groups` in `overlap_gradient` and `clash_sum`, add Metal `MTLFunctionConstantValues` pipeline specialization for `overlay`, `overlay_partial`, `overlay_reduce`, and `score_pair`, move per-fit transforms into `esp_score`, chunk and parallelize large `starts="atoms"|"features"|"rings"` and `initial_poses` dispatches for GPU watchdog safety, and add opt-in joint shape+color gradient climb (`color_gradient=True`, `--color-gradient`, `"color_gradient"`).
+- [x] Prepare measurement and plotting scripts for Stage 3: add Track B and `screen` chunk-size cases to `benchmarks/track_d.py`, and extend `benchmarks/reports.py`, `benchmarks/index.py`, and `benchmarks/plot.py` to index and render resident HTTP scaling, Track B mode throughput, and LIT-PCBA/ablation figures (with Stage 2 `lit-pcba` and `ablations` light/dark SVGs rendered).
 
 ### Stage 3: Idle-GPU performance audit, kernel tuning, and final plots
 
@@ -107,8 +107,8 @@ Expand from RDKit `rdShapeAlign` parity to a full ROCS feature set. Implement ea
 - [x] **Exact Gaussian mode.** `gaussian="exact"` uses the full-range exponential for shape and color. The default uses the RDKit-compatible PubChem approximation and cutoff.
 - [x] **3D electrostatic rescoring.** `electrostatic_score` computes the signed ESP-Sim Gaussian Tanimoto for fixed poses using supplied partial charges.
 - [x] **Workflow helpers (Stage 1).** `ShapeQuery.with_receptor` extracts pocket exclusions at the RDKit boundary, `electrostatic_score_rdkit` computes or reads partial charges and rescores aligned poses, and `ColorForceField` exposes public JSON serialization.
-- [ ] **GPU-side electrostatic pose transforms (Stage 2).** Move per-fit coordinate transforms into `esp_score`.
-- [ ] **Joint shape and color gradient climb (Stage 2).** Add an opt-in search mode that includes the analytic color Gaussian gradient inside the line search, beyond RDKit's shape-gradient-only climb.
+- [x] **GPU-side electrostatic pose transforms (Stage 2).** Move per-fit coordinate transforms into `esp_score` (skipping fit self-overlap re-evaluation for rigid transforms).
+- [x] **Joint shape and color gradient climb (Stage 2).** Opt-in `color_gradient=True` (`--color-gradient` in CLI, `"color_gradient"` in HTTP `POST /screen`) adds the analytic color Gaussian gradient inside the line search when `opt_param < 1.0`.
 
 [Track B recipes](cookbook.md#refine-a-pose-or-align-a-fragment) · [Scoring and search design](design.md#scoring-model)
 
@@ -137,9 +137,9 @@ Run timing comparisons and tuning on an idle GPU with repeatable thermals (Stage
   - [x] Benchmark inner-loop unrolling. Four-way unrolling cut resident batch wall time by 0.9% with identical scores.
   - [x] Time the `half` 7-pose nudged start picker. The prototype saved less than 0.5% and increased the number of NCI score differences. The picker uses `float32`.
   - [x] Overlap shard loading and upload with GPU execution. `overlay_shards` uses two pending Metal command buffers and returns the same scores and transforms as resident overlay.
-  - [ ] Measure default search after the Track B kernel changes against `f707217` and record baselines for weighted color, fragment starts, receptor exclusions, exact Gaussian, and `electrostatic_score` (Stage 2 harness; Stage 3 idle-GPU run).
-  - [ ] Specialize `overlay` and `score_pair` with Metal function constants (`MTLFunctionConstantValues`) so the default fast path skips Track B inner-loop branches (Stage 2 implementation; Stage 3 A/B timing).
-  - [ ] Split receptor exclusions across `lanes.groups` in `overlap_gradient` (instead of running only on `g == 0`) and chunk or parallelize large `starts="atoms"|"features"` dispatches for GPU watchdog safety (Stage 2 implementation; Stage 3 A/B timing).
+  - [ ] Measure default search after the Track B kernel changes against `f707217` and record baselines for weighted color, fragment starts, receptor exclusions, exact Gaussian, and `electrostatic_score` (Stage 2 harness complete in `benchmarks/track_d.py`; Stage 3 idle-GPU run remaining).
+  - [ ] Specialize `overlay` and `score_pair` with Metal function constants (`MTLFunctionConstantValues`) so the default fast path skips Track B inner-loop branches (Stage 2 implementation and oracle parity complete; Stage 3 idle-GPU A/B timing remaining).
+  - [ ] Split receptor exclusions across `lanes.groups` in `overlap_gradient` (instead of running only on `g == 0`) and chunk or parallelize large `starts="atoms"|"features"` dispatches for GPU watchdog safety (Stage 2 implementation and oracle parity complete; Stage 3 idle-GPU A/B timing remaining).
   - [ ] Tune `screen` chunk sizing on multi-query workloads and evaluate `MTLBinaryArchive` shader caching if cold-start Metal compilation is material for CLI/`serve` startup (Stage 3).
 - **Precision mode experiments.**
   - [x] Evaluate mixed precision for Cycle 0 with `float32` polishing, and half-precision gradient products with a `float32` objective. Both prototypes slowed the search and missed the RDKit accuracy bars. Search uses `float32`.
@@ -158,13 +158,13 @@ Make `metal-rocs` easy to understand, verify, reproduce, and install.
 - [x] **Track B recipes.** Document pose refinement, fragment starts, custom force fields, consensus queries, exclusions, and fixed-pose electrostatic rescoring. [Cookbook](cookbook.md#refine-a-pose-or-align-a-fragment)
 - [x] **Large-library screening guide.** Document sharded preparation, ranking and fusion, similarity blocks, CLI exports, and the resident HTTP API. [Screening guide](screening.md)
 - [x] **Desktop viewer macros.** Send 3D SDF queries from PyMOL and ChimeraX and open the aligned hits returned by the resident server. [Viewer commands](screening.md#inspect-aligned-hits)
-- [ ] **Large-library measurements and new plots (Stage 2 tooling; Stage 3 idle-GPU runs).** Record mapped startup, resident memory, and HTTP screening latency at several library sizes on an idle GPU ([Resident HTTP benchmark](../benchmarks/README.md#resident-http-screening)), and extend `benchmarks/reports.py`, `index.py`, and `plot.py` to index and plot resident HTTP scaling, Track B throughput, and scientific ablations.
+- [ ] **Large-library measurements and new plots (Stage 2 tooling complete; Stage 3 idle-GPU runs remaining).** `benchmarks/reports.py`, `index.py`, and `plot.py` now index and render resident HTTP scaling, Track B throughput, LIT-PCBA, and ablation figures (Stage 2 scientific SVGs rendered); recording idle-GPU mapped startup, resident memory, and HTTP screening latency ([Resident HTTP benchmark](../benchmarks/README.md#resident-http-screening)) remains for Stage 3.
 - [ ] **Clean post-Track B/C headline reports (Stage 3).** Re-run `benchmarks/run.py` (and DUD-E enrichment if kernels change) on a clean commit and regenerate README figures so published results no longer cite pre-Track B `f707217` or `-dirty`.
-- **Expanded virtual screening validation (Stage 2; no idle GPU needed)**
+- **Expanded virtual screening validation (Stage 2; complete)**
   - [x] Run all eight DUD-E diverse targets with zero subsampling and ablate `opt_param` against default RDKit. [Eight-target report](../benchmarks/results/2026-11-29-dude-enrichment.md)
-  - [ ] Benchmark LIT-PCBA.
-  - [ ] Ablate Mills-Dean color features and exclusion volumes in virtual screening.
-  - [ ] Validate consensus queries and electrostatic rescoring on aligned screening hits. Compare exact Gaussian scoring with external engines where the settings match.
+  - [x] Benchmark LIT-PCBA. [Six-target multi-template LIT-PCBA report](../benchmarks/results/2026-12-13-lit-pcba-validation.md)
+  - [x] Ablate Mills-Dean color features, color-gradient climb, and receptor exclusion volumes in virtual screening across DUD-E and LIT-PCBA. [DUD-E ablations](../benchmarks/results/2026-12-13-dude-ablations.md) · [LIT-PCBA ablations](../benchmarks/results/2026-12-13-lit-pcba-validation.md)
+  - [x] Validate consensus queries vs multi-template RRF and electrostatic rescoring on aligned screening hits, and compare `gaussian="exact"` and ESP scoring with `CDPKit 1.3.0` (`CDPL.Shape`) and `espsim 0.0.1`. [External engine comparison](../benchmarks/results/2026-12-13-external-exact-comparison.md)
 - **Packaging and ecosystem (Stage 4; no idle GPU needed)**
   - [x] Generate `_core.pyi` using nanobind and verify that wheels include it (PR #17).
   - [ ] Replace C23 `#embed` with a CMake-generated header for broader macOS/conda-forge Clang compatibility, verify `docs/pypi.md` and `twine check --strict` in `scripts/build-wheels.sh`, and add a CPU-only GitHub Actions workflow (`index.py --check`, `enrichment.py --self-test`, `plot.py` determinism, `_core.pyi` type checks).

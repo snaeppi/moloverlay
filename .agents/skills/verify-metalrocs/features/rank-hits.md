@@ -11,7 +11,7 @@ Screen a 3D query (`ShapeSet`, `.sq` `ShapeQuery`, archive, SDF, or 3D CXSMILES)
 
 ## How to get to it (user POV)
 
-- In a terminal, run `metalrocs screen QUERY DATABASE [DATABASE ...]`. Pass SDF, 3D CXSMILES, `.sq`, `.mrocs`, or `.npz` as `QUERY` (SDF/CXSMILES queries automatically match `force_field` and `gaussian` from the first database archive), plus `--by`, `--fusion`, `--rrf-k`, `--w-shape`, `--w-color`, `--opt-param`, `--starts`, `--clash-weight`, `--max-preiters`, `--max-postiters`, `--per-conformer`, and `--no-mmap`.
+- In a terminal, run `metalrocs screen QUERY DATABASE [DATABASE ...]`. Pass SDF, 3D CXSMILES, `.sq`, `.mrocs`, or `.npz` as `QUERY` (SDF/CXSMILES queries automatically match `force_field` and `gaussian` from the first database archive), plus `--by`, `--fusion`, `--rrf-k`, `--w-shape`, `--w-color`, `--opt-param`, `--color-gradient`, `--starts`, `--clash-weight`, `--max-preiters`, `--max-postiters`, `--per-conformer`, and `--no-mmap`.
 - In Python, call `screen(queries, database, ...)` with a `ShapeSet` or `ShapeQuery` and a resident `ShapeSet` or iterable of paths; call `all_vs_all(database)` and `knn(database, k)` for conformer similarity matrices and neighbor tables.
 
 ## Driving it with the CLI and Python
@@ -53,7 +53,7 @@ record rank-auto-rrf "$MR_CLI" screen "$MR_WORK/queries2.sdf" "$MR_WORK/exact-sh
 record rank-per-conf "$MR_CLI" screen "$MR_WORK/queries2.sdf" "$MR_WORK/exact-shards"/part-*.mrocs \
   --fusion rrf --rrf-k 10 --per-conformer --top-k 4 --csv "$MR_EVIDENCE/per-conf.csv"
 record rank-sq-clash "$MR_CLI" screen "$MR_WORK/query.sq" "$MR_WORK/exact-shards"/part-*.mrocs \
-  --top-k 2 --clash-weight 0.25 --starts inertial \
+  --top-k 2 --opt-param 0.5 --color-gradient --clash-weight 0.25 --starts inertial \
   --csv "$MR_EVIDENCE/clash.csv" --parquet "$MR_EVIDENCE/clash.parquet"
 
 record rank-readback "$MR_PY" -c '
@@ -140,7 +140,7 @@ assert cl_table.column_names == clash_cols and cl_table.schema.field("clash_over
 cl_parquet = cl_table.to_pylist()
 assert cl_rows[0]["name"] == "matched-diol" and float(cl_rows[0]["clash_overlap"]) > 0.0
 assert math.isclose(cl_parquet[0]["clash_overlap"], float(cl_rows[0]["clash_overlap"]), rel_tol=1e-6)
-py_clash = screen(ShapeQuery.load(work / "query.sq"), exact_shards, top_k=2, clash_weight=0.25)
+py_clash = screen(ShapeQuery.load(work / "query.sq"), exact_shards, top_k=2, opt_param=0.5, color_gradient=True, clash_weight=0.25)
 assert math.isclose(py_clash[0].clash_overlap, float(cl_rows[0]["clash_overlap"]), rel_tol=1e-6)
 
 dense = np.empty((3, 3), dtype=np.float32)

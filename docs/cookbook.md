@@ -52,7 +52,7 @@ top_rows = best.combo.argsort(axis=1)[:, ::-1][:, :10]
 print(best.mol_index[top_rows])
 ```
 
-Score arrays have shape `(Q, N)`, with queries on the first axis. The reduced arrays have shape `(Q, M)`, with one column per molecule. `opt_param=0.5` gives shape and color equal weight during pose search. Each query has its own ranking.
+Score arrays have shape `(Q, N)`, with queries on the first axis. The reduced arrays have shape `(Q, M)`, with one column per molecule. `opt_param=0.5` gives shape and color equal weight during pose selection while keeping RDKit's shape-gradient climb. Add `color_gradient=True` to include the analytic color Gaussian gradient inside the line search as well. Each query has its own ranking.
 
 ## Score poses already in the query coordinate system
 
@@ -140,7 +140,7 @@ esp = electrostatic_score(
 print(float(esp[0]))
 ```
 
-Omit `transform` if both poses already share a coordinate system. For multiple fits, concatenate their atom rows and pass `fit_offsets` plus their `(N, 4, 4)` transforms. You can also call `electrostatic_score_rdkit(query_mol, fit_mols, query_conf_id=-1, fit_conf_ids=None, charges="gasteiger", charge_prop=None, add_hs=None, transform=scores.transform)` to compute Gasteiger (`charges="gasteiger"`) or MMFF94 (`charges="mmff"`) partial charges with explicit hydrogens on copies of RDKit molecules (`add_hs` defaults to `True` here), or pass `charge_prop` to read precomputed atomic charges (`add_hs` defaults to `False` and `add_hs=True` raises). The returned array contains one signed ESP Tanimoto per fit. The score uses the ESP-Sim Gaussian approximation. [ESP-Sim](https://github.com/hesther/espsim)
+Omit `transform` if both poses already share a coordinate system. For multiple fits, concatenate their atom rows and pass `fit_offsets` plus their `(N, 4, 4)` transforms; the Metal `esp_score` kernel applies each fit's transform directly on the GPU. You can also call `electrostatic_score_rdkit(query_mol, fit_mols, query_conf_id=-1, fit_conf_ids=None, charges="gasteiger", charge_prop=None, add_hs=None, transform=scores.transform)` to compute Gasteiger (`charges="gasteiger"`) or MMFF94 (`charges="mmff"`) partial charges with explicit hydrogens on copies of RDKit molecules (`add_hs` defaults to `True` here), or pass `charge_prop` to read precomputed atomic charges (`add_hs` defaults to `False` and `add_hs=True` raises). The returned array contains one signed ESP Tanimoto per fit. The score uses the ESP-Sim Gaussian approximation. [ESP-Sim](https://github.com/hesther/espsim)
 
 ## Export aligned hits with scores
 

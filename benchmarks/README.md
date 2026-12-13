@@ -11,9 +11,11 @@ Run the measurements from the repository root on an Apple Silicon Mac. The [resu
 | `conformers.py` | Embed and cache NCI conformers | `.cache/<name>-<key>.pkl` |
 | `data/select_nci.py` | Regenerate the NCI subset from RDKit's bundled data | `data/database.smi` and `data/queries.smi` |
 | `peak_fp32.swift` | Measure fused multiply-add throughput on the GPU | Lane operations per second on standard output |
-| `track_d.py` | Compare installed builds over the same prepared NCI inputs | Raw timing samples on standard output |
+| `track_d.py` | Compare installed builds or Track B / `screen` chunk modes over prepared NCI inputs | Structured JSON on standard output |
 | `track_d_shards.py` | Compare serial and double-buffered overlay of the same archives | JSON checksums and timings on standard output |
 | `serve.py` | Measure resident HTTP screening for prepared libraries | JSON on standard output |
+| `validation.py` | Run deterministic DUD-E and LIT-PCBA ablations (Mills-Dean, color gradient, exclusions, consensus, RRF, ESP) | `results/<date>-{dude-ablations,lit-pcba-validation}.json` and `.md` |
+| `external_exact.py` | Compare `gaussian="exact"` and `electrostatic_score_rdkit` against `CDPKit` and `espsim` | `results/<date>-external-exact-comparison.json` and `.md` |
 | `plot.py` | Render the figures from the JSON reports | Light and dark SVG or PNG files |
 | `index.py` | Update the results index below | This file |
 
@@ -49,7 +51,18 @@ uv run python benchmarks/track_d_shards.py --help
 
 `conformers.py` caches its output by SMILES content, conformer count, seed, and RDKit version. Run `select_nci.py` only when regenerating the checked-in input files. It selects single-component molecules with 10 to 40 heavy atoms and elements from the supported radius table.
 
-For `track_d.py`, supply the installation directory of each build, each containing a `metalrocs/` package. Use `track_d_shards.py` to check timing and score consistency for the currently installed build. The [Track D report](results/2026-11-29-track-d-roadmap.md) records the comparisons.
+For `track_d.py`, omit package arguments to benchmark the active environment (`--suite track-b` or `--suite screen`), or supply distinct installation directories containing `metalrocs/` packages for interleaved A/B comparisons. Use `track_d_shards.py` to check timing and score consistency for the currently installed build. The [Track D report](results/2026-11-29-track-d-roadmap.md) records the comparisons.
+
+### Stage 2 scientific validation and external parity
+
+```sh
+uv run --locked python benchmarks/validation.py --study all
+uv run --locked python benchmarks/validation.py --self-test
+uv run --locked --with cdpkit --with scipy --with 'setuptools<81' --with espsim python benchmarks/external_exact.py
+uv run --locked python benchmarks/external_exact.py --self-test
+```
+
+`validation.py` runs deterministic virtual screening ablations (`10` ETKDGv3 conformers/mol, zero molecule subsampling per target, seed `0xF00D`) comparing PubChem and Mills-Dean force fields, `opt_param`, `color_gradient=True`, receptor exclusions (`ShapeQuery.with_receptor`), `ShapeQuery.from_consensus`, multi-template RRF, and GPU-transformed ESP rescoring on DUD-E and LIT-PCBA. `external_exact.py` verifies `gaussian="exact"` against `CDPKit` (`CDPL.Shape`) and `electrostatic_score_rdkit` against `espsim` on aligned NCI poses. Both omit host throughput timings.
 
 ### Resident HTTP screening
 
@@ -103,6 +116,9 @@ The current paired DUD-E plot comes from the Track D run at `f707217-dirty`. The
 | 2026-11-29 | [2026-11-29-track-d-dude-enrichment](results/2026-11-29-track-d-dude-enrichment.md) | enrichment | Apple M4 Pro | `f707217-dirty` | 8 targets, worst combo ROC-AUC delta 0.00054 |
 | 2026-11-29 | [2026-11-29-track-d-m4pro](results/2026-11-29-track-d-m4pro.md) | other | Apple M4 Pro | `7e8882c` to `f707217` | see report |
 | 2026-11-29 | [2026-11-29-track-d-roadmap](results/2026-11-29-track-d-roadmap.md) | other | Apple M4 Pro | `ce66d32` to `e59dfe0` | see report |
+| 2026-12-13 | [2026-12-13-dude-ablations](results/2026-12-13-dude-ablations.md) | validation | Apple M4 Pro | `b9304f2-dirty` | DUD-E, 8 targets, 8 modes, mean AUC 0.630 |
+| 2026-12-13 | [2026-12-13-external-exact-comparison](results/2026-12-13-external-exact-comparison.md) | external-comparison | Apple M4 Pro | `b9304f2` | CDPL max diff 2.30e-07, ESP-Sim max diff 3.92e-06 |
+| 2026-12-13 | [2026-12-13-lit-pcba-validation](results/2026-12-13-lit-pcba-validation.md) | validation | Apple M4 Pro | `b9304f2-dirty` | LIT-PCBA, 6 targets, 10 modes, mean AUC 0.596 |
 <!-- end results index -->
 
 ## Contributing a run from another chip

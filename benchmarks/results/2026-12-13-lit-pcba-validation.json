@@ -1,0 +1,589 @@
+{
+  "kind": "validation",
+  "dataset": "LIT-PCBA",
+  "study": "lit-pcba",
+  "date": "2026-12-13",
+  "confs_per_mol": 10,
+  "seed": 61453,
+  "etkdg_max_iterations": 30,
+  "etkdg_fallback_max_iterations": 50,
+  "bedroc_alpha": 20.0,
+  "ef_fractions": [
+    0.01,
+    0.05
+  ],
+  "clash_weight": 0.25,
+  "receptor_cutoff_angstrom": 6.0,
+  "esp_weight": 0.5,
+  "rrf_k": 60.0,
+  "methods": [
+    "pubchem_opt1",
+    "pubchem_opt05",
+    "pubchem_color_grad",
+    "mills_dean_opt1",
+    "mills_dean_opt05",
+    "mills_dean_color_grad",
+    "exclusions",
+    "consensus",
+    "multiquery_rrf",
+    "esp_rescore"
+  ],
+  "versions": {
+    "metal-rocs": "b9304f2-dirty",
+    "rdkit": "2026.09.2",
+    "numpy": "2.5.5",
+    "python": "3.13.12"
+  },
+  "machine": {
+    "gpu": "Apple M4 Pro",
+    "macos": "27.3"
+  },
+  "targets": [
+    {
+      "target": "ESR1_ago",
+      "templates": 15,
+      "query_net_charge": 0,
+      "exclusion_atoms": 128,
+      "molecules": 5595,
+      "actives": 13,
+      "inactives": 5582,
+      "conformers": 55871,
+      "esp_skipped": 0,
+      "prep_stats": {
+        "actives": {
+          "input": 13,
+          "kept": 13,
+          "skipped_parse": 0,
+          "skipped_empty": 0,
+          "skipped_element": 0,
+          "skipped_embed": 0
+        },
+        "inactives": {
+          "input": 5583,
+          "kept": 5582,
+          "skipped_parse": 0,
+          "skipped_empty": 0,
+          "skipped_element": 0,
+          "skipped_embed": 1
+        }
+      },
+      "methods": {
+        "pubchem_opt1": {
+          "roc_auc": 0.5937629192735087,
+          "bedroc_20": 0.17948318067849264,
+          "ef_1pct": 7.685439560439561,
+          "ef_5pct": 3.0741758241758244
+        },
+        "pubchem_opt05": {
+          "roc_auc": 0.5895460684067159,
+          "bedroc_20": 0.16854244087410722,
+          "ef_1pct": 7.685439560439561,
+          "ef_5pct": 3.0741758241758244
+        },
+        "pubchem_color_grad": {
+          "roc_auc": 0.5902213157677245,
+          "bedroc_20": 0.19153860475593903,
+          "ef_1pct": 15.370879120879122,
+          "ef_5pct": 4.611263736263736
+        },
+        "mills_dean_opt1": {
+          "roc_auc": 0.6837637461069956,
+          "bedroc_20": 0.2029895800399718,
+          "ef_1pct": 15.370879120879122,
+          "ef_5pct": 3.0741758241758244
+        },
+        "mills_dean_opt05": {
+          "roc_auc": 0.6875396191053714,
+          "bedroc_20": 0.20280028079323156,
+          "ef_1pct": 15.370879120879122,
+          "ef_5pct": 3.0741758241758244
+        },
+        "mills_dean_color_grad": {
+          "roc_auc": 0.681531295648107,
+          "bedroc_20": 0.2028375199029601,
+          "ef_1pct": 15.370879120879122,
+          "ef_5pct": 3.0741758241758244
+        },
+        "exclusions": {
+          "roc_auc": 0.5792933329658724,
+          "bedroc_20": 0.16281704667278876,
+          "ef_1pct": 7.685439560439561,
+          "ef_5pct": 3.0741758241758244
+        },
+        "esp_rescore": {
+          "roc_auc": 0.61497119863298,
+          "bedroc_20": 0.15271919869864672,
+          "ef_1pct": 7.685439560439561,
+          "ef_5pct": 4.611263736263736
+        },
+        "consensus": {
+          "roc_auc": 0.5498580602486082,
+          "bedroc_20": 0.15967274099324624,
+          "ef_1pct": 7.685439560439561,
+          "ef_5pct": 4.611263736263736
+        },
+        "multiquery_rrf": {
+          "roc_auc": 0.6765427335115382,
+          "bedroc_20": 0.21611551293320497,
+          "ef_1pct": 7.685439560439561,
+          "ef_5pct": 4.611263736263736
+        }
+      }
+    },
+    {
+      "target": "ESR1_ant",
+      "templates": 13,
+      "query_net_charge": 1,
+      "exclusion_atoms": 164,
+      "molecules": 5049,
+      "actives": 102,
+      "inactives": 4947,
+      "conformers": 50429,
+      "esp_skipped": 0,
+      "prep_stats": {
+        "actives": {
+          "input": 102,
+          "kept": 102,
+          "skipped_parse": 0,
+          "skipped_empty": 0,
+          "skipped_element": 0,
+          "skipped_embed": 0
+        },
+        "inactives": {
+          "input": 4948,
+          "kept": 4947,
+          "skipped_parse": 0,
+          "skipped_empty": 0,
+          "skipped_element": 0,
+          "skipped_embed": 1
+        }
+      },
+      "methods": {
+        "pubchem_opt1": {
+          "roc_auc": 0.6469795518773452,
+          "bedroc_20": 0.16008540109538702,
+          "ef_1pct": 1.9411764705882353,
+          "ef_5pct": 3.5217391304347827
+        },
+        "pubchem_opt05": {
+          "roc_auc": 0.6517556689140065,
+          "bedroc_20": 0.15169294811075984,
+          "ef_1pct": 1.9411764705882353,
+          "ef_5pct": 3.1304347826086953
+        },
+        "pubchem_color_grad": {
+          "roc_auc": 0.6287213086164167,
+          "bedroc_20": 0.14467421078643453,
+          "ef_1pct": 3.8823529411764706,
+          "ef_5pct": 2.7391304347826084
+        },
+        "mills_dean_opt1": {
+          "roc_auc": 0.6806125320554643,
+          "bedroc_20": 0.1774138072057603,
+          "ef_1pct": 6.794117647058823,
+          "ef_5pct": 3.1304347826086953
+        },
+        "mills_dean_opt05": {
+          "roc_auc": 0.6857671712307262,
+          "bedroc_20": 0.1777391573509646,
+          "ef_1pct": 5.823529411764706,
+          "ef_5pct": 2.934782608695652
+        },
+        "mills_dean_color_grad": {
+          "roc_auc": 0.6973626321359258,
+          "bedroc_20": 0.17673803476406116,
+          "ef_1pct": 5.823529411764706,
+          "ef_5pct": 3.1304347826086953
+        },
+        "exclusions": {
+          "roc_auc": 0.6495083175780765,
+          "bedroc_20": 0.15620313947638767,
+          "ef_1pct": 1.9411764705882353,
+          "ef_5pct": 3.1304347826086953
+        },
+        "esp_rescore": {
+          "roc_auc": 0.6695838634625217,
+          "bedroc_20": 0.04350283369183384,
+          "ef_1pct": 0.0,
+          "ef_5pct": 0.5869565217391305
+        },
+        "consensus": {
+          "roc_auc": 0.6453287197231831,
+          "bedroc_20": 0.1399480502580558,
+          "ef_1pct": 4.852941176470588,
+          "ef_5pct": 2.543478260869565
+        },
+        "multiquery_rrf": {
+          "roc_auc": 0.6689932896546666,
+          "bedroc_20": 0.13323295393653914,
+          "ef_1pct": 2.911764705882353,
+          "ef_5pct": 1.9565217391304348
+        }
+      }
+    },
+    {
+      "target": "PPARG",
+      "templates": 12,
+      "query_net_charge": -1,
+      "exclusion_atoms": 122,
+      "molecules": 5237,
+      "actives": 27,
+      "inactives": 5210,
+      "conformers": 52316,
+      "esp_skipped": 0,
+      "prep_stats": {
+        "actives": {
+          "input": 27,
+          "kept": 27,
+          "skipped_parse": 0,
+          "skipped_empty": 0,
+          "skipped_element": 0,
+          "skipped_embed": 0
+        },
+        "inactives": {
+          "input": 5211,
+          "kept": 5210,
+          "skipped_parse": 0,
+          "skipped_empty": 0,
+          "skipped_element": 0,
+          "skipped_embed": 1
+        }
+      },
+      "methods": {
+        "pubchem_opt1": {
+          "roc_auc": 0.6738394824767211,
+          "bedroc_20": 0.23314035930477528,
+          "ef_1pct": 10.979035639412997,
+          "ef_5pct": 5.182216567712751
+        },
+        "pubchem_opt05": {
+          "roc_auc": 0.663801805644407,
+          "bedroc_20": 0.22013020397991856,
+          "ef_1pct": 10.979035639412997,
+          "ef_5pct": 5.182216567712751
+        },
+        "pubchem_color_grad": {
+          "roc_auc": 0.66786805999857,
+          "bedroc_20": 0.2089230936365082,
+          "ef_1pct": 10.979035639412997,
+          "ef_5pct": 3.701583262651965
+        },
+        "mills_dean_opt1": {
+          "roc_auc": 0.6191583137840243,
+          "bedroc_20": 0.19877056229026208,
+          "ef_1pct": 14.638714185883998,
+          "ef_5pct": 4.441899915182358
+        },
+        "mills_dean_opt05": {
+          "roc_auc": 0.5933816734200531,
+          "bedroc_20": 0.1875888329167197,
+          "ef_1pct": 7.319357092941999,
+          "ef_5pct": 4.441899915182358
+        },
+        "mills_dean_color_grad": {
+          "roc_auc": 0.5873675979242257,
+          "bedroc_20": 0.17299332969038703,
+          "ef_1pct": 7.319357092941999,
+          "ef_5pct": 4.441899915182358
+        },
+        "exclusions": {
+          "roc_auc": 0.6488092699225205,
+          "bedroc_20": 0.21480874640458986,
+          "ef_1pct": 10.979035639412997,
+          "ef_5pct": 5.182216567712751
+        },
+        "esp_rescore": {
+          "roc_auc": 0.8310229615411837,
+          "bedroc_20": 0.41674586436141015,
+          "ef_1pct": 25.617749825296997,
+          "ef_5pct": 8.883799830364715
+        },
+        "consensus": {
+          "roc_auc": 0.6707329210208287,
+          "bedroc_20": 0.16452954864589103,
+          "ef_1pct": 7.319357092941999,
+          "ef_5pct": 2.961266610121572
+        },
+        "multiquery_rrf": {
+          "roc_auc": 0.7861164427383183,
+          "bedroc_20": 0.26038972984634357,
+          "ef_1pct": 14.638714185883998,
+          "ef_5pct": 5.182216567712751
+        }
+      }
+    },
+    {
+      "target": "TP53",
+      "templates": 5,
+      "query_net_charge": 1,
+      "exclusion_atoms": 90,
+      "molecules": 4247,
+      "actives": 79,
+      "inactives": 4168,
+      "conformers": 42429,
+      "esp_skipped": 0,
+      "prep_stats": {
+        "actives": {
+          "input": 79,
+          "kept": 79,
+          "skipped_parse": 0,
+          "skipped_empty": 0,
+          "skipped_element": 0,
+          "skipped_embed": 0
+        },
+        "inactives": {
+          "input": 4168,
+          "kept": 4168,
+          "skipped_parse": 0,
+          "skipped_empty": 0,
+          "skipped_element": 0,
+          "skipped_embed": 0
+        }
+      },
+      "methods": {
+        "pubchem_opt1": {
+          "roc_auc": 0.6499550523579273,
+          "bedroc_20": 0.1743263762315085,
+          "ef_1pct": 6.251103915219311,
+          "ef_5pct": 3.0287038687823142
+        },
+        "pubchem_opt05": {
+          "roc_auc": 0.6484608469593579,
+          "bedroc_20": 0.1603940748012952,
+          "ef_1pct": 5.000883132175448,
+          "ef_5pct": 3.0287038687823142
+        },
+        "pubchem_color_grad": {
+          "roc_auc": 0.6358785441823166,
+          "bedroc_20": 0.14675130525236202,
+          "ef_1pct": 7.501324698263173,
+          "ef_5pct": 2.271527901586736
+        },
+        "mills_dean_opt1": {
+          "roc_auc": 0.6171159406205187,
+          "bedroc_20": 0.19067474627280476,
+          "ef_1pct": 7.501324698263173,
+          "ef_5pct": 3.7858798359778927
+        },
+        "mills_dean_opt05": {
+          "roc_auc": 0.6204566437474178,
+          "bedroc_20": 0.1854248403147476,
+          "ef_1pct": 7.501324698263173,
+          "ef_5pct": 3.5334878469127
+        },
+        "mills_dean_color_grad": {
+          "roc_auc": 0.6241617872154293,
+          "bedroc_20": 0.18329845185901375,
+          "ef_1pct": 7.501324698263173,
+          "ef_5pct": 3.5334878469127
+        },
+        "exclusions": {
+          "roc_auc": 0.6470911586773257,
+          "bedroc_20": 0.1608223543576585,
+          "ef_1pct": 5.000883132175448,
+          "ef_5pct": 3.0287038687823142
+        },
+        "esp_rescore": {
+          "roc_auc": 0.5739236861925668,
+          "bedroc_20": 0.016820037528699806,
+          "ef_1pct": 0.0,
+          "ef_5pct": 0.0
+        },
+        "consensus": {
+          "roc_auc": 0.6441391919142865,
+          "bedroc_20": 0.15309579040239218,
+          "ef_1pct": 1.250220783043862,
+          "ef_5pct": 2.776311879717121
+        },
+        "multiquery_rrf": {
+          "roc_auc": 0.6534536796326493,
+          "bedroc_20": 0.10178872597076032,
+          "ef_1pct": 1.250220783043862,
+          "ef_5pct": 1.5143519343911571
+        }
+      }
+    },
+    {
+      "target": "MTORC1",
+      "templates": 10,
+      "query_net_charge": 0,
+      "exclusion_atoms": 209,
+      "molecules": 33069,
+      "actives": 97,
+      "inactives": 32972,
+      "conformers": 330519,
+      "esp_skipped": 0,
+      "prep_stats": {
+        "actives": {
+          "input": 97,
+          "kept": 97,
+          "skipped_parse": 0,
+          "skipped_empty": 0,
+          "skipped_element": 0,
+          "skipped_embed": 0
+        },
+        "inactives": {
+          "input": 32972,
+          "kept": 32972,
+          "skipped_parse": 0,
+          "skipped_empty": 0,
+          "skipped_element": 0,
+          "skipped_embed": 0
+        }
+      },
+      "methods": {
+        "pubchem_opt1": {
+          "roc_auc": 0.48812269329427516,
+          "bedroc_20": 0.08687310070305611,
+          "ef_1pct": 2.0599246270283738,
+          "ef_5pct": 2.0611700469963474
+        },
+        "pubchem_opt05": {
+          "roc_auc": 0.48241338167594733,
+          "bedroc_20": 0.08261211567349858,
+          "ef_1pct": 2.0599246270283738,
+          "ef_5pct": 1.648936037597078
+        },
+        "pubchem_color_grad": {
+          "roc_auc": 0.4800736895160483,
+          "bedroc_20": 0.07277266976756837,
+          "ef_1pct": 2.0599246270283738,
+          "ef_5pct": 1.2367020281978085
+        },
+        "mills_dean_opt1": {
+          "roc_auc": 0.4956739301450746,
+          "bedroc_20": 0.037279230256414775,
+          "ef_1pct": 0.0,
+          "ef_5pct": 0.4122340093992695
+        },
+        "mills_dean_opt05": {
+          "roc_auc": 0.4796612808618287,
+          "bedroc_20": 0.029317659741230493,
+          "ef_1pct": 0.0,
+          "ef_5pct": 0.4122340093992695
+        },
+        "mills_dean_color_grad": {
+          "roc_auc": 0.47136652029656745,
+          "bedroc_20": 0.030452493959542713,
+          "ef_1pct": 0.0,
+          "ef_5pct": 0.4122340093992695
+        },
+        "exclusions": {
+          "roc_auc": 0.4909660930673989,
+          "bedroc_20": 0.08267241945641426,
+          "ef_1pct": 1.0299623135141869,
+          "ef_5pct": 1.648936037597078
+        },
+        "esp_rescore": {
+          "roc_auc": 0.46262714630719604,
+          "bedroc_20": 0.05061600136105122,
+          "ef_1pct": 2.0599246270283738,
+          "ef_5pct": 1.0305850234981737
+        },
+        "consensus": {
+          "roc_auc": 0.47710147066369035,
+          "bedroc_20": 0.06831881496351734,
+          "ef_1pct": 1.0299623135141869,
+          "ef_5pct": 1.0305850234981737
+        },
+        "multiquery_rrf": {
+          "roc_auc": 0.4893552292416948,
+          "bedroc_20": 0.06574139731565011,
+          "ef_1pct": 1.0299623135141869,
+          "ef_5pct": 1.4428190328974433
+        }
+      }
+    },
+    {
+      "target": "MAPK1",
+      "templates": 10,
+      "query_net_charge": 0,
+      "exclusion_atoms": 118,
+      "molecules": 62804,
+      "actives": 308,
+      "inactives": 62496,
+      "conformers": 627084,
+      "esp_skipped": 0,
+      "prep_stats": {
+        "actives": {
+          "input": 308,
+          "kept": 308,
+          "skipped_parse": 0,
+          "skipped_empty": 0,
+          "skipped_element": 0,
+          "skipped_embed": 0
+        },
+        "inactives": {
+          "input": 62629,
+          "kept": 62496,
+          "skipped_parse": 0,
+          "skipped_empty": 0,
+          "skipped_element": 0,
+          "skipped_embed": 133
+        }
+      },
+      "methods": {
+        "pubchem_opt1": {
+          "roc_auc": 0.5222254224270806,
+          "bedroc_20": 0.0565344986816411,
+          "ef_1pct": 0.9725393843040901,
+          "ef_5pct": 1.1036149460218228
+        },
+        "pubchem_opt05": {
+          "roc_auc": 0.5176733908372475,
+          "bedroc_20": 0.05482504701086356,
+          "ef_1pct": 0.9725393843040901,
+          "ef_5pct": 1.1685334722584007
+        },
+        "pubchem_color_grad": {
+          "roc_auc": 0.5098495134857431,
+          "bedroc_20": 0.05128318448417712,
+          "ef_1pct": 1.2967191790721202,
+          "ef_5pct": 0.9737778935486672
+        },
+        "mills_dean_opt1": {
+          "roc_auc": 0.5938215370460067,
+          "bedroc_20": 0.07860756473927655,
+          "ef_1pct": 0.9725393843040901,
+          "ef_5pct": 1.5580446296778676
+        },
+        "mills_dean_opt05": {
+          "roc_auc": 0.5932538123998432,
+          "bedroc_20": 0.07831356936486292,
+          "ef_1pct": 0.9725393843040901,
+          "ef_5pct": 1.4931261034412897
+        },
+        "mills_dean_color_grad": {
+          "roc_auc": 0.5902978829606381,
+          "bedroc_20": 0.07705129768446871,
+          "ef_1pct": 0.6483595895360601,
+          "ef_5pct": 1.4931261034412897
+        },
+        "exclusions": {
+          "roc_auc": 0.5144739133434221,
+          "bedroc_20": 0.05617495103544611,
+          "ef_1pct": 0.9725393843040901,
+          "ef_5pct": 1.2334519984949783
+        },
+        "esp_rescore": {
+          "roc_auc": 0.5130881623177251,
+          "bedroc_20": 0.06049568912196106,
+          "ef_1pct": 0.6483595895360601,
+          "ef_5pct": 1.2983705247315562
+        },
+        "consensus": {
+          "roc_auc": 0.4707327242969514,
+          "bedroc_20": 0.06772686848225136,
+          "ef_1pct": 1.9450787686081803,
+          "ef_5pct": 1.5580446296778676
+        },
+        "multiquery_rrf": {
+          "roc_auc": 0.5782969071058749,
+          "bedroc_20": 0.11066293217032896,
+          "ef_1pct": 3.2417979476803005,
+          "ef_5pct": 2.2072298920436455
+        }
+      }
+    }
+  ]
+}

@@ -9,10 +9,13 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import subprocess
+import sys
 
 import pytest
 
-RESULTS = Path(__file__).resolve().parents[1] / "benchmarks" / "results"
+BENCHMARKS = Path(__file__).resolve().parents[1] / "benchmarks"
+RESULTS = BENCHMARKS / "results"
 DIVERSE_TARGETS = ("akt1", "ampc", "cp3a4", "cxcr4", "gcr", "hivpr", "hivrt", "kif11")
 MEASURES = ("shape", "color", "combo")
 MAX_ABS_DELTA_AUC = 0.002
@@ -53,3 +56,45 @@ def test_a_report_covers_every_diverse_target() -> None:
         if {row["target"] for row in json.loads(path.read_text())["targets"]} == set(DIVERSE_TARGETS)
     ]
     assert covered, f"no report covers all of {DIVERSE_TARGETS}"
+
+
+@pytest.mark.parametrize("script", ("validation.py", "external_exact.py"))
+def test_stage2_scripts_pass_self_test(script: str) -> None:
+    proc = subprocess.run(
+        [sys.executable, str(BENCHMARKS / script), "--self-test"],
+        capture_output=True, text=True,
+    )
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_stage2_published_validation_and_external_reports_are_consistent() -> None:
+    dude_files = sorted(RESULTS.glob("*-dude-ablations*.json"))
+    lit_files = sorted(RESULTS.glob("*-lit-pcba-validation*.json"))
+    ext_files = sorted(RESULTS.glob("*-external-exact-comparison*.json"))
+    assert dude_files and lit_files and ext_files
+
+    dude = json.loads(dude_files[-1].read_text())
+    assert {row["target"] for row in dude["targets"]} == set(DIVERSE_TARGETS)
+    for row in dude["targets"]:
+        assert row["molecules"] == row["actives"] + row["inactives"]
+        for metrics in row["methods"].values():
+            assert 0.0 <= metrics["roc_auc"] <= 1.0
+            assert 0.0 <= metrics["bedroc_20"] <= 1.0
+            assert metrics["ef_1pct"] >= 0.0
+
+    lit = json.loads(lit_files[-1].read_text())
+    assert len(lit["targets"]) >= 6
+    for row in lit["targets"]:
+        assert row["molecules"] == row["actives"] + row["inactives"]
+        assert "consensus" in row["methods"] and "multiquery_rrf" in row["methods"]
+        for metrics in row["methods"].values():
+            assert 0.0 <= metrics["roc_auc"] <= 1.0
+            assert 0.0 <= metrics["bedroc_20"] <= 1.0
+            assert metrics["ef_1pct"] >= 0.0
+
+    ext = json.loads(ext_files[-1].read_text())
+    fp = ext["exact_gaussian_cdpl"]["fixed_pose_shape_tanimoto"]
+    assert fp["pairs"] >= 100 and fp["max_abs_diff"] < 1e-5 and fp["spearman"] > 0.99999
+    for scheme in ("gasteiger", "mmff"):
+        esp = ext["esp_espsim"][scheme]
+        assert esp["pairs"] >= 100 and esp["max_abs_diff"] < 1e-5 and esp["spearman"] > 0.99999

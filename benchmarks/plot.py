@@ -556,9 +556,9 @@ def validation_ablations(theme: dict, sources: list[Report]):
             handles, labels, loc="upper right", bbox_to_anchor=(0.99, 0.99),
             ncols=len(datasets), frameon=False, fontsize=8.5, labelcolor=theme["text"],
         )
-        fig.tight_layout(rect=(0, 0, 1, 0.92))
+        fig.tight_layout(rect=(0, 0, 1, 0.92), w_pad=1.8)
     else:
-        fig.tight_layout()
+        fig.tight_layout(w_pad=1.8)
     return fig
 
 
