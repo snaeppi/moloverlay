@@ -578,39 +578,69 @@ void run(void (^encode)(id<MTLComputeCommandEncoder>)) {
   wait(submit(encode));
 }
 
-FloatArray electrostatic_score(Points query, Points fits, Offsets offsets) {
+struct alignas(16) Pose3x4 {
+  float row[3][4];
+};
+
+struct EspParams {
+  uint32_t n_query;
+  uint32_t n_fit;
+  uint32_t transform_mode;
+  uint32_t transform_stride;
+};
+
+static_assert(sizeof(EspParams) == 16);
+
+FloatArray electrostatic_score(Points query, Points fits, Offsets offsets,
+                               std::optional<PoseRows> transforms = std::nullopt,
+                               uint32_t transform_mode = 0, uint32_t transform_stride = 0) {
   if (query.shape(0) == 0 || query.shape(0) > UINT32_MAX || offsets.shape(0) < 2)
     throw std::invalid_argument("need one query and at least one fit conformer");
   uint32_t n_query = static_cast<uint32_t>(query.shape(0));
   size_t n_fit = offsets.shape(0) - 1;
+  if (n_fit > std::numeric_limits<uint32_t>::max() / kSimdWidth)
+    throw std::invalid_argument("fit count exceeds Metal dispatch range");
   if (offsets.data()[0] != 0 || offsets.data()[n_fit] != fits.shape(0))
     throw std::invalid_argument("invalid fit offsets");
   for (size_t k = 0; k < n_fit; ++k) {
     if (offsets.data()[k] >= offsets.data()[k + 1])
       throw std::invalid_argument("fit offsets must be strictly increasing");
   }
-  id<MTLBuffer> q = upload(query.data(), query.nbytes());
-  id<MTLBuffer> f = upload(fits.data(), fits.nbytes());
-  id<MTLBuffer> o = upload(offsets.data(), offsets.nbytes());
-  id<MTLBuffer> query_self = buffer(4 * sizeof(float));
-  id<MTLBuffer> out = buffer(n_fit * sizeof(float));
-  run(^(id<MTLComputeCommandEncoder> encoder) {
-    [encoder setBuffer:q offset:0 atIndex:0];
-    [encoder setBytes:&n_query length:sizeof(n_query) atIndex:1];
-    [encoder setBuffer:query_self offset:0 atIndex:2];
-    dispatch_simdgroups(encoder, gpu().esp_self, 1);
-    [encoder memoryBarrierWithResources:&query_self count:1];
-    [encoder setBuffer:f offset:0 atIndex:3];
-    [encoder setBuffer:o offset:0 atIndex:4];
-    [encoder setBuffer:out offset:0 atIndex:5];
-    dispatch_simdgroups(encoder, gpu().esp_score, n_fit);
-  });
-  return to_numpy(out, {n_fit});
+  if (transforms) {
+    if (transform_mode != 1u && transform_mode != 2u)
+      throw std::invalid_argument("transform_mode must be 1 or 2 when transforms are provided");
+    if (transform_stride > 1u)
+      throw std::invalid_argument("transform_stride must be 0 or 1");
+    size_t expected_rows = transform_stride == 0u ? 1u : n_fit;
+    if (transforms->shape(0) != expected_rows)
+      throw std::invalid_argument("transforms row count must match transform_stride");
+  } else if (transform_mode != 0u || transform_stride != 0u) {
+    throw std::invalid_argument("transform_mode and transform_stride must be 0 without transforms");
+  }
+  @autoreleasepool {
+    id<MTLBuffer> q = upload(query.data(), query.nbytes());
+    id<MTLBuffer> f = upload(fits.data(), fits.nbytes());
+    id<MTLBuffer> o = upload(offsets.data(), offsets.nbytes());
+    id<MTLBuffer> xform = transforms ? upload(transforms->data(), transforms->nbytes()) : q;
+    id<MTLBuffer> query_self = buffer(4 * sizeof(float));
+    id<MTLBuffer> out = buffer(n_fit * sizeof(float));
+    EspParams params{n_query, static_cast<uint32_t>(n_fit), transform_mode, transform_stride};
+    run(^(id<MTLComputeCommandEncoder> encoder) {
+      [encoder setBuffer:q offset:0 atIndex:0];
+      [encoder setBytes:&n_query length:sizeof(n_query) atIndex:1];
+      [encoder setBuffer:query_self offset:0 atIndex:2];
+      dispatch_simdgroups(encoder, gpu().esp_self, 1);
+      [encoder memoryBarrierWithResources:&query_self count:1];
+      [encoder setBytes:&params length:sizeof(params) atIndex:1];
+      [encoder setBuffer:f offset:0 atIndex:3];
+      [encoder setBuffer:o offset:0 atIndex:4];
+      [encoder setBuffer:xform offset:0 atIndex:5];
+      [encoder setBuffer:out offset:0 atIndex:6];
+      dispatch_simdgroups(encoder, gpu().esp_score, n_fit);
+    });
+    return to_numpy(out, {n_fit});
+  }
 }
-
-struct alignas(16) Pose3x4 {
-  float row[3][4];
-};
 
 struct alignas(16) ConformerMeta {
   float self_overlap;
@@ -1140,7 +1170,8 @@ class Shapes {
 
 NB_MODULE(_core, m) {
   m.def("device_name", [] { return std::string(gpu().device.name.UTF8String); });
-  m.def("electrostatic_score", &electrostatic_score, nb::arg("query"), nb::arg("fits"), nb::arg("offsets"));
+  m.def("electrostatic_score", &electrostatic_score, nb::arg("query"), nb::arg("fits"), nb::arg("offsets"),
+        nb::arg("transforms") = nb::none(), nb::arg("transform_mode") = 0, nb::arg("transform_stride") = 0);
   m.def("_overlay_pair_capacity", &overlay_pair_capacity, nb::arg("scores_only"));
   m.def("_max_buffer_length", [] { return static_cast<size_t>(gpu().device.maxBufferLength); });
   m.def("prepare_conformers", &prepare_conformers, nb::arg("atom_xyz"), nb::arg("atom_alpha"),

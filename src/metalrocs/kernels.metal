@@ -230,22 +230,33 @@ inline float esp_exp_minus_one(float x) {
              x * (1.0f / 120.0f + x / 720.0f)))));
 }
 
-inline float esp_overlap(device const float4 *a, uint n_a, float2 charge_a,
-                         device const float4 *b, uint n_b, float2 charge_b, uint lane) {
-  // Remove the distance-independent term before summing nearly neutral fields.
+struct EspParams {
+  uint n_query;
+  uint n_fit;
+  uint transform_mode;
+  uint transform_stride;
+};
+
+inline float esp_overlap_pose(device const float4 *a, uint n_a, float2 charge_a, bool move_a, Pose pose_a,
+                              device const float4 *b, uint n_b, float2 charge_b, bool move_b, Pose pose_b,
+                              uint lane) {
   float net_product = charge_a.x * charge_b.x;
   bool centered = abs(net_product) < 0.01f * charge_a.y * charge_b.y;
   float partial = 0.0f;
   for (uint i = lane; i < n_a; i += 32) {
+    float4 ai = a[i];
+    float3 pa = move_a ? apply(pose_a, ai.xyz) : ai.xyz;
     for (uint j = 0; j < n_b; ++j) {
-      float3 d = a[i].xyz - b[j].xyz;
+      float4 bj = b[j];
+      float3 pb = move_b ? apply(pose_b, bj.xyz) : bj.xyz;
+      float3 d = pa - pb;
       float d2 = dot(d, d);
       float value = 0.0f;
       for (uint term = 0; term < 6; ++term) {
         float x = -kEspDecay[term] * d2;
         value += kEspAmplitude[term] * (centered ? esp_exp_minus_one(x) : exp(x));
       }
-      partial += a[i].w * b[j].w * value;
+      partial += ai.w * bj.w * value;
     }
   }
   return simd_sum(partial) + (centered ? net_product * kEspAtZero : 0.0f);
@@ -256,25 +267,35 @@ kernel void esp_self(device const float4 *query [[buffer(0)]],
                      device float4 *out [[buffer(2)]],
                      uint lane [[thread_index_in_simdgroup]]) {
   float2 charges = esp_charges(query, n_query, lane);
-  float value = esp_overlap(query, n_query, charges, query, n_query, charges, lane);
+  Pose identity = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}}};
+  float value = esp_overlap_pose(query, n_query, charges, false, identity,
+                                 query, n_query, charges, false, identity, lane);
   if (lane == 0) out[0] = float4(value, charges, 0.0f);
 }
 
 kernel void esp_score(device const float4 *query [[buffer(0)]],
-                      constant uint &n_query [[buffer(1)]],
+                      constant EspParams &params [[buffer(1)]],
                       device const float4 *query_self [[buffer(2)]],
                       device const float4 *fits [[buffer(3)]],
                       device const uint *offsets [[buffer(4)]],
-                      device float *out [[buffer(5)]],
+                      device const Pose *transforms [[buffer(5)]],
+                      device float *out [[buffer(6)]],
                       uint gid [[thread_position_in_grid]],
                       uint lane [[thread_index_in_simdgroup]]) {
   uint k = gid / 32;
+  if (k >= params.n_fit) return;
   device const float4 *fit = fits + offsets[k];
   uint n_fit = offsets[k + 1] - offsets[k];
   float2 fit_charges = esp_charges(fit, n_fit, lane);
   float4 ref = query_self[0];
-  float cross_term = esp_overlap(fit, n_fit, fit_charges, query, n_query, ref.yz, lane);
-  float fit_self = esp_overlap(fit, n_fit, fit_charges, fit, n_fit, fit_charges, lane);
+  Pose identity = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}}};
+  bool has_pose = params.transform_mode != 0u;
+  bool affine_self = params.transform_mode == 2u;
+  Pose pose = has_pose ? transforms[k * params.transform_stride] : identity;
+  float cross_term = esp_overlap_pose(fit, n_fit, fit_charges, has_pose, pose,
+                                      query, params.n_query, ref.yz, false, identity, lane);
+  float fit_self = esp_overlap_pose(fit, n_fit, fit_charges, affine_self, pose,
+                                    fit, n_fit, fit_charges, affine_self, pose, lane);
   float denom = ref.x + fit_self - cross_term;
   if (lane == 0) out[k] = denom > 0.0f ? clamp(cross_term / denom, -1.0f / 3.0f, 1.0f) : 0.0f;
 }
