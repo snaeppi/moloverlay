@@ -7,7 +7,7 @@ Work is organized into five tracks and executed in stages separated by whether w
 | Track | Focus | Needs quiet GPU? | Main dependencies |
 | --- | --- | --- | --- |
 | [Track A](#track-a-data-format-metadata-and-scoring-metrics) | 16 KB-aligned `.mrocs` + `mmap`, molecule metadata, Tversky & `ScaledColor` | No | Complete; provides schema fields for Track B and Track C `mmap` |
-| [Track B](#track-b-search-algorithms-and-scientific-features) | `ShapeQuery`, color force fields, exclusion volumes, subshape, custom starts, electrostatics | No (baseline perf) | Complete through Stage 2 (including GPU electrostatic transforms and opt-in color-gradient climb) |
+| [Track B](#track-b-search-algorithms-and-scientific-features) | `ShapeQuery`, color force fields, exclusion volumes, subshape, custom starts, electrostatics | No (baseline perf) | Complete (including GPU electrostatic transforms and opt-in color-gradient climb in Stage 2) |
 | [Track C](#track-c-large-scale-screening-cli-and-fastrocs-server) | Chunked `top_k`, `all_vs_all`, sharded `mmap`, CLI, persistent HTTP server | No | Complete |
 | [Track D](#track-d-kernel-optimization-and-precision-modes) | Idle-GPU baselines, float32 kernel tuning, function constants, precision decisions, async streaming | **Yes** (timing & tuning) | Runs opportunistically on an idle machine after major kernel changes |
 | [Track E](#track-e-documentation-benchmarks-visuals-and-distribution) | `benchmarks/README.md`, plots, user docs, validation studies, PyPI/conda-forge, CPU CI | Mixed (**Yes** for final timing runs & perf plots; No for validation & packaging) | Advances continuously alongside other tracks |
@@ -34,7 +34,7 @@ Work is organized into five tracks and executed in stages separated by whether w
 
 ### Stage 2: Scientific validation, kernel prototypes, and benchmark tooling
 
-*Complete.* Enrichment metrics and oracle parity checks are deterministic and do not depend on quiet GPU timings.
+*Complete* (`PR #28`, `PR #29`, `PR #30`). Enrichment metrics and oracle parity checks are deterministic and do not depend on quiet GPU timings.
 
 - [x] Run deterministic virtual screening studies (Track E): LIT-PCBA (`6` multi-template targets, `116,001` molecules, zero subsampling), Mills-Dean and receptor exclusion-volume ablations on DUD-E (`8` diverse targets, `112,760` molecules) and LIT-PCBA, consensus query vs multi-template RRF and electrostatic rescoring validation on aligned hits, and `gaussian="exact"` / ESP comparisons against `CDPKit 1.3.0` (`CDPL.Shape`) and `espsim 0.0.1`.
 - [x] Implement and oracle-test kernel work at baseline performance (Track B / Track D): split receptor exclusions across `lanes.groups` in `overlap_gradient` and `clash_sum`, add Metal `MTLFunctionConstantValues` pipeline specialization for `overlay`, `overlay_partial`, `overlay_reduce`, and `score_pair`, move per-fit transforms into `esp_score`, chunk and parallelize large `starts="atoms"|"features"|"rings"` and `initial_poses` dispatches for GPU watchdog safety, and add opt-in joint shape+color gradient climb (`color_gradient=True`, `--color-gradient`, `"color_gradient"`).
@@ -67,7 +67,7 @@ Work is organized into five tracks and executed in stages separated by whether w
 
 ## Completed milestones
 
-Items 1 to 7 are the pre-track milestones complete on `main` (`PR #1` to `PR #9`, `PR #13` to `PR #15`); later completed work through Stage 1 (`PR #24` to `PR #26`) is checked below in Tracks A through E.
+Items 1 to 7 are the pre-track milestones complete on `main` (`PR #1` to `PR #9`, `PR #13` to `PR #15`); later completed work through Stage 2 (`PR #24` to `PR #30`) is checked below in Tracks A through E.
 
 1. **Setup slice** (`PR #1`): shape-only Metal overlay, RDKit parity tests, and the initial benchmark harness against RDKit.
 2. **Color features and TanimotoCombo** (`PR #2`): five pharmacophore feature families matching RDKit `PubChemShape.cpp` defaults and color Tanimoto scoring at the best shape pose (`opt_param = 1.0`; joint `opt_param` search completed in item 7).
@@ -152,7 +152,7 @@ Run timing comparisons and tuning on an idle GPU with repeatable thermals (Stage
 Make `metal-rocs` easy to understand, verify, reproduce, and install.
 
 - [x] **Benchmark guide and results index.** The [guide](../benchmarks/README.md) covers the scripts, measurement methodology, commit and chip provenance, and how to contribute results from another Apple Silicon Mac.
-- [x] **Reproducible benchmark figures.** The [figure generator](../benchmarks/plot.py) uses JSON reports to render throughput, DUD-E enrichment and residuals, GPU size scaling and evaluation cost, and progression by commit and chip in light and dark SVG or PNG.
+- [x] **Reproducible benchmark figures.** The [figure generator](../benchmarks/plot.py) uses JSON reports to render throughput, DUD-E enrichment and residuals, GPU size scaling and evaluation cost, progression by commit and chip, resident HTTP scaling, Track B mode throughput, LIT-PCBA enrichment, and DUD-E/LIT-PCBA ablations in light and dark SVG or PNG.
 - [x] **README.** The [project overview](../README.md) shows an aligned molecular overlay, benchmark plots, installation, and the public Python API.
 - [x] **User documentation.** See [Getting started](getting-started.md), the [Cookbook](cookbook.md), [Coordinates and transforms](coordinates.md), and the [Comparison and FAQ](comparison.md).
 - [x] **Track B recipes.** Document pose refinement, fragment starts, custom force fields, consensus queries, exclusions, and fixed-pose electrostatic rescoring. [Cookbook](cookbook.md#refine-a-pose-or-align-a-fragment)
