@@ -114,7 +114,11 @@
           "ef_1pct": 5.100560702096539,
           "ef_5pct": 1.2967733780240662
         }
-      }
+      },
+      "active_same_sign_charge_frac": 1.0,
+      "active_exact_charge_frac": 1.0,
+      "inactive_same_sign_charge_frac": 0.1631003039513678,
+      "inactive_exact_charge_frac": 0.1631003039513678
     },
     {
       "target": "ampc",
@@ -193,7 +197,11 @@
           "ef_1pct": 6.245689655172414,
           "ef_5pct": 2.081896551724138
         }
-      }
+      },
+      "active_same_sign_charge_frac": 0.3958333333333333,
+      "active_exact_charge_frac": 0.375,
+      "inactive_same_sign_charge_frac": 1.0,
+      "inactive_exact_charge_frac": 0.5571929824561404
     },
     {
       "target": "cp3a4",
@@ -272,7 +280,11 @@
           "ef_1pct": 1.76,
           "ef_5pct": 2.115525876460768
         }
-      }
+      },
+      "active_same_sign_charge_frac": 0.9941176470588236,
+      "active_exact_charge_frac": 0.9941176470588236,
+      "inactive_same_sign_charge_frac": 0.5373728813559322,
+      "inactive_exact_charge_frac": 0.5373728813559322
     },
     {
       "target": "cxcr4",
@@ -351,7 +363,11 @@
           "ef_1pct": 0.0,
           "ef_5pct": 0.0
         }
-      }
+      },
+      "active_same_sign_charge_frac": 0.0,
+      "active_exact_charge_frac": 0.0,
+      "inactive_same_sign_charge_frac": 0.9412800939518496,
+      "inactive_exact_charge_frac": 0.5927774515560775
     },
     {
       "target": "gcr",
@@ -430,7 +446,11 @@
           "ef_1pct": 0.0,
           "ef_5pct": 0.0
         }
-      }
+      },
+      "active_same_sign_charge_frac": 0.0,
+      "active_exact_charge_frac": 0.0,
+      "inactive_same_sign_charge_frac": 0.14467631175411694,
+      "inactive_exact_charge_frac": 0.1411427428495233
     },
     {
       "target": "hivpr",
@@ -509,7 +529,11 @@
           "ef_1pct": 0.0,
           "ef_5pct": 0.0
         }
-      }
+      },
+      "active_same_sign_charge_frac": 0.0018656716417910447,
+      "active_exact_charge_frac": 0.0018656716417910447,
+      "inactive_same_sign_charge_frac": 0.09678321678321679,
+      "inactive_exact_charge_frac": 0.09197202797202797
     },
     {
       "target": "hivrt",
@@ -588,7 +612,11 @@
           "ef_1pct": 8.247110402550817,
           "ef_5pct": 2.306971904266389
         }
-      }
+      },
+      "active_same_sign_charge_frac": 0.9970414201183432,
+      "active_exact_charge_frac": 0.9970414201183432,
+      "inactive_same_sign_charge_frac": 0.831930548938648,
+      "inactive_exact_charge_frac": 0.831930548938648
     },
     {
       "target": "kif11",
@@ -667,7 +695,11 @@
           "ef_1pct": 0.0,
           "ef_5pct": 0.0
         }
-      }
+      },
+      "active_same_sign_charge_frac": 0.0,
+      "active_exact_charge_frac": 0.0,
+      "inactive_same_sign_charge_frac": 0.4935766423357664,
+      "inactive_exact_charge_frac": 0.4905109489051095
     }
   ]
 }

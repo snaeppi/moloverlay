@@ -98,3 +98,28 @@ def test_stage2_published_validation_and_external_reports_are_consistent() -> No
     for scheme in ("gasteiger", "mmff"):
         esp = ext["esp_espsim"][scheme]
         assert esp["pairs"] >= 100 and esp["max_abs_diff"] < 1e-5 and esp["spearman"] > 0.99999
+
+
+def test_validation_helpers_checkpoint_keys_and_cache_noop(tmp_path) -> None:
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("bench_validation", BENCHMARKS / "validation.py")
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    p1 = mod._checkpoint_path("dude-ablations", "akt1", 10, revision="abc1234")
+    p2 = mod._checkpoint_path("dude-ablations", "akt1", 10, revision="def5678")
+    p3 = mod._checkpoint_path("dude-ablations", "akt1", 10, clash_weight=0.5, revision="abc1234")
+    p4 = mod._checkpoint_path("dude-ablations", "akt1", 10, esp_weight=1.0, revision="abc1234")
+    assert len({p1, p2, p3, p4}) == 4
+
+    tdir = tmp_path / "akt1"
+    tdir.mkdir()
+    for fname in mod.DUDE_REQUIRED_FILES:
+        (tdir / fname).write_text("cached\n")
+    mod._ensure_dude_targets(["akt1"], cache_root=tmp_path)
+
+    same_sign, exact = mod._formal_charge_match_fracs(["CC", "[NH4+]", "[O-]C=O", "[NH3+]CC[NH3+]"], 1)
+    assert same_sign == pytest.approx(0.5)
+    assert exact == pytest.approx(0.25)

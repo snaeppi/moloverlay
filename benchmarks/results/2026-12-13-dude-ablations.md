@@ -74,4 +74,19 @@ Deltas are relative to `pubchem_opt1` (default shape-only optimization, ranked b
 ## Methodology notes
 
 - **Receptor exclusions (`exclusions`):** built with `ShapeQuery.with_receptor(..., cutoff=6)` (falling back to heavy-atom MOL2 parsing when RDKit rejects a protein file), optimized with `opt_param=0.5, clash_weight=0.25`, and ranked by `combo - 0.25 * clash_overlap / query_self_overlap`.
-- **Electrostatic rescoring (`esp_rescore`):** evaluates GPU-transformed `electrostatic_score` (Gasteiger charges) on each molecule's best `pubchem_opt05` pose and ranks by `combo + 0.5 * esp_tanimoto`. Because unscreened Coulomb-Gaussian ESP includes the net monopole charge, targets whose input libraries carry mismatched formal protonation states relative to the crystal ligand (`Query charge != 0`, notably DUD-E `ampc`, `cxcr4`, and `kif11`) exhibit charge-mismatch artifacts, whereas neutral or charge-matched pockets (`akt1`, `cp3a4`, `PPARG`) gain substantially.
+- **Electrostatic rescoring (`esp_rescore`):** evaluates GPU-transformed `electrostatic_score` (Gasteiger charges, verified against `espsim` within `4e-6`) on each molecule's best `pubchem_opt05` pose and ranks by `combo + 0.5 * esp_tanimoto`. Because unscreened Coulomb-Gaussian ESP includes the net monopole term, formal-charge differences between input queries, actives, and inactives can strongly shift scores without uniform pH protonation standardization; on neutral queries, ESP rescoring varies by target.
+
+## Input formal-charge alignment (raw input protonation)
+
+Share of input molecules whose formal charge matches the query's charge sign (`0` for neutral queries, same sign for charged queries) or exact formal charge.
+
+| Target | Query charge | Actives same sign | Actives exact | Inactives same sign | Inactives exact |
+| --- | --- | --- | --- | --- | --- |
+| akt1 | +0 | 100.0% | 100.0% | 16.3% | 16.3% |
+| ampc | -1 | 39.6% | 37.5% | 100.0% | 55.7% |
+| cp3a4 | +0 | 99.4% | 99.4% | 53.7% | 53.7% |
+| cxcr4 | +2 | 0.0% | 0.0% | 94.1% | 59.3% |
+| gcr | +1 | 0.0% | 0.0% | 14.5% | 14.1% |
+| hivpr | +1 | 0.2% | 0.2% | 9.7% | 9.2% |
+| hivrt | +0 | 99.7% | 99.7% | 83.2% | 83.2% |
+| kif11 | +1 | 0.0% | 0.0% | 49.4% | 49.1% |

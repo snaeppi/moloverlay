@@ -107,7 +107,7 @@ Expand from RDKit `rdShapeAlign` parity to a full ROCS feature set. Implement ea
 - [x] **Exact Gaussian mode.** `gaussian="exact"` uses the full-range exponential for shape and color. The default uses the RDKit-compatible PubChem approximation and cutoff.
 - [x] **3D electrostatic rescoring.** `electrostatic_score` computes the signed ESP-Sim Gaussian Tanimoto for fixed poses using supplied partial charges.
 - [x] **Workflow helpers (Stage 1).** `ShapeQuery.with_receptor` extracts pocket exclusions at the RDKit boundary, `electrostatic_score_rdkit` computes or reads partial charges and rescores aligned poses, and `ColorForceField` exposes public JSON serialization.
-- [x] **GPU-side electrostatic pose transforms (Stage 2).** Move per-fit coordinate transforms into `esp_score` (skipping fit self-overlap re-evaluation for rigid transforms).
+- [x] **GPU-side electrostatic pose transforms (Stage 2).** Move per-fit coordinate transforms into `esp_score` (skipping transforming fit coordinates when computing the fit self-overlap for rigid transforms).
 - [x] **Joint shape and color gradient climb (Stage 2).** Opt-in `color_gradient=True` (`--color-gradient` in CLI, `"color_gradient"` in HTTP `POST /screen`) adds the analytic color Gaussian gradient inside the line search when `opt_param < 1.0`.
 
 [Track B recipes](cookbook.md#refine-a-pose-or-align-a-fragment) · [Scoring and search design](design.md#scoring-model)

@@ -40,7 +40,10 @@ LIT_PCBA_ALL = (
     "KAT2A", "MAPK1", "MTORC1", "OPRK1", "PKM2", "PPARG", "TP53", "VDR",
 )
 LIT_PCBA_URL = "https://drugdesign.unistra.fr/LIT-PCBA/Files/full_data.tgz"
+DUDE_URL = "https://dude.docking.org/targets/{target}/{filename}"
 DUDE_FIGSHARE_URL = "https://ndownloader.figshare.com/files/54762323"
+DUDE_AMPC_WAYBACK_URL = "https://web.archive.org/web/2024id_/https://dude.docking.org/targets/ampc/actives_final.ism"
+DUDE_REQUIRED_FILES = ("crystal_ligand.mol2", "receptor.pdb", "actives_final.ism", "decoys_final.ism")
 SEED = 0xF00D
 DEFAULT_CONFS = 10
 BEDROC_ALPHA = 20.0
@@ -382,9 +385,10 @@ def evaluate_target(
             r_md_cg = overlay(q_md, db_md, opt_param=0.5, color_gradient=True, scores_only=True)
             method_lists["mills_dean_color_grad"].append(_mol_max(r_md_cg.combo, mol_idx, n_mols))
 
-            r_excl = overlay(q_excl, db_pub, opt_param=0.5, clash_weight=CLASH_WEIGHT, scores_only=True)
+            clash_w = CLASH_WEIGHT if q_excl.exclusions is not None else 0.0
+            r_excl = overlay(q_excl, db_pub, opt_param=0.5, clash_weight=clash_w, scores_only=True)
             clash = np.zeros_like(r_excl.combo) if r_excl.clash_overlap is None else r_excl.clash_overlap
-            excl_metric = r_excl.combo - CLASH_WEIGHT * (clash / ref_self)
+            excl_metric = r_excl.combo - clash_w * (clash / ref_self)
             method_lists["exclusions"].append(_mol_max(excl_metric, mol_idx, n_mols))
 
             if q_consensus is not None and q_multi is not None:
@@ -459,10 +463,16 @@ def evaluate_target(
         + f"({elapsed:.1f}s)",
         flush=True,
     )
+    act_same_sign, act_exact = _formal_charge_match_fracs(active_smiles, query_net_charge)
+    inact_same_sign, inact_exact = _formal_charge_match_fracs(inactive_smiles, query_net_charge)
     return {
         "target": target,
         "templates": len(templates),
         "query_net_charge": query_net_charge,
+        "active_same_sign_charge_frac": act_same_sign,
+        "inactive_same_sign_charge_frac": inact_same_sign,
+        "active_exact_charge_frac": act_exact,
+        "inactive_exact_charge_frac": inact_exact,
         "exclusion_atoms": n_exclusions,
         "molecules": n_kept,
         "actives": n_act,
@@ -474,6 +484,25 @@ def evaluate_target(
     }
 
 
+def _formal_charge_match_fracs(smiles_list: list[str], query_charge: int) -> tuple[float, float]:
+    total = 0
+    same_sign = 0
+    exact = 0
+    for smi in smiles_list:
+        mol = Chem.MolFromSmiles(smi)
+        if mol is None:
+            continue
+        q = int(Chem.GetFormalCharge(mol))
+        total += 1
+        if q == query_charge:
+            exact += 1
+        if (q == 0 and query_charge == 0) or (q * query_charge > 0):
+            same_sign += 1
+    if total == 0:
+        return 0.0, 0.0
+    return same_sign / total, exact / total
+
+
 def _parse_smi_lines(text: str) -> list[str]:
     out = []
     for line in text.splitlines():
@@ -483,13 +512,21 @@ def _parse_smi_lines(text: str) -> list[str]:
     return out
 
 
-def _ensure_lit_pcba_tarball() -> Path:
+def _git_revision() -> str:
+    proc = subprocess.run(
+        ["git", "describe", "--always", "--dirty"], capture_output=True, text=True, cwd=HERE
+    )
+    return proc.stdout.strip() if proc.returncode == 0 and proc.stdout.strip() else "unknown"
+
+
+def _ensure_lit_pcba_tarball(archive: Path | None = None) -> Path:
+    if archive is not None:
+        if not archive.exists() or archive.stat().st_size == 0:
+            raise FileNotFoundError(f"LIT-PCBA archive not found: {archive}")
+        return archive
     cache_path = HERE / ".cache" / "lit_pcba" / "full_data.tgz"
     if cache_path.exists() and cache_path.stat().st_size > 0:
         return cache_path
-    tmp_path = Path("/tmp/lit_pcba_full.tgz")
-    if tmp_path.exists() and tmp_path.stat().st_size > 0:
-        return tmp_path
     cache_path.parent.mkdir(parents=True, exist_ok=True)
     part = cache_path.with_suffix(".tgz.tmp")
     with urllib.request.urlopen(LIT_PCBA_URL, timeout=120) as resp:
@@ -498,12 +535,97 @@ def _ensure_lit_pcba_tarball() -> Path:
     return cache_path
 
 
-def _checkpoint_path(study: str, target: str, n_confs: int) -> Path:
+def _ensure_dude_targets(targets: list[str], cache_root: Path | None = None) -> None:
+    import gzip
+
+    root = cache_root if cache_root is not None else HERE / ".cache" / "dude"
+    missing: dict[str, tuple[str, str]] = {}
+    for target in targets:
+        tdir = root / target
+        for fname in DUDE_REQUIRED_FILES:
+            dest = tdir / fname
+            if not (dest.exists() and dest.stat().st_size > 0):
+                missing[f"targets/{target}/{fname}"] = (target, fname)
+    if not missing:
+        return
+
+    still_missing: dict[str, tuple[str, str]] = {}
+    for member_name, (target, fname) in missing.items():
+        dest = root / target / fname
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        url = DUDE_URL.format(target=target, filename=fname)
+        try:
+            with urllib.request.urlopen(url, timeout=20) as resp:
+                data = resp.read()
+            if data and b"<html" not in data[:200].lower():
+                tmp = dest.with_suffix(dest.suffix + ".tmp")
+                tmp.write_bytes(data)
+                tmp.replace(dest)
+                continue
+        except Exception:
+            pass
+        still_missing[member_name] = (target, fname)
+
+    if not still_missing:
+        return
+
+    req = urllib.request.Request(DUDE_FIGSHARE_URL)
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        with tarfile.open(fileobj=resp, mode="r|gz") as tf:
+            for member in tf:
+                if member.name in still_missing:
+                    target, fname = still_missing.pop(member.name)
+                    dest = root / target / fname
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    extracted = tf.extractfile(member)
+                    if extracted is not None:
+                        tmp = dest.with_suffix(dest.suffix + ".tmp")
+                        tmp.write_bytes(extracted.read())
+                        tmp.replace(dest)
+                    if not still_missing:
+                        break
+
+    ampc_key = "targets/ampc/actives_final.ism"
+    if ampc_key in still_missing:
+        dest = root / "ampc" / "actives_final.ism"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with urllib.request.urlopen(DUDE_AMPC_WAYBACK_URL, timeout=30) as resp:
+            raw = resp.read()
+        if raw[:2] == b"\x1f\x8b":
+            raw = gzip.decompress(raw)
+        if raw and b"<html" not in raw[:200].lower():
+            tmp = dest.with_suffix(dest.suffix + ".tmp")
+            tmp.write_bytes(raw)
+            tmp.replace(dest)
+            still_missing.pop(ampc_key, None)
+
+    if still_missing:
+        names = ", ".join(sorted(still_missing))
+        raise FileNotFoundError(f"Could not download required DUD-E files: {names}")
+
+
+def _checkpoint_path(
+    study: str,
+    target: str,
+    n_confs: int,
+    *,
+    clash_weight: float = CLASH_WEIGHT,
+    receptor_cutoff: float = RECEPTOR_CUTOFF,
+    esp_weight: float = ESP_WEIGHT,
+    rrf_k: float = RRF_K,
+    revision: str | None = None,
+) -> Path:
+    rev = _git_revision() if revision is None else revision
+    safe_rev = "".join(c if c.isalnum() or c in "-_." else "_" for c in rev)
     return (
         HERE
         / ".cache"
         / "validation_checkpoints"
-        / f"{study}-{target}-c{n_confs}-s{SEED}-m{ETKDG_MAX_ITERS}-rd{rdkit.__version__}.json"
+        / (
+            f"{study}-{target}-c{n_confs}-s{SEED}-m{ETKDG_MAX_ITERS}"
+            f"-cw{clash_weight:g}-rc{receptor_cutoff:g}-ew{esp_weight:g}-rk{rrf_k:g}"
+            f"-mr{safe_rev}-rd{rdkit.__version__}.json"
+        )
     )
 
 
@@ -524,8 +646,15 @@ def _save_checkpoint(study: str, target: str, n_confs: int, row: dict) -> None:
     tmp.replace(path)
 
 
-def run_lit_pcba(targets: list[str], n_confs: int, workers: int, *, recompute: bool = False) -> dict:
-    tar_path = _ensure_lit_pcba_tarball()
+def run_lit_pcba(
+    targets: list[str],
+    n_confs: int,
+    workers: int,
+    *,
+    recompute: bool = False,
+    archive: Path | None = None,
+) -> dict:
+    tar_path = _ensure_lit_pcba_tarball(archive)
     rows = []
     with multiprocessing.get_context("spawn").Pool(processes=workers) as pool:
         with tarfile.open(tar_path, "r:gz") as tf:
@@ -601,6 +730,7 @@ def _load_dude_actives_smiles(target_dir: Path) -> list[str]:
 
 
 def run_dude(targets: list[str], n_confs: int, workers: int, *, recompute: bool = False) -> dict:
+    _ensure_dude_targets(targets)
     rows = []
     with multiprocessing.get_context("spawn").Pool(processes=workers) as pool:
         for target in targets:
@@ -640,9 +770,7 @@ def run_dude(targets: list[str], n_confs: int, workers: int, *, recompute: bool 
 
 
 def _package_report(dataset: str, study: str, methods: list[str], rows: list[dict], n_confs: int) -> dict:
-    commit = subprocess.run(
-        ["git", "describe", "--always", "--dirty"], capture_output=True, text=True, cwd=HERE
-    ).stdout.strip()
+    commit = _git_revision()
     return {
         "kind": "validation",
         "dataset": dataset,
@@ -751,12 +879,30 @@ def markdown(report: dict) -> str:
         "## Methodology notes",
         "",
         f"- **Receptor exclusions (`exclusions`):** built with `ShapeQuery.with_receptor(..., cutoff={report['receptor_cutoff_angstrom']:g})` (falling back to heavy-atom MOL2 parsing when RDKit rejects a protein file), optimized with `opt_param=0.5, clash_weight={report['clash_weight']:g}`, and ranked by `combo - {report['clash_weight']:g} * clash_overlap / query_self_overlap`.",
-        f"- **Electrostatic rescoring (`esp_rescore`):** evaluates GPU-transformed `electrostatic_score` (Gasteiger charges) on each molecule's best `pubchem_opt05` pose and ranks by `combo + {report['esp_weight']:g} * esp_tanimoto`. Because unscreened Coulomb-Gaussian ESP includes the net monopole charge, targets whose input libraries carry mismatched formal protonation states relative to the crystal ligand (`Query charge != 0`, notably DUD-E `ampc`, `cxcr4`, and `kif11`) exhibit charge-mismatch artifacts, whereas neutral or charge-matched pockets (`akt1`, `cp3a4`, `PPARG`) gain substantially.",
+        f"- **Electrostatic rescoring (`esp_rescore`):** evaluates GPU-transformed `electrostatic_score` (Gasteiger charges, verified against `espsim` within `4e-6`) on each molecule's best `pubchem_opt05` pose and ranks by `combo + {report['esp_weight']:g} * esp_tanimoto`. Because unscreened Coulomb-Gaussian ESP includes the net monopole term, formal-charge differences between input queries, actives, and inactives can strongly shift scores without uniform pH protonation standardization; on neutral queries, ESP rescoring varies by target.",
     ])
     if "consensus" in methods:
         lines.append(
             f"- **Multi-template queries (`consensus` vs `multiquery_rrf`):** `consensus` aligns all valid co-crystal templates onto template 0 with `overlay(..., opt_param=0.5)` and combines them into one `ShapeQuery.from_consensus` (single-query screening cost), while `multiquery_rrf` screens all templates independently and fuses ranks with `k={report['rrf_k']:g}`."
         )
+    if any("active_same_sign_charge_frac" in row for row in targets):
+        lines.extend([
+            "",
+            "## Input formal-charge alignment (raw input protonation)",
+            "",
+            "Share of input molecules whose formal charge matches the query's charge sign (`0` for neutral queries, same sign for charged queries) or exact formal charge.",
+            "",
+            "| Target | Query charge | Actives same sign | Actives exact | Inactives same sign | Inactives exact |",
+            "| --- | --- | --- | --- | --- | --- |",
+        ])
+        for row in targets:
+            if "active_same_sign_charge_frac" not in row:
+                continue
+            lines.append(
+                f"| {row['target']} | {row.get('query_net_charge', 0):+d}"
+                f" | {row['active_same_sign_charge_frac']:.1%} | {row['active_exact_charge_frac']:.1%}"
+                f" | {row['inactive_same_sign_charge_frac']:.1%} | {row['inactive_exact_charge_frac']:.1%} |"
+            )
     return "\n".join(lines) + "\n"
 
 
@@ -792,6 +938,7 @@ def main() -> int:
     parser.add_argument("--study", choices=("dude", "lit-pcba", "all"), default="all")
     parser.add_argument("--dude-targets", nargs="+", default=list(DUDE_TARGETS), choices=DUDE_TARGETS)
     parser.add_argument("--lit-pcba-targets", nargs="+", default=list(LIT_PCBA_COMPACT), choices=(*LIT_PCBA_ALL, "all"))
+    parser.add_argument("--lit-pcba-archive", type=Path, default=None)
     parser.add_argument("--confs", type=int, default=DEFAULT_CONFS)
     parser.add_argument("--workers", type=int, default=os.cpu_count() or 8)
     parser.add_argument("--self-test", action="store_true")
@@ -814,7 +961,10 @@ def main() -> int:
 
     if args.study in ("lit-pcba", "all"):
         lit_targets = list(LIT_PCBA_ALL) if "all" in args.lit_pcba_targets else args.lit_pcba_targets
-        _write_study("lit-pcba-validation", run_lit_pcba(lit_targets, args.confs, args.workers, recompute=args.recompute))
+        _write_study(
+            "lit-pcba-validation",
+            run_lit_pcba(lit_targets, args.confs, args.workers, recompute=args.recompute, archive=args.lit_pcba_archive),
+        )
     if args.study in ("dude", "all"):
         _write_study("dude-ablations", run_dude(args.dude_targets, args.confs, args.workers, recompute=args.recompute))
     return 0
