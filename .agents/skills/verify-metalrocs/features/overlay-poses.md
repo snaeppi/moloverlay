@@ -5,7 +5,7 @@ Python callers can measure similarity in the input coordinate system or search f
 ## Sub-features
 
 - `pose-score` measures the input pose (`score` and `score_batch`, returning identity transforms unless `scores_only=True`).
-- `pose-overlay` aligns probes via `overlay` and `overlay_batch` across `opt_param`, `max_preiters`/`max_postiters`, `starts` (`"inertial"`, `"current"`, `"atoms"`, `"features"`, `"rings"`), `initial_poses`, and extended metrics (`weighted_combo`, Tversky, `scaled_color`, `best_per_molecule` -> `MoleculeScores`).
+- `pose-overlay` aligns probes via `overlay` and `overlay_batch` across `opt_param`, `color_gradient`, `max_preiters`/`max_postiters`, `starts` (`"inertial"`, `"current"`, `"atoms"`, `"features"`, `"rings"`), `initial_poses`, and extended metrics (`weighted_combo`, Tversky, `scaled_color`, `best_per_molecule` -> `MoleculeScores`).
 - `pose-shards` streams `(ShapeSet, Scores)` per archive via `overlay_shards` with double-buffered GPU execution.
 - `pose-transform` moves a conformer into the query frame via `apply_transform` (copying by default or updating in place with `copy=False`).
 
@@ -48,9 +48,11 @@ np.testing.assert_allclose(fixed_self.ref_tversky_combo[0], 2.0, atol=1e-4)
 np.testing.assert_allclose(fixed_self.scaled_color[0], 1.0, atol=1e-4)
 
 fitted = overlay(query, library, opt_param=0.5)
+fitted_cg = overlay(query, library, opt_param=0.5, color_gradient=True, scores_only=True)
 row = int(fitted.combo.argmax())
 assert row == 1 and fixed.shape_tanimoto[row] < 0.1
 np.testing.assert_allclose([fitted.shape_tanimoto[row], fitted.color_tanimoto[row]], [1.0, 1.0], atol=1e-4)
+np.testing.assert_allclose([fitted_cg.shape_tanimoto[row], fitted_cg.color_tanimoto[row]], [1.0, 1.0], atol=1e-4)
 np.testing.assert_allclose(fitted.weighted_combo(0.7, 0.3)[row], 1.0, atol=1e-4)
 best = fitted.best_per_molecule(library, by="combo", w_shape=0.7, w_color=0.3)
 assert int(best.conf_index[row]) == row

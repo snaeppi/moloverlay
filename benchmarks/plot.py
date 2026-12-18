@@ -549,16 +549,16 @@ def validation_ablations(theme: dict, sources: list[Report]):
         pad = max(0.01, (hi - lo) * 0.22)
         ax.set_xlim(lo - pad, hi + pad)
         style(ax, theme, grid_axis="x")
-        title(ax, theme, heading, "positive values improve over default shape-only search")
+        title(ax, theme, heading, f"positive values improve over {base_label}")
     if len(datasets) > 1:
         handles, labels = right.get_legend_handles_labels()
         fig.legend(
             handles, labels, loc="upper right", bbox_to_anchor=(0.99, 0.99),
             ncols=len(datasets), frameon=False, fontsize=8.5, labelcolor=theme["text"],
         )
-        fig.tight_layout(rect=(0, 0, 1, 0.92))
+        fig.tight_layout(rect=(0, 0, 1, 0.92), w_pad=1.8)
     else:
-        fig.tight_layout()
+        fig.tight_layout(w_pad=1.8)
     return fig
 
 
@@ -614,7 +614,8 @@ def main() -> int:
             by_study[key] = entry
         selected_validations = list(by_study.values())
         if any(
-            len(entry.data.get("methods") or list(entry.data["targets"][0]["methods"])) > 1
+            entry.data.get("targets")
+            and len(entry.data.get("methods") or list(entry.data["targets"][0].get("methods", ()))) > 1
             for entry in selected_validations
         ):
             figures.append(("ablations", validation_ablations, selected_validations))

@@ -51,7 +51,7 @@ aligned = apply_transform(
 )
 ```
 
-`opt_param` controls the shape and color weights during pose search. The default is `1.0`, which searches by shape and scores color at the selected pose. Use `scores_only=True` when you only need scores.
+`opt_param` controls the shape and color weights during pose search. The default is `1.0`, which searches by shape and scores color at the selected pose. Pass `color_gradient=True` with `opt_param < 1.0` to include the analytic color gradient inside the line search. Use `scores_only=True` when you only need scores.
 
 [Cookbook](docs/cookbook.md) · [Coordinate conventions](docs/coordinates.md) · [Comparison and FAQ](docs/comparison.md)
 
@@ -71,6 +71,13 @@ The Track D run at `f707217-dirty` covered eight DUD-E diverse targets. Tanimoto
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="benchmarks/figures/dude-parity-dark.svg">
   <img src="benchmarks/figures/dude-parity-light.svg" alt="Paired ROC-AUC, BEDROC(20), and EF1% for eight DUD-E targets">
+</picture>
+
+Stage 2 deterministic ablations across eight DUD-E targets and six multi-template LIT-PCBA targets evaluate Mills-Dean color features, color-gradient ascent, receptor exclusions, consensus queries vs multi-template RRF, and electrostatic rescoring, alongside exact-Gaussian (`CDPL.Shape`) and ESP (`espsim`) engine parity. [DUD-E ablations](benchmarks/results/2026-12-13-dude-ablations.md) · [LIT-PCBA validation](benchmarks/results/2026-12-13-lit-pcba-validation.md) · [External parity](benchmarks/results/2026-12-13-external-exact-comparison.md)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="benchmarks/figures/ablations-dark.svg">
+  <img src="benchmarks/figures/ablations-light.svg" alt="Mean ROC-AUC and EF1% changes across DUD-E and LIT-PCBA ablations">
 </picture>
 
 [Benchmark methodology, results index, and reproduction commands](benchmarks/README.md)

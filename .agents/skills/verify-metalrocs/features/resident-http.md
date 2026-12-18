@@ -6,7 +6,7 @@ Start `metalrocs serve` with one resident archive or multiple shards on disk and
 
 - `http-resident` keeps a single prepared archive resident in memory (`shard_path: null`) and rejects `aligned_sdf: true` (`400`) when `--source` is omitted.
 - `http-health` responds on `GET /health` without blocking on GPU work, refreshes multi-shard metadata on atomic replacement, and returns `503` if any shard becomes corrupt or incompatible.
-- `http-screen` supports `sdf` (auto-matching the served `force_field` and `gaussian` mode), base64 binary `sq`, `exclusions`, Track B scoring/search parameters (`by`, `fusion`, `rrf_k`, `opt_param`, `w_shape`, `w_color`, `starts`, `clash_weight`, `max_preiters`, `max_postiters`, `per_molecule`), `transforms`, and `aligned_sdf`, plus `400`/`404`/`415`/`503` error semantics.
+- `http-screen` supports `sdf` (auto-matching the served `force_field` and `gaussian` mode), base64 binary `sq`, `exclusions`, Track B scoring/search parameters (`by`, `fusion`, `rrf_k`, `opt_param`, `color_gradient`, `w_shape`, `w_color`, `starts`, `clash_weight`, `max_preiters`, `max_postiters`, `per_molecule`), `transforms`, and `aligned_sdf`, plus `400`/`404`/`415`/`503` error semantics.
 
 ## How to get to it (user POV)
 
@@ -174,7 +174,7 @@ ShapeQuery(ShapeSet.from_sdf(work / "query.sdf", force_field=ff, gaussian="exact
     [expected[0]], [1.5], weights=[0.1]
 ).save(q_sq)
 sq_b64 = base64.b64encode(q_sq.read_bytes()).decode("ascii")
-st, sq_body = req("POST", "/screen", {"sq": sq_b64, "starts": "atoms", "clash_weight": 0.05, "top_k": 2})
+st, sq_body = req("POST", "/screen", {"sq": sq_b64, "opt_param": 0.5, "color_gradient": True, "starts": "atoms", "clash_weight": 0.05, "top_k": 2})
 assert st == 200 and sq_body["hits"][0]["name"] == "matched-diol" and sq_body["hits"][0]["clash_overlap"] > 0.0
 
 assert req("POST", "/screen", {"sdf": query_text, "format": "sdf"})[0] == 400

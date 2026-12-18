@@ -6,7 +6,7 @@ Python callers can customize pharmacophore color force fields, evaluate exact Ga
 
 - `custom-forcefield` builds `ColorForceField.mills_dean()` and custom force fields with JSON round-tripping (`save`/`load`/`to_json`/`from_json`), `gaussian="exact"`, and RDKit `ShapeInputOptions` (`shape_options`).
 - `custom-query` builds `ShapeQuery.from_consensus`, edits features (`with_feature_weight`, `add_feature`), adds exclusions (`with_exclusions`, `with_receptor`), applies `clash_weight`, and persists `.sq` archives (`ShapeQuery.save`/`load`, rejected by `ShapeSet.load`).
-- `custom-electrostatics` scores aligned poses with `electrostatic_score` and `electrostatic_score_rdkit` (`gasteiger`, `mmff`, and `charge_prop`) without mutating input RDKit molecules.
+- `custom-electrostatics` scores aligned poses with GPU-side transforms in `electrostatic_score` and `electrostatic_score_rdkit` (`gasteiger`, `mmff`, and `charge_prop`) without mutating input RDKit molecules.
 
 ## How to get to it (user POV)
 

@@ -1,0 +1,74 @@
+{
+  "kind": "external-comparison",
+  "date": "2026-12-13",
+  "versions": {
+    "metal-rocs": "b9304f2",
+    "cdpkit": "1.3.0",
+    "espsim": "0.0.1",
+    "numpy": "2.5.5",
+    "python": "3.13.12"
+  },
+  "machine": {
+    "gpu": "Apple M4 Pro",
+    "macos": "27.3"
+  },
+  "exact_gaussian_cdpl": {
+    "cdpkit_version": "1.3.0",
+    "hardness": 2.7,
+    "fixed_pose_shape_tanimoto": {
+      "pairs": 600,
+      "max_abs_diff": 2.2958158096830772e-07,
+      "mean_abs_diff": 3.932531164578072e-08,
+      "mean_signed_diff": 5.981782509785945e-09,
+      "within_1e-5": 1.0,
+      "within_0.01": 1.0,
+      "spearman": 0.9999999999999999
+    },
+    "fixed_pose_overlap": {
+      "pairs": 600,
+      "max_rel_diff": 3.821266333548077e-07,
+      "mean_rel_diff": 1.7502620476405818e-07
+    },
+    "higher_order_shape_tanimoto": {
+      "pairs": 600,
+      "max_abs_diff": 0.10138716801886538,
+      "mean_abs_diff": 0.03445170045358972,
+      "mean_signed_diff": -0.01883882541406581,
+      "within_1e-5": 0.0,
+      "within_0.01": 0.14,
+      "spearman": 0.9604152789313302
+    },
+    "aligned_shape_tanimoto": {
+      "pairs": 150,
+      "max_abs_diff": 0.13620832386413384,
+      "mean_abs_diff": 0.007241825567177623,
+      "mean_signed_diff": 0.0067876003532245125,
+      "within_1e-5": 0.08,
+      "within_0.01": 0.8066666666666666,
+      "spearman": 0.9938059469309747
+    }
+  },
+  "esp_espsim": {
+    "espsim_version": "0.0.1",
+    "gasteiger": {
+      "pairs": 200,
+      "max_abs_diff": 3.917954920606981e-06,
+      "mean_abs_diff": 6.342418880135549e-07,
+      "mean_signed_diff": -1.0674994586604929e-07,
+      "within_1e-5": 1.0,
+      "within_0.01": 1.0,
+      "spearman": 1.0,
+      "skipped": 0
+    },
+    "mmff": {
+      "pairs": 200,
+      "max_abs_diff": 3.6388980947654748e-06,
+      "mean_abs_diff": 7.106078905797386e-07,
+      "mean_signed_diff": 1.2613673097639985e-09,
+      "within_1e-5": 1.0,
+      "within_0.01": 1.0,
+      "spearman": 1.0,
+      "skipped": 0
+    }
+  }
+}
