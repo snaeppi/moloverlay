@@ -12,12 +12,15 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <functional>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -32,54 +35,126 @@ const char kKernelSource[] = {
     , 0};
 
 constexpr NSUInteger kSimdWidth = 32;
+constexpr uint32_t kSpecExact = 1u << 0;
+constexpr uint32_t kSpecWeightedAtoms = 1u << 1;
+constexpr uint32_t kSpecHasExclusions = 1u << 2;
+constexpr uint32_t kSpecHasClashPenalty = 1u << 3;
+constexpr uint32_t kSpecCustomColor = 1u << 4;
+constexpr uint32_t kSpecColorGradient = 1u << 5;
 
-struct Gpu {
-  id<MTLDevice> device;
-  id<MTLCommandQueue> queue;
-  id<MTLComputePipelineState> self_overlap;
-  id<MTLComputePipelineState> self_color;
-  id<MTLComputePipelineState> score_pair;
-  id<MTLComputePipelineState> overlay;
-  id<MTLComputePipelineState> esp_self;
-  id<MTLComputePipelineState> esp_score;
-};
+std::string error_text(NSError *error) {
+  return error && error.localizedDescription ? error.localizedDescription.UTF8String : "unknown error";
+}
 
 id<MTLComputePipelineState> pipeline(id<MTLDevice> device, id<MTLLibrary> library,
                                      NSString *name) {
   NSError *error = nil;
   id<MTLFunction> function = [library newFunctionWithName:name];
+  if (!function)
+    throw std::runtime_error(std::string("missing Metal function: ") + name.UTF8String);
   id<MTLComputePipelineState> state = [device newComputePipelineStateWithFunction:function
                                                                             error:&error];
   if (!state)
-    throw std::runtime_error(std::string("pipeline failed: ") +
-                             error.localizedDescription.UTF8String);
+    throw std::runtime_error("pipeline failed: " + error_text(error));
   return state;
 }
 
-Gpu make_gpu() {
-  Gpu gpu;
-  gpu.device = MTLCreateSystemDefaultDevice();
-  if (!gpu.device) throw std::runtime_error("no Metal device");
-  gpu.queue = [gpu.device newCommandQueue];
-  NSError *error = nil;
-  id<MTLLibrary> library = [gpu.device newLibraryWithSource:@(kKernelSource)
-                                                    options:nil
+id<MTLComputePipelineState> specialized_pipeline(id<MTLDevice> device, id<MTLLibrary> library,
+                                                 NSString *name, uint32_t key) {
+  @autoreleasepool {
+    MTLFunctionConstantValues *values = [MTLFunctionConstantValues new];
+    bool exact = (key & kSpecExact) != 0u;
+    bool weighted = (key & kSpecWeightedAtoms) != 0u;
+    bool has_exclusions = (key & kSpecHasExclusions) != 0u;
+    bool has_clash_penalty = (key & kSpecHasClashPenalty) != 0u;
+    bool custom_color = (key & kSpecCustomColor) != 0u;
+    bool color_gradient = (key & kSpecColorGradient) != 0u;
+    [values setConstantValue:&exact type:MTLDataTypeBool atIndex:0];
+    [values setConstantValue:&weighted type:MTLDataTypeBool atIndex:1];
+    [values setConstantValue:&has_exclusions type:MTLDataTypeBool atIndex:2];
+    [values setConstantValue:&has_clash_penalty type:MTLDataTypeBool atIndex:3];
+    [values setConstantValue:&custom_color type:MTLDataTypeBool atIndex:4];
+    [values setConstantValue:&color_gradient type:MTLDataTypeBool atIndex:5];
+    NSError *error = nil;
+    id<MTLFunction> function = [library newFunctionWithName:name
+                                             constantValues:values
                                                       error:&error];
-  if (!library)
+    if (!function)
+      throw std::runtime_error("function specialization failed: " + error_text(error));
+    id<MTLComputePipelineState> state = [device newComputePipelineStateWithFunction:function
+                                                                              error:&error];
+    if (!state)
+      throw std::runtime_error("pipeline failed: " + error_text(error));
+    return state;
+  }
+}
+
+struct Gpu {
+  id<MTLDevice> device;
+  id<MTLCommandQueue> queue;
+  id<MTLLibrary> library;
+  id<MTLComputePipelineState> self_overlap;
+  id<MTLComputePipelineState> self_color;
+  id<MTLComputePipelineState> esp_self;
+  id<MTLComputePipelineState> esp_score;
+  std::mutex pipeline_mutex;
+  std::unordered_map<uint32_t, id<MTLComputePipelineState>> score_pipelines;
+  std::unordered_map<uint32_t, id<MTLComputePipelineState>> overlay_pipelines;
+  std::unordered_map<uint32_t, id<MTLComputePipelineState>> overlay_partial_pipelines;
+  std::unordered_map<uint32_t, id<MTLComputePipelineState>> overlay_reduce_pipelines;
+
+  id<MTLComputePipelineState> cached_pipeline(
+      std::unordered_map<uint32_t, id<MTLComputePipelineState>> &cache, NSString *name,
+      uint32_t key) {
+    std::lock_guard<std::mutex> lock(pipeline_mutex);
+    auto it = cache.find(key);
+    if (it != cache.end()) return it->second;
+    id<MTLComputePipelineState> state = specialized_pipeline(device, library, name, key);
+    cache.emplace(key, state);
+    return state;
+  }
+
+  id<MTLComputePipelineState> score_pipeline(uint32_t key) {
+    return cached_pipeline(score_pipelines, @"score_pair", key);
+  }
+
+  id<MTLComputePipelineState> overlay_pipeline(uint32_t key) {
+    return cached_pipeline(overlay_pipelines, @"overlay", key);
+  }
+
+  id<MTLComputePipelineState> overlay_partial_pipeline(uint32_t key) {
+    return cached_pipeline(overlay_partial_pipelines, @"overlay_partial", key);
+  }
+
+  id<MTLComputePipelineState> overlay_reduce_pipeline(uint32_t key) {
+    return cached_pipeline(overlay_reduce_pipelines, @"overlay_reduce", key);
+  }
+};
+
+std::unique_ptr<Gpu> make_gpu() {
+  auto gpu = std::make_unique<Gpu>();
+  gpu->device = MTLCreateSystemDefaultDevice();
+  if (!gpu->device) throw std::runtime_error("no Metal device");
+  gpu->queue = [gpu->device newCommandQueue];
+  NSError *error = nil;
+  gpu->library = [gpu->device newLibraryWithSource:@(kKernelSource)
+                                           options:nil
+                                             error:&error];
+  if (!gpu->library)
     throw std::runtime_error(std::string("Metal compile failed: ") +
                              error.localizedDescription.UTF8String);
-  gpu.self_overlap = pipeline(gpu.device, library, @"self_overlap");
-  gpu.self_color = pipeline(gpu.device, library, @"self_color");
-  gpu.score_pair = pipeline(gpu.device, library, @"score_pair");
-  gpu.overlay = pipeline(gpu.device, library, @"overlay");
-  gpu.esp_self = pipeline(gpu.device, library, @"esp_self");
-  gpu.esp_score = pipeline(gpu.device, library, @"esp_score");
+  gpu->self_overlap = pipeline(gpu->device, gpu->library, @"self_overlap");
+  gpu->self_color = pipeline(gpu->device, gpu->library, @"self_color");
+  gpu->esp_self = pipeline(gpu->device, gpu->library, @"esp_self");
+  gpu->esp_score = pipeline(gpu->device, gpu->library, @"esp_score");
+  gpu->score_pipelines.emplace(0u, specialized_pipeline(gpu->device, gpu->library, @"score_pair", 0u));
+  gpu->overlay_pipelines.emplace(0u, specialized_pipeline(gpu->device, gpu->library, @"overlay", 0u));
   return gpu;
 }
 
 Gpu &gpu() {
-  static Gpu instance = make_gpu();
-  return instance;
+  static std::unique_ptr<Gpu> instance = make_gpu();
+  return *instance;
 }
 
 using Points = nb::ndarray<const float, nb::numpy, nb::shape<-1, 4>, nb::c_contig, nb::device::cpu>;
@@ -547,10 +622,10 @@ Array<T> to_numpy(id<MTLBuffer> buffer, std::initializer_list<size_t> shape) {
 }
 
 void dispatch_simdgroups(id<MTLComputeCommandEncoder> encoder, id<MTLComputePipelineState> state,
-                         NSUInteger groups_x, NSUInteger groups_y = 1) {
+                         NSUInteger groups_x, NSUInteger groups_y = 1, NSUInteger groups_z = 1) {
   [encoder setComputePipelineState:state];
   NSUInteger width = state.maxTotalThreadsPerThreadgroup / kSimdWidth * kSimdWidth;
-  [encoder dispatchThreads:MTLSizeMake(groups_x * kSimdWidth, groups_y, 1)
+  [encoder dispatchThreads:MTLSizeMake(groups_x * kSimdWidth, groups_y, groups_z)
       threadsPerThreadgroup:MTLSizeMake(width, 1, 1)];
 }
 
@@ -578,39 +653,69 @@ void run(void (^encode)(id<MTLComputeCommandEncoder>)) {
   wait(submit(encode));
 }
 
-FloatArray electrostatic_score(Points query, Points fits, Offsets offsets) {
+struct alignas(16) Pose3x4 {
+  float row[3][4];
+};
+
+struct EspParams {
+  uint32_t n_query;
+  uint32_t n_fit;
+  uint32_t transform_mode;
+  uint32_t transform_stride;
+};
+
+static_assert(sizeof(EspParams) == 16);
+
+FloatArray electrostatic_score(Points query, Points fits, Offsets offsets,
+                               std::optional<PoseRows> transforms = std::nullopt,
+                               uint32_t transform_mode = 0, uint32_t transform_stride = 0) {
   if (query.shape(0) == 0 || query.shape(0) > UINT32_MAX || offsets.shape(0) < 2)
     throw std::invalid_argument("need one query and at least one fit conformer");
   uint32_t n_query = static_cast<uint32_t>(query.shape(0));
   size_t n_fit = offsets.shape(0) - 1;
+  if (n_fit > std::numeric_limits<uint32_t>::max() / kSimdWidth)
+    throw std::invalid_argument("fit count exceeds Metal dispatch range");
   if (offsets.data()[0] != 0 || offsets.data()[n_fit] != fits.shape(0))
     throw std::invalid_argument("invalid fit offsets");
   for (size_t k = 0; k < n_fit; ++k) {
     if (offsets.data()[k] >= offsets.data()[k + 1])
       throw std::invalid_argument("fit offsets must be strictly increasing");
   }
-  id<MTLBuffer> q = upload(query.data(), query.nbytes());
-  id<MTLBuffer> f = upload(fits.data(), fits.nbytes());
-  id<MTLBuffer> o = upload(offsets.data(), offsets.nbytes());
-  id<MTLBuffer> query_self = buffer(4 * sizeof(float));
-  id<MTLBuffer> out = buffer(n_fit * sizeof(float));
-  run(^(id<MTLComputeCommandEncoder> encoder) {
-    [encoder setBuffer:q offset:0 atIndex:0];
-    [encoder setBytes:&n_query length:sizeof(n_query) atIndex:1];
-    [encoder setBuffer:query_self offset:0 atIndex:2];
-    dispatch_simdgroups(encoder, gpu().esp_self, 1);
-    [encoder memoryBarrierWithResources:&query_self count:1];
-    [encoder setBuffer:f offset:0 atIndex:3];
-    [encoder setBuffer:o offset:0 atIndex:4];
-    [encoder setBuffer:out offset:0 atIndex:5];
-    dispatch_simdgroups(encoder, gpu().esp_score, n_fit);
-  });
-  return to_numpy(out, {n_fit});
+  if (transforms) {
+    if (transform_mode != 1u && transform_mode != 2u)
+      throw std::invalid_argument("transform_mode must be 1 or 2 when transforms are provided");
+    if (transform_stride > 1u)
+      throw std::invalid_argument("transform_stride must be 0 or 1");
+    size_t expected_rows = transform_stride == 0u ? 1u : n_fit;
+    if (transforms->shape(0) != expected_rows)
+      throw std::invalid_argument("transforms row count must match transform_stride");
+  } else if (transform_mode != 0u || transform_stride != 0u) {
+    throw std::invalid_argument("transform_mode and transform_stride must be 0 without transforms");
+  }
+  @autoreleasepool {
+    id<MTLBuffer> q = upload(query.data(), query.nbytes());
+    id<MTLBuffer> f = upload(fits.data(), fits.nbytes());
+    id<MTLBuffer> o = upload(offsets.data(), offsets.nbytes());
+    id<MTLBuffer> xform = transforms ? upload(transforms->data(), transforms->nbytes()) : q;
+    id<MTLBuffer> query_self = buffer(4 * sizeof(float));
+    id<MTLBuffer> out = buffer(n_fit * sizeof(float));
+    EspParams params{n_query, static_cast<uint32_t>(n_fit), transform_mode, transform_stride};
+    run(^(id<MTLComputeCommandEncoder> encoder) {
+      [encoder setBuffer:q offset:0 atIndex:0];
+      [encoder setBytes:&n_query length:sizeof(n_query) atIndex:1];
+      [encoder setBuffer:query_self offset:0 atIndex:2];
+      dispatch_simdgroups(encoder, gpu().esp_self, 1);
+      [encoder memoryBarrierWithResources:&query_self count:1];
+      [encoder setBytes:&params length:sizeof(params) atIndex:1];
+      [encoder setBuffer:f offset:0 atIndex:3];
+      [encoder setBuffer:o offset:0 atIndex:4];
+      [encoder setBuffer:xform offset:0 atIndex:5];
+      [encoder setBuffer:out offset:0 atIndex:6];
+      dispatch_simdgroups(encoder, gpu().esp_score, n_fit);
+    });
+    return to_numpy(out, {n_fit});
+  }
 }
-
-struct alignas(16) Pose3x4 {
-  float row[3][4];
-};
 
 struct alignas(16) ConformerMeta {
   float self_overlap;
@@ -635,6 +740,17 @@ struct alignas(16) OverlayParams {
   uint32_t start_mode, start_count, start_stride;
   uint32_t color_flags, ring_type;
   AtomSettings atom;
+  uint32_t out_q_offset, out_db_offset, out_stride;
+  uint32_t batch_base, batch_stride, n_slices;
+};
+
+struct alignas(16) PartialBest {
+  float q[4];
+  float t_ov[4];
+  float metric;
+  float color;
+  uint32_t start;
+  uint32_t evaluations;
 };
 
 struct ScoreParams {
@@ -645,7 +761,17 @@ struct ScoreParams {
 static_assert(sizeof(Pose3x4) == 48);
 static_assert(sizeof(ConformerMeta) == 64);
 static_assert(offsetof(ConformerMeta, frame) == 16);
-static_assert(sizeof(OverlayParams) == 64);
+static_assert(offsetof(OverlayParams, atom) == 48);
+static_assert(offsetof(OverlayParams, out_q_offset) == 60);
+static_assert(sizeof(OverlayParams) == 96);
+static_assert(sizeof(PartialBest) == 48);
+
+constexpr size_t kWatchdogBatchBudget = 65536;
+constexpr uint32_t kMaxBatchesPerSlice = 8;
+constexpr size_t kMinParallelGroups = 256;
+constexpr size_t kPartialBufferLimit = 32u * 1024u * 1024u;
+constexpr uint32_t kMaxSlicesPerCommand = 1024;
+constexpr size_t kMaxInFlightCommands = 8;
 
 size_t overlay_pair_capacity(bool scores_only) {
   size_t item_bytes = scores_only ? sizeof(float) : sizeof(Pose3x4);
@@ -750,17 +876,20 @@ using OverlayResult = std::tuple<FloatArray, FloatArray, FloatArray, FloatArray,
                                  nb::object, nb::object, nb::object, nb::object>;
 
 struct PendingOverlay {
-  id<MTLCommandBuffer> command;
+  std::deque<id<MTLCommandBuffer>> commands;
   size_t n_q, n_db;
   size_t q_start, db_start;
   id<MTLBuffer> q_meta, db_meta;
   id<MTLBuffer> shape, color, overlap, color_overlap, pose, evaluations, steps, clash;
-  id<MTLBuffer> starts, selected;
+  id<MTLBuffer> starts, selected, partials;
+  id<MTLEvent> event;
   uint32_t start_stride;
   bool local_start;
 
   OverlayResult result() const {
-    wait(command);
+    for (id<MTLCommandBuffer> command : commands) {
+      wait(command);
+    }
     auto dims = {n_q, n_db};
     nb::object transform = nb::none();
     if (pose) {
@@ -952,7 +1081,11 @@ class Shapes {
     id<MTLBuffer> excluded = exclusions && atom.n_exclusions
         ? upload(exclusions->data(), exclusions->nbytes()) : atoms_;
     id<MTLBuffer> out_clash = atom.n_exclusions ? buffer(total * sizeof(float)) : nil;
-    ScoreParams params{static_cast<uint32_t>(count_), exact_ ? 1u : 0u, color_flags(query), atom};
+    uint32_t c_flags = color_flags(query);
+    uint32_t spec_key = spec_flags(exact_, atom.weight_flags != 0u, atom.n_exclusions != 0u, false,
+                                   c_flags != 0u);
+    id<MTLComputePipelineState> state = gpu().score_pipeline(spec_key);
+    ScoreParams params{static_cast<uint32_t>(count_), exact_ ? 1u : 0u, c_flags, atom};
     run(^(id<MTLComputeCommandEncoder> encoder) {
       [encoder setBuffer:query.atoms_ offset:0 atIndex:0];
       [encoder setBuffer:query.offsets_ offset:0 atIndex:1];
@@ -971,7 +1104,7 @@ class Shapes {
       [encoder setBuffer:out_color_overlap offset:0 atIndex:14];
       encode_color(encoder, query, 15);
       encode_atoms(encoder, query, excluded, out_clash ?: out_overlap, 18);
-      dispatch_simdgroups(encoder, gpu().score_pair, count_, query.count_);
+      dispatch_simdgroups(encoder, state, count_, query.count_);
     });
     return {to_numpy(out_shape, {query.count_, count_}),
             to_numpy(out_color, {query.count_, count_}),
@@ -983,26 +1116,29 @@ class Shapes {
   OverlayResult overlay(const Shapes &query, float opt_param, bool scores_only,
                         bool collect_stats, uint32_t pre_iters, uint32_t post_iters,
                         uint32_t start_mode, std::optional<PoseRows> poses, uint32_t start_count,
-                        std::optional<Exclusions> exclusions, float clash_weight) const {
+                        std::optional<Exclusions> exclusions, float clash_weight,
+                        bool color_gradient = false) const {
     return submit_overlay(query, opt_param, scores_only, collect_stats, pre_iters, post_iters,
-                          start_mode, poses, start_count, exclusions, clash_weight).result();
+                          start_mode, poses, start_count, exclusions, clash_weight, color_gradient)
+        .result();
   }
 
   PendingOverlay submit_overlay(const Shapes &query, float opt_param, bool scores_only,
                                 bool collect_stats, uint32_t pre_iters, uint32_t post_iters,
                                 uint32_t start_mode, std::optional<PoseRows> poses,
                                 uint32_t start_count, std::optional<Exclusions> exclusions,
-                                float clash_weight) const {
+                                float clash_weight, bool color_gradient = false) const {
     return submit_overlay_range(query, 0, query.count_, 0, count_, opt_param, scores_only,
                                 collect_stats, pre_iters, post_iters, start_mode, poses,
-                                start_count, exclusions, clash_weight);
+                                start_count, exclusions, clash_weight, color_gradient);
   }
 
   PendingOverlay submit_overlay_range(
       const Shapes &query, size_t q_start, size_t n_q, size_t db_start, size_t n_db,
       float opt_param, bool scores_only, bool collect_stats, uint32_t pre_iters,
       uint32_t post_iters, uint32_t start_mode, std::optional<PoseRows> poses,
-      uint32_t start_count, std::optional<Exclusions> exclusions, float clash_weight) const {
+      uint32_t start_count, std::optional<Exclusions> exclusions, float clash_weight,
+      bool color_gradient = false) const {
     if (exact_ != query.exact_) throw std::invalid_argument("Gaussian modes must match");
     if (pre_iters > UINT32_MAX - post_iters)
       throw std::invalid_argument("total optimizer iterations exceed uint32 range");
@@ -1045,44 +1181,194 @@ class Shapes {
       id<MTLBuffer> excluded = exclusions && atom.n_exclusions
           ? upload(exclusions->data(), exclusions->nbytes()) : atoms_;
       id<MTLBuffer> out_clash = atom.n_exclusions ? buffer(total * sizeof(float)) : nil;
-      OverlayParams params{static_cast<uint32_t>(n_db), opt_param, scores_only ? 0u : 1u,
-                           collect_stats ? 1u : 0u, pre_iters, post_iters, exact_ ? 1u : 0u,
-                           start_mode, start_count, start_stride, color_flags(query), query.ring_type_, atom};
+      uint32_t c_flags = color_flags(query);
+      uint32_t spec_key = spec_flags(exact_, atom.weight_flags != 0u, atom.n_exclusions != 0u,
+                                     atom.n_exclusions != 0u && atom.clash_weight > 0.0f,
+                                     c_flags != 0u, color_gradient && opt_param < 1.0f);
+      uint32_t max_batches = max_start_batches(query, q_start, n_q, start_mode, start_count);
+      OverlayParams base_params{
+          static_cast<uint32_t>(n_db), opt_param, scores_only ? 0u : 1u,
+          collect_stats ? 1u : 0u, pre_iters, post_iters, exact_ ? 1u : 0u,
+          start_mode, start_count, start_stride, c_flags, query.ring_type_, atom,
+          0u, 0u, static_cast<uint32_t>(n_db), 0u, 1u, 1u,
+      };
 
-      id<MTLCommandBuffer> command = submit(^(id<MTLComputeCommandEncoder> encoder) {
+      std::deque<id<MTLCommandBuffer>> commands;
+      id<MTLBuffer> partials = nil;
+      id<MTLEvent> event = nil;
+
+      auto enqueue = [&](id<MTLCommandBuffer> command) {
+        commands.push_back(command);
+        if (commands.size() > kMaxInFlightCommands) {
+          id<MTLCommandBuffer> oldest = commands.front();
+          commands.pop_front();
+          wait(oldest);
+        }
+      };
+
+      auto bind_common = ^(id<MTLComputeCommandEncoder> encoder, size_t sub_q_off, size_t sub_db_off,
+                           const OverlayParams &p) {
         [encoder setBuffer:query.atoms_ offset:0 atIndex:0];
-        [encoder setBuffer:query.offsets_ offset:q_start * sizeof(uint32_t) atIndex:1];
+        [encoder setBuffer:query.offsets_ offset:(q_start + sub_q_off) * sizeof(uint32_t) atIndex:1];
         [encoder setBuffer:query.features_ offset:0 atIndex:2];
-        [encoder setBuffer:query.feature_offsets_ offset:q_start * sizeof(uint32_t) atIndex:3];
-        [encoder setBuffer:query.meta_ offset:q_start * sizeof(ConformerMeta) atIndex:4];
+        [encoder setBuffer:query.feature_offsets_ offset:(q_start + sub_q_off) * sizeof(uint32_t) atIndex:3];
+        [encoder setBuffer:query.meta_ offset:(q_start + sub_q_off) * sizeof(ConformerMeta) atIndex:4];
         [encoder setBuffer:atoms_ offset:0 atIndex:5];
-        [encoder setBuffer:offsets_ offset:db_start * sizeof(uint32_t) atIndex:6];
+        [encoder setBuffer:offsets_ offset:(db_start + sub_db_off) * sizeof(uint32_t) atIndex:6];
         [encoder setBuffer:features_ offset:0 atIndex:7];
-        [encoder setBuffer:feature_offsets_ offset:db_start * sizeof(uint32_t) atIndex:8];
-        [encoder setBuffer:meta_ offset:db_start * sizeof(ConformerMeta) atIndex:9];
+        [encoder setBuffer:feature_offsets_ offset:(db_start + sub_db_off) * sizeof(uint32_t) atIndex:8];
+        [encoder setBuffer:meta_ offset:(db_start + sub_db_off) * sizeof(ConformerMeta) atIndex:9];
+        [encoder setBytes:&p length:sizeof(p) atIndex:16];
+        [encoder setBuffer:start_poses offset:0 atIndex:18];
+        encode_color(encoder, query, 19);
+        encode_atoms(encoder, query, excluded, out_clash ?: out_overlap, 22);
+      };
+
+      auto bind_outputs = ^(id<MTLComputeCommandEncoder> encoder) {
         [encoder setBuffer:out_shape offset:0 atIndex:10];
         [encoder setBuffer:out_color offset:0 atIndex:11];
         [encoder setBuffer:out_overlap offset:0 atIndex:12];
         [encoder setBuffer:out_pose offset:0 atIndex:13];
         [encoder setBuffer:out_evaluations offset:0 atIndex:14];
         [encoder setBuffer:out_steps offset:0 atIndex:15];
-        [encoder setBytes:&params length:sizeof(params) atIndex:16];
         [encoder setBuffer:out_color_overlap offset:0 atIndex:17];
-        [encoder setBuffer:start_poses offset:0 atIndex:18];
-        encode_color(encoder, query, 19);
-        encode_atoms(encoder, query, excluded, out_clash ?: out_overlap, 22);
         [encoder setBuffer:out_start ?: out_steps offset:0 atIndex:26];
-        dispatch_simdgroups(encoder, gpu().overlay, n_db, n_q);
-      });
+      };
 
-      return {command, n_q, n_db, q_start, db_start, query.meta_, meta_, out_shape,
+      if (max_batches <= 1u) {
+        id<MTLComputePipelineState> state = gpu().overlay_pipeline(spec_key);
+        enqueue(submit(^(id<MTLComputeCommandEncoder> encoder) {
+          bind_common(encoder, 0, 0, base_params);
+          bind_outputs(encoder);
+          dispatch_simdgroups(encoder, state, n_db, n_q);
+        }));
+      } else {
+        size_t target_slices = std::min<size_t>(
+            max_batches, std::max<size_t>(1u, (kMinParallelGroups + total - 1u) / total));
+        uint32_t batch_stride = static_cast<uint32_t>(std::max<size_t>(
+            1u, std::min<size_t>(kMaxBatchesPerSlice,
+                                 (max_batches + target_slices - 1u) / target_slices)));
+        uint32_t n_slices = (max_batches + batch_stride - 1u) / batch_stride;
+
+        if (n_slices == 1u) {
+          id<MTLComputePipelineState> state = gpu().overlay_pipeline(spec_key);
+          size_t pair_budget = std::max<size_t>(1u, kWatchdogBatchBudget / max_batches);
+          size_t tile_db = std::min(n_db, pair_budget);
+          size_t tile_q = std::min(n_q, std::max<size_t>(1u, pair_budget / tile_db));
+          for (size_t q_off = 0; q_off < n_q; q_off += tile_q) {
+            size_t sub_q = std::min(tile_q, n_q - q_off);
+            for (size_t db_off = 0; db_off < n_db; db_off += tile_db) {
+              size_t sub_db = std::min(tile_db, n_db - db_off);
+              OverlayParams p = base_params;
+              p.n_db = static_cast<uint32_t>(sub_db);
+              p.out_q_offset = static_cast<uint32_t>(q_off);
+              p.out_db_offset = static_cast<uint32_t>(db_off);
+              enqueue(submit(^(id<MTLComputeCommandEncoder> encoder) {
+                bind_common(encoder, q_off, db_off, p);
+                bind_outputs(encoder);
+                dispatch_simdgroups(encoder, state, sub_db, sub_q);
+              }));
+            }
+          }
+        } else {
+          id<MTLComputePipelineState> partial_state = gpu().overlay_partial_pipeline(spec_key);
+          id<MTLComputePipelineState> reduce_state = gpu().overlay_reduce_pipeline(spec_key);
+          size_t partial_limit =
+              std::min<size_t>(kPartialBufferLimit, static_cast<size_t>(gpu().device.maxBufferLength));
+          size_t bytes_per_pair = static_cast<size_t>(n_slices) * sizeof(PartialBest);
+          if (bytes_per_pair > static_cast<size_t>(gpu().device.maxBufferLength))
+            throw std::invalid_argument("start batch scratch buffer exceeds Metal maxBufferLength");
+          size_t mem_pair_cap = std::max<size_t>(1u, partial_limit / bytes_per_pair);
+          size_t time_pair_cap = std::max<size_t>(1u, kWatchdogBatchBudget / max_batches);
+          size_t pair_budget = std::min(mem_pair_cap, time_pair_cap);
+          size_t tile_db = std::min(n_db, pair_budget);
+          size_t tile_q = std::min(n_q, std::max<size_t>(1u, pair_budget / tile_db));
+          partials = buffer(tile_q * tile_db * bytes_per_pair);
+          event = [gpu().device newEvent];
+          uint64_t step = 0;
+
+          for (size_t q_off = 0; q_off < n_q; q_off += tile_q) {
+            size_t sub_q = std::min(tile_q, n_q - q_off);
+            for (size_t db_off = 0; db_off < n_db; db_off += tile_db) {
+              size_t sub_db = std::min(tile_db, n_db - db_off);
+              size_t units_per_slice = sub_q * sub_db * static_cast<size_t>(batch_stride);
+              uint32_t slices_per_cmd = static_cast<uint32_t>(std::min<size_t>(
+                  kMaxSlicesPerCommand,
+                  std::max<size_t>(1u, kWatchdogBatchBudget / std::max<size_t>(1u, units_per_slice))));
+
+              for (uint32_t s_off = 0; s_off < n_slices; s_off += slices_per_cmd) {
+                uint32_t sub_slices = std::min(slices_per_cmd, n_slices - s_off);
+                bool final_chunk = (s_off + sub_slices) >= n_slices;
+                OverlayParams p = base_params;
+                p.n_db = static_cast<uint32_t>(sub_db);
+                p.out_q_offset = static_cast<uint32_t>(q_off);
+                p.out_db_offset = static_cast<uint32_t>(db_off);
+                p.batch_base = s_off;
+                p.batch_stride = batch_stride;
+                p.n_slices = n_slices;
+
+                id<MTLCommandBuffer> command = [gpu().queue commandBuffer];
+                if (!command) throw std::runtime_error("Metal command buffer allocation failed");
+                if (step > 0) [command encodeWaitForEvent:event value:step];
+                id<MTLComputeCommandEncoder> encoder = [command computeCommandEncoder];
+                if (!encoder) throw std::runtime_error("Metal command encoder allocation failed");
+                bind_common(encoder, q_off, db_off, p);
+                [encoder setBuffer:partials offset:0 atIndex:27];
+                dispatch_simdgroups(encoder, partial_state, sub_db, sub_q, sub_slices);
+                if (final_chunk) {
+                  [encoder memoryBarrierWithResources:&partials count:1];
+                  bind_outputs(encoder);
+                  dispatch_simdgroups(encoder, reduce_state, sub_db, sub_q);
+                }
+                [encoder endEncoding];
+                ++step;
+                [command encodeSignalEvent:event value:step];
+                [command commit];
+                enqueue(command);
+              }
+            }
+          }
+        }
+      }
+
+      return {std::move(commands), n_q, n_db, q_start, db_start, query.meta_, meta_, out_shape,
               out_color, out_overlap, out_color_overlap, scores_only ? nil : out_pose,
               collect_stats ? out_evaluations : nil, collect_stats ? out_steps : nil, out_clash,
-              poses ? start_poses : nil, out_start, start_stride, poses.has_value() || start_mode == 1};
+              poses ? start_poses : nil, out_start, partials, event, start_stride,
+              poses.has_value() || start_mode == 1};
     }
   }
 
  private:
+  static uint32_t spec_flags(bool exact, bool weighted_atoms, bool has_exclusions,
+                             bool has_clash_penalty, bool custom_color,
+                             bool color_gradient = false) {
+    return (exact ? kSpecExact : 0u) | (weighted_atoms ? kSpecWeightedAtoms : 0u) |
+           (has_exclusions ? kSpecHasExclusions : 0u) |
+           (has_clash_penalty ? kSpecHasClashPenalty : 0u) |
+           (custom_color ? kSpecCustomColor : 0u) |
+           (color_gradient ? kSpecColorGradient : 0u);
+  }
+
+  static uint32_t max_start_batches(const Shapes &query, size_t q_start, size_t n_q,
+                                    uint32_t start_mode, uint32_t start_count) {
+    if (start_count != 0u) return 1u + (start_count - 1u) / 16u;
+    if (start_mode == 2u) {
+      const uint32_t *q_off = static_cast<const uint32_t *>(query.offsets_.contents) + q_start;
+      uint32_t max_atoms = 0u;
+      for (size_t q = 0; q < n_q; ++q) max_atoms = std::max(max_atoms, q_off[q + 1] - q_off[q]);
+      return 1u + max_atoms;
+    }
+    if (start_mode == 3u || start_mode == 4u) {
+      const uint32_t *qf_off =
+          static_cast<const uint32_t *>(query.feature_offsets_.contents) + q_start;
+      uint32_t max_feats = 0u;
+      for (size_t q = 0; q < n_q; ++q) max_feats = std::max(max_feats, qf_off[q + 1] - qf_off[q]);
+      return 1u + max_feats;
+    }
+    return 1u;
+  }
+
   uint32_t color_flags(const Shapes &query) const {
     return (color_model_ ? 1u : 0u) | (query.feature_params_ ? 2u : 0u) |
            (feature_params_ ? 4u : 0u);
@@ -1140,7 +1426,8 @@ class Shapes {
 
 NB_MODULE(_core, m) {
   m.def("device_name", [] { return std::string(gpu().device.name.UTF8String); });
-  m.def("electrostatic_score", &electrostatic_score, nb::arg("query"), nb::arg("fits"), nb::arg("offsets"));
+  m.def("electrostatic_score", &electrostatic_score, nb::arg("query"), nb::arg("fits"), nb::arg("offsets"),
+        nb::arg("transforms") = nb::none(), nb::arg("transform_mode") = 0, nb::arg("transform_stride") = 0);
   m.def("_overlay_pair_capacity", &overlay_pair_capacity, nb::arg("scores_only"));
   m.def("_max_buffer_length", [] { return static_cast<size_t>(gpu().device.maxBufferLength); });
   m.def("prepare_conformers", &prepare_conformers, nb::arg("atom_xyz"), nb::arg("atom_alpha"),
@@ -1171,16 +1458,19 @@ NB_MODULE(_core, m) {
            nb::arg("scores_only") = false, nb::arg("collect_stats") = false,
            nb::arg("max_preiters") = 10, nb::arg("max_postiters") = 30,
            nb::arg("start_mode") = 0, nb::arg("initial_poses") = nb::none(), nb::arg("start_count") = 0,
-           nb::arg("exclusions") = nb::none(), nb::arg("clash_weight") = 0.0f)
+           nb::arg("exclusions") = nb::none(), nb::arg("clash_weight") = 0.0f,
+           nb::arg("color_gradient") = false)
       .def("_submit_overlay", &Shapes::submit_overlay, nb::arg("query"), nb::arg("opt_param"),
            nb::arg("scores_only"), nb::arg("collect_stats") = false,
            nb::arg("max_preiters") = 10, nb::arg("max_postiters") = 30,
            nb::arg("start_mode") = 0, nb::arg("initial_poses") = nb::none(), nb::arg("start_count") = 0,
-           nb::arg("exclusions") = nb::none(), nb::arg("clash_weight") = 0.0f)
+           nb::arg("exclusions") = nb::none(), nb::arg("clash_weight") = 0.0f,
+           nb::arg("color_gradient") = false)
       .def("_submit_overlay_range", &Shapes::submit_overlay_range,
            nb::arg("query"), nb::arg("q_start"), nb::arg("n_q"), nb::arg("db_start"), nb::arg("n_db"),
            nb::arg("opt_param"), nb::arg("scores_only"), nb::arg("collect_stats") = false,
            nb::arg("max_preiters") = 10, nb::arg("max_postiters") = 30,
            nb::arg("start_mode") = 0, nb::arg("initial_poses") = nb::none(), nb::arg("start_count") = 0,
-           nb::arg("exclusions") = nb::none(), nb::arg("clash_weight") = 0.0f);
+           nb::arg("exclusions") = nb::none(), nb::arg("clash_weight") = 0.0f,
+           nb::arg("color_gradient") = false);
 }

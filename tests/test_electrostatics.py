@@ -154,3 +154,67 @@ def test_electrostatic_score_rdkit_charges_add_hs_transforms_and_validation():
         atom.SetDoubleProp("custom_q", 2.0 if atom.GetAtomicNum() == 29 else (-0.1 if idx % 2 else 0.1))
     cu_scores = electrostatic_score_rdkit(acid_h, cu_mol, charge_prop="custom_q")
     assert np.isfinite(cu_scores).all()
+
+
+def test_gpu_electrostatic_transforms_cover_shared_per_fit_large_origin_and_affine():
+    rng = np.random.default_rng(42)
+    query = np.array([[0.0, 0.0, 0.0], [1.5, 0.2, -0.3], [-0.4, 1.8, 0.6], [0.2, -0.5, 2.1]])
+    q_chg = np.array([0.45, -0.35, -0.25, 0.15])
+    fit_a = np.array([[0.2, -0.1, 0.3], [1.3, 0.7, -0.2], [-0.5, 1.4, 0.8]])
+    chg_a = np.array([-0.5, 0.3, 0.2])
+    fit_b = np.array([[0.0, 0.0, 0.0], [1.2, 0.0, 0.0], [0.0, 1.6, 0.4], [0.3, 0.2, 1.5]])
+    chg_b = np.array([0.6, -0.2, -0.3, -0.1])
+
+    rot_a, _ = np.linalg.qr(rng.normal(size=(3, 3)))
+    rot_a *= np.sign(np.linalg.det(rot_a))
+    rot_b, _ = np.linalg.qr(rng.normal(size=(3, 3)))
+    rot_b *= np.sign(np.linalg.det(rot_b))
+
+    tf_shared = np.eye(4)
+    tf_shared[:3, :3] = rot_a
+    tf_shared[:3, 3] = [0.6, -0.4, 0.2]
+
+    fits = np.concatenate([fit_a, fit_b])
+    fit_charges = np.concatenate([chg_a, chg_b])
+    offsets = np.array([0, len(fit_a), len(fits)], dtype=np.uint32)
+
+    shared_scores = electrostatic_score(query, q_chg, fits, fit_charges, fit_offsets=offsets, transform=tf_shared)
+    expected_shared = [
+        _esp_oracle(query, q_chg, fit_a @ rot_a.T + tf_shared[:3, 3], chg_a),
+        _esp_oracle(query, q_chg, fit_b @ rot_a.T + tf_shared[:3, 3], chg_b),
+    ]
+    np.testing.assert_allclose(shared_scores, expected_shared, atol=2e-6)
+
+    tf_per = np.stack([tf_shared, np.eye(4)])
+    tf_per[1, :3, :3] = rot_b
+    tf_per[1, :3, 3] = [-0.3, 0.5, -0.7]
+    per_scores = electrostatic_score(query, q_chg, fits, fit_charges, fit_offsets=offsets, transform=tf_per)
+    expected_per = [
+        expected_shared[0],
+        _esp_oracle(query, q_chg, fit_b @ rot_b.T + tf_per[1, :3, 3], chg_b),
+    ]
+    np.testing.assert_allclose(per_scores, expected_per, atol=2e-6)
+
+    shift = np.array([1e7, -1e7, 1e7])
+    q_far = query + shift
+    fit_a_far = (fit_a @ rot_a.T + shift)
+    inv_tf = np.eye(4)
+    inv_tf[:3, :3] = rot_a.T
+    inv_tf[:3, 3] = shift - rot_a.T @ shift
+    far_score = electrostatic_score(q_far, q_chg, fit_a_far, chg_a, transform=inv_tf)
+    np.testing.assert_allclose(far_score, [_esp_oracle(query, q_chg, fit_a, chg_a)], atol=2e-6)
+
+    affine = np.eye(4)
+    affine[:3, :3] = np.diag([1.25, 0.85, 1.1]) @ rot_a
+    affine[:3, 3] = [0.2, -0.1, 0.3]
+    affine_score = electrostatic_score(query, q_chg, fit_a, chg_a, transform=affine)
+    np.testing.assert_allclose(
+        affine_score,
+        [_esp_oracle(query, q_chg, fit_a @ affine[:3, :3].T + affine[:3, 3], chg_a)],
+        atol=2e-6,
+    )
+
+    overflow_tf = np.eye(4)
+    overflow_tf[0, 3] = 1e40
+    with pytest.raises(ValueError, match="float32"):
+        electrostatic_score(query, q_chg, fit_a, chg_a, transform=overflow_tf)

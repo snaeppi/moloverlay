@@ -86,6 +86,8 @@ def _parser() -> argparse.ArgumentParser:
     search.add_argument("--w-color", type=float, default=1.0)
     search.add_argument("--starts", choices=get_args(_Starts), default="inertial")
     search.add_argument("--clash-weight", type=float, default=0.0)
+    search.add_argument("--color-gradient", action="store_true",
+                        help="Include the analytic color Gaussian gradient in the line search.")
     search.add_argument("--max-preiters", type=_nonnegative, default=10)
     search.add_argument("--max-postiters", type=_nonnegative, default=30)
     search.add_argument("--per-conformer", action="store_true", help="Allow multiple hits per molecule.")
@@ -862,9 +864,9 @@ def _search(args: argparse.Namespace) -> None:
         queries, args.database, top_k=args.top_k, by=args.by, fusion=args.fusion,
         rrf_k=args.rrf_k, per_molecule=not args.per_conformer, opt_param=args.opt_param,
         w_shape=args.w_shape, w_color=args.w_color, starts=args.starts,
-        clash_weight=args.clash_weight, max_preiters=args.max_preiters,
-        max_postiters=args.max_postiters, transforms=args.sdf is not None,
-        mmap=not args.no_mmap,
+        clash_weight=args.clash_weight, color_gradient=args.color_gradient,
+        max_preiters=args.max_preiters, max_postiters=args.max_postiters,
+        transforms=args.sdf is not None, mmap=not args.no_mmap,
     )
     if args.sdf:
         sources = args.source if len(args.source) > 1 else args.source * len(args.database)

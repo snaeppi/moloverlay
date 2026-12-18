@@ -18,6 +18,7 @@ import numpy as np
 from metalrocs import _core
 from metalrocs._overlay import (
     Scores,
+    _check_bool,
     _check_clash_weight,
     _check_combo_weights,
     _check_force_fields,
@@ -94,6 +95,7 @@ class _SearchConfig:
     start_mode: int = 0
     exclusions: np.ndarray | None = None
     clash_weight: float = 0.0
+    color_gradient: bool = False
 
 
 class _ShardChangedError(ValueError):
@@ -114,6 +116,7 @@ def screen(
     max_postiters: int = 30,
     starts: _Starts = "inertial",
     clash_weight: float = 0.0,
+    color_gradient: bool = False,
     w_shape: float = 1.0,
     w_color: float = 1.0,
     chunk_size: int = _DEFAULT_CHUNK_SIZE,
@@ -146,6 +149,7 @@ def screen(
         max_postiters=max_postiters,
         starts=starts,
         clash_weight=clash_weight,
+        color_gradient=color_gradient,
         w_shape=w_shape,
         w_color=w_color,
         chunk_size=chunk_size,
@@ -168,6 +172,7 @@ def _screen_database(
     max_postiters: int = 30,
     starts: _Starts = "inertial",
     clash_weight: float = 0.0,
+    color_gradient: bool = False,
     w_shape: float = 1.0,
     w_color: float = 1.0,
     chunk_size: int = _DEFAULT_CHUNK_SIZE,
@@ -180,6 +185,7 @@ def _screen_database(
     top_k = _check_positive_int(top_k, "top_k")
     chunk_size = _check_positive_int(chunk_size, "chunk_size")
     opt_param = _check_opt_param(opt_param)
+    use_color_grad = _check_bool(color_gradient, "color_gradient")
     pre_iters, post_iters = _check_iterations(max_preiters, max_postiters)
     start_mode = _start_mode(starts)
     query_shapes, exclusions = _query_data(queries)
@@ -199,6 +205,7 @@ def _screen_database(
         start_mode=start_mode,
         exclusions=exclusions,
         clash_weight=clash_penalty,
+        color_gradient=use_color_grad,
     )
     capacity = _pair_capacity(True)
     pair_budget = min(chunk_size, capacity)
@@ -252,6 +259,7 @@ def _submit(
         and config.start_mode == 0
         and config.exclusions is None
         and config.clash_weight == 0.0
+        and not config.color_gradient
     ):
         return block.database._gpu._submit_overlay_range(
             queries._gpu, q.start, q.stop - q.start, db.start, db.stop - db.start,
@@ -261,7 +269,7 @@ def _submit(
         queries._gpu, q.start, q.stop - q.start, db.start, db.stop - db.start,
         config.opt_param, scores_only, False,
         config.pre_iters, config.post_iters, config.start_mode, None, 0,
-        config.exclusions, config.clash_weight,
+        config.exclusions, config.clash_weight, config.color_gradient,
     )
 
 

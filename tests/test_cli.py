@@ -1883,3 +1883,31 @@ def test_source_reader_single_flight_oversize_span_and_digest_gating(tmp_path, m
 
     assert main(["prepare", str(src_legacy), str(tmp_path / "reg.mrocs")]) == 0
     assert digest_calls > 0
+
+
+def test_cli_and_http_color_gradient_flag(mols, tmp_path):
+    from metalrocs._server import _screen_request
+
+    q_path = tmp_path / "q.sdf"
+    lib_path = tmp_path / "lib.sdf"
+    db_path = tmp_path / "lib.mrocs"
+    out_csv = tmp_path / "out.csv"
+    with Chem.SDWriter(str(q_path)) as w:
+        w.write(mols[0], confId=0)
+    with Chem.SDWriter(str(lib_path)) as w:
+        for m in mols[:4]:
+            w.write(m, confId=0)
+    assert main(["prepare", str(lib_path), str(db_path)]) == 0
+    assert main([
+        "screen", str(q_path), str(db_path),
+        "--opt-param", "0.5", "--color-gradient", "--csv", str(out_csv),
+    ]) == 0
+    with out_csv.open(newline="") as fh:
+        rows = list(csv.DictReader(fh))
+    assert len(rows) == 4
+
+    sdf_text = q_path.read_text()
+    _, _, _, opts = _screen_request({"sdf": sdf_text, "opt_param": 0.5, "color_gradient": True})
+    assert opts["color_gradient"] is True
+    with pytest.raises(ValueError, match="color_gradient"):
+        _screen_request({"sdf": sdf_text, "color_gradient": "yes"})

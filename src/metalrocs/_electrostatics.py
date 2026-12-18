@@ -41,28 +41,56 @@ def electrostatic_score(
         _as_uint32_offsets(fit_offsets, "fit_offsets", None, len(fit), strictly_increasing=True)
     )
     origin = query[0]
+    n_fits = len(offsets) - 1
+    counts = np.diff(offsets).astype(np.intp)
+    fit_origins = fit[offsets[:-1]]
+    centered_fit = fit - np.repeat(fit_origins, counts, axis=0)
+
     if transform is None:
-        aligned_fit = fit - origin
+        rot = np.broadcast_to(np.eye(3, dtype=np.float64), (n_fits, 3, 3))
+        trans = fit_origins - origin
+        transform_mode = 1
     else:
         matrices = _as_float64_array(transform, "transform")
         if matrices.shape == (4, 4):
-            aligned_fit = fit @ matrices[:3, :3].T + (matrices[:3, 3] - origin)
-        elif matrices.shape == (len(offsets) - 1, 4, 4):
-            aligned_fit = np.empty_like(fit)
-            for begin, end, matrix in zip(offsets[:-1], offsets[1:], matrices, strict=True):
-                aligned_fit[begin:end] = fit[begin:end] @ matrix[:3, :3].T + (matrix[:3, 3] - origin)
+            if not np.allclose(matrices[3, :], [0, 0, 0, 1], atol=1e-6, rtol=0):
+                raise ValueError("transform must have a homogeneous last row")
+            rot_single = matrices[:3, :3]
+            rot = np.broadcast_to(rot_single, (n_fits, 3, 3))
+            trans = fit_origins @ rot_single.T + (matrices[:3, 3] - origin)
+            is_rigid = bool(np.allclose(rot_single @ rot_single.T, np.eye(3), atol=1e-5, rtol=0))
+        elif matrices.shape == (n_fits, 4, 4):
+            if not np.allclose(matrices[..., 3, :], [0, 0, 0, 1], atol=1e-6, rtol=0):
+                raise ValueError("transform must have a homogeneous last row")
+            rot = matrices[:, :3, :3]
+            trans = np.einsum("nij,nj->ni", rot, fit_origins) + (matrices[:, :3, 3] - origin)
+            gram = rot @ np.swapaxes(rot, -1, -2)
+            is_rigid = bool(np.allclose(gram, np.eye(3), atol=1e-5, rtol=0))
         else:
             raise ValueError("transform must have shape (4, 4) or (N, 4, 4)")
-        if not np.allclose(matrices[..., 3, :], [0, 0, 0, 1], atol=1e-6, rtol=0):
-            raise ValueError("transform must have a homogeneous last row")
+        transform_mode = 1 if is_rigid else 2
 
     scale = max(np.abs(q_charge).max(), np.abs(f_charge).max()) or 1.0
     with np.errstate(over="ignore", invalid="ignore", under="ignore"):
         query_points = np.column_stack([query - origin, q_charge / scale]).astype(np.float32)
-        fit_points = np.column_stack([aligned_fit, f_charge / scale]).astype(np.float32)
-    if not np.isfinite(query_points).all() or not np.isfinite(fit_points).all():
+        fit_points = np.column_stack([centered_fit, f_charge / scale]).astype(np.float32)
+        pose_rows = np.empty((n_fits, 3, 4), dtype=np.float32)
+        pose_rows[:, :, :3] = rot
+        pose_rows[:, :, 3] = trans
+    if (
+        not np.isfinite(query_points).all()
+        or not np.isfinite(fit_points).all()
+        or not np.isfinite(pose_rows).all()
+    ):
         raise ValueError("relative electrostatic coordinates must fit in float32")
-    return _core.electrostatic_score(query_points, fit_points, offsets)
+    return _core.electrostatic_score(
+        query_points,
+        fit_points,
+        offsets,
+        transforms=pose_rows,
+        transform_mode=transform_mode,
+        transform_stride=1,
+    )
 
 
 def electrostatic_score_rdkit(
