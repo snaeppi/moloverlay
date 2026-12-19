@@ -10,7 +10,7 @@
 
 ## Which scores should match RDKit?
 
-Compare the same 3D conformers at the same `opt_param` with the same default color settings (`color_gradient=False`). Shape and color scores should agree within normal floating-point and optimizer differences. Near a tie, a small numerical difference can select a different pose. See the [pairwise accuracy report](../benchmarks/results/2026-11-29-m4pro.md), [DUD-E enrichment report](../benchmarks/results/2026-11-29-track-d-dude-enrichment.md), and [external exact-Gaussian and ESP comparison](../benchmarks/results/2026-12-13-external-exact-comparison.md).
+Compare the same 3D conformers at the same `opt_param` with the same default color settings (`color_gradient=False`). Shape and color scores should agree within normal floating-point and optimizer differences. Near a tie, a small numerical difference can select a different pose. See the [pairwise accuracy report](../benchmarks/results/2026-12-19-m4pro.md), [DUD-E enrichment report](../benchmarks/results/2026-12-19-dude-enrichment.md), and [external exact-Gaussian and ESP comparison](../benchmarks/results/2026-12-13-external-exact-comparison.md).
 
 ## Does metal-rocs run OpenEye workflows unchanged?
 
