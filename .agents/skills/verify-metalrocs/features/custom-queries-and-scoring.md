@@ -52,6 +52,8 @@ c_near, o_far = rec.AddAtom(Chem.Atom(6)), rec.AddAtom(Chem.Atom(8))
 r_conf = Chem.Conformer(2)
 outward = q_pos[0] - q_pos.mean(axis=0)
 near_pt = q_pos[0] + 0.6 * outward / np.linalg.norm(outward)
+direct_excl = ShapeQuery(query).with_exclusions([near_pt], [1.7], weights=[1.5])
+assert score(direct_excl, query, scores_only=True).clash_overlap[0] > 0.0
 r_conf.SetAtomPosition(c_near, Point3D(*near_pt.tolist()))
 r_conf.SetAtomPosition(o_far, Point3D(*(q_pos[0] + [20.0, 0.0, 0.0]).tolist()))
 r_conf.Set3D(True)
@@ -84,6 +86,8 @@ ff = ColorForceField.mills_dean()
 ff_path = evidence / "mills-dean.json"
 ff.save(ff_path)
 assert ColorForceField.load(ff_path) == ColorForceField.from_json(ff.to_json()) == ColorForceField.from_dict(ff.to_dict()) == ff
+custom_ff = ColorForceField({"oh": "[O;H1]", "c": "[#6]"}, radii=[1.1, 1.3], interactions=[[1.0, 0.3], [0.3, 1.0]])
+assert custom_ff.type_id("c") == 2 and ColorForceField.from_json(custom_ff.to_json()) == custom_ff
 q_md = ShapeSet.from_sdf(work / "query.sdf", force_field=ff, gaussian="exact")
 lib_md = ShapeSet.from_sdf(work / "library.sdf", force_field=ff, gaussian="exact")
 assert len(library[2].features) == 0 and len(lib_md[2].features) == 3
