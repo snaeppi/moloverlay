@@ -1188,11 +1188,13 @@ class Shapes {
           ? upload(exclusions->data(), exclusions->nbytes()) : atoms_;
       id<MTLBuffer> out_clash = atom.n_exclusions ? buffer(total * sizeof(float)) : nil;
       uint32_t c_flags = color_flags(query);
+      uint32_t max_batches = max_start_batches(query, q_start, n_q, start_mode, start_count);
+      bool joint_color = opt_param < 1.0f;
+      bool custom_starts = start_mode != 0u || start_count != 0u || max_batches > 1u;
       uint32_t spec_key = spec_flags(exact_, atom.weight_flags != 0u, atom.n_exclusions != 0u,
                                      atom.n_exclusions != 0u && atom.clash_weight > 0.0f,
-                                     c_flags != 0u, color_gradient && opt_param < 1.0f,
-                                     start_mode != 0u || start_count != 0u, opt_param < 1.0f);
-      uint32_t max_batches = max_start_batches(query, q_start, n_q, start_mode, start_count);
+                                     c_flags != 0u, color_gradient && joint_color,
+                                     custom_starts, joint_color);
       OverlayParams base_params{
           static_cast<uint32_t>(n_db), opt_param, scores_only ? 0u : 1u,
           collect_stats ? 1u : 0u, pre_iters, post_iters, exact_ ? 1u : 0u,

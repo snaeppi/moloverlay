@@ -820,8 +820,8 @@ def test_color_gradient_edge_cases_and_validation(mols, tmp_path):
             screen(q, db, color_gradient=bad)
 
 
-@pytest.mark.parametrize("starts", ["inertial", "current", "atoms", "features"])
-@pytest.mark.parametrize("opt_param", [1.0, 0.5])
+@pytest.mark.parametrize("starts", ["inertial", "current", "atoms", "features", "rings"])
+@pytest.mark.parametrize("opt_param", [1.0, 0.5, 0.0])
 def test_specialized_starts_and_opt_param_transform_consistency(mols, starts, opt_param):
     query = ShapeSet.from_rdkit([mols[0]], conf_ids=[0])
     database = ShapeSet.from_rdkit(mols[:3], conf_ids=[0, 0, 0])
@@ -839,3 +839,44 @@ def test_specialized_starts_and_opt_param_transform_consistency(mols, starts, op
         ref_shape, ref_color = rdShapeAlign.ScoreMol(mols[0], aligned, colors, colors, 0, 0)
         assert abs(float(res.shape_tanimoto[idx]) - ref_shape) < 1e-3
         assert abs(float(res.color_tanimoto[idx]) - ref_color) < 1e-3
+        if starts == "inertial":
+            ref_in = rdShapeAlign.PrepareConformer(mols[0], 0)
+            probe_in = rdShapeAlign.PrepareConformer(mols[idx], 0)
+            rdkit_shape, rdkit_color = rdShapeAlign.AlignShapes(
+                ref_in, probe_in, opt_param=opt_param
+            )[:2]
+            assert abs(float(res.shape_tanimoto[idx]) - rdkit_shape) < 1e-3
+            assert abs(float(res.color_tanimoto[idx]) - rdkit_color) < 3e-3
+
+
+def test_specialized_pipeline_cross_key_invariants(mols):
+    from metalrocs import ShapeQuery
+
+    benzene = ShapeSet.from_rdkit([embed("c1ccccc1", 1)])
+    ethanol = ShapeSet.from_rdkit([embed("CCO", 1)])
+    opt1 = overlay(benzene, ethanol, opt_param=1.0)
+    opt05 = overlay(benzene, ethanol, opt_param=0.5)
+    np.testing.assert_array_equal(opt1.shape_tanimoto, opt05.shape_tanimoto)
+    np.testing.assert_array_equal(opt1.color_tanimoto, opt05.color_tanimoto)
+    np.testing.assert_array_equal(opt1.overlap, opt05.overlap)
+    np.testing.assert_array_equal(opt1.transform, opt05.transform)
+
+    q_exact = ShapeSet.from_rdkit([mols[0]], conf_ids=[0], gaussian="exact")
+    db_exact = ShapeSet.from_rdkit(mols[:2], conf_ids=[0, 0], gaussian="exact")
+    exact_res = overlay(q_exact, db_exact, starts="atoms", opt_param=0.5)
+    for idx in range(len(db_exact)):
+        moved = apply_transform(mols[idx], exact_res.transform[idx], conf_id=0)
+        rescored = score(q_exact, ShapeSet.from_rdkit([moved], conf_ids=[0], gaussian="exact"))
+        np.testing.assert_allclose(exact_res.shape_tanimoto[idx], rescored.shape_tanimoto[0], atol=1e-4)
+        np.testing.assert_allclose(exact_res.color_tanimoto[idx], rescored.color_tanimoto[0], atol=1e-4)
+
+    q_excl = ShapeQuery(q_exact).with_exclusions(
+        [mols[0].GetConformer(0).GetPositions()[0]], [1.5], weights=[1.0]
+    )
+    excl_res = overlay(q_excl, db_exact, initial_poses=np.eye(4), clash_weight=0.0, opt_param=1.0)
+    assert excl_res.clash_overlap is not None
+    assert np.all(np.isfinite(excl_res.clash_overlap))
+    for idx in range(len(db_exact)):
+        moved = apply_transform(mols[idx], excl_res.transform[idx], conf_id=0)
+        rescored = score(q_excl, ShapeSet.from_rdkit([moved], conf_ids=[0], gaussian="exact"))
+        np.testing.assert_allclose(excl_res.clash_overlap[idx], rescored.clash_overlap[0], rtol=1e-4)

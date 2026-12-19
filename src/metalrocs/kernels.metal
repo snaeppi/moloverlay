@@ -345,14 +345,9 @@ inline float overlap_sum(device const float4 *query, uint n_query,
   for (uint i = lanes.atom, g = lanes.chunk; g < lanes.groups; advance(lanes, i, g)) {
     float4 a = atoms[begin + i];
     float4 moved = float4(apply(pose, a.xyz), a.w);
-    if (!weighted) {
-      for (uint j = g; j < n_query; j += lanes.groups)
-        sum += pair_overlap(moved, query[j], exact);
-    } else {
-      float w = atom_weight_at(params.fit_weights, begin + i, true);
-      for (uint j = g; j < n_query; j += lanes.groups)
-        sum += w * atom_weight_at(params.query_weights, j, true) * pair_overlap(moved, query[j], exact);
-    }
+    float w = atom_weight_at(params.fit_weights, begin + i, weighted);
+    for (uint j = g; j < n_query; j += lanes.groups)
+      sum += w * atom_weight_at(params.query_weights, j, weighted) * pair_overlap(moved, query[j], exact);
   }
   return simd_sum(sum);
 }
@@ -574,16 +569,6 @@ inline float3 accumulate_gradient(float4 a, float4 b, float weight, bool exact, 
   return d * (2.0f * gamma * v);
 }
 
-inline float3 accumulate_gradient_unit(float4 a, float4 b, bool exact, thread float &value) {
-  float3 d = a.xyz - b.xyz;
-  float s = a.w + b.w;
-  float inv_s = 1.0f / s;
-  float gamma = a.w * b.w * inv_s;
-  float v = pair_value(dot(d, d), s, inv_s, gamma, exact);
-  value += v;
-  return d * (2.0f * gamma * v);
-}
-
 struct ColorClimb {
   device const float4 *query_features;
   uint qf_begin, qf_end;
@@ -609,11 +594,7 @@ inline Overlap overlap_gradient(device const float4 *query, uint n_query,
       float4 a = float4(apply(pose, atoms[begin + i].xyz), atoms[begin + i].w);
       float w = atom_weight_at(params.fit_weights, begin + i, weighted);
       float3 pull = 0.0f;
-      if (!weighted && !color_grad) {
-        #pragma clang loop unroll_count(4)
-        for (uint j = g; j < n_query; j += lanes.groups)
-          pull += accumulate_gradient_unit(a, query[j], exact, value);
-      } else if (!color_grad || shape_scale > 0.0f) {
+      if (!color_grad || shape_scale > 0.0f) {
         float sw = shape_scale * w;
         #pragma clang loop unroll_count(4)
         for (uint j = g; j < n_query; j += lanes.groups)
