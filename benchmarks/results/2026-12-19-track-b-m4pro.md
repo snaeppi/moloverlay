@@ -27,6 +27,7 @@ Each Stage 2 and Stage 3 kernel change was isolated in seven alternating rounds 
 | Stage 2 function constants (`fixed`, 539,640 pairs) | 6.17 [6.09, 8.64] | 5.38 [5.15, 5.65] | -12.9% (1.15x) | Keep |
 | Stage 2 function constants (`weighted-color`, 539,640 pairs) | 1493.18 [1490.83, 1495.20] | 1250.69 [1247.89, 1251.86] | -16.2% (1.19x) | Keep |
 | Stage 2 function constants (`color-grad`, 539,640 pairs) | 1714.14 [1711.09, 1716.84] | 1326.10 [1323.94, 1400.66] | -22.6% (1.29x) | Keep |
+| Stage 2 function constants (`exclusions`, 179,880 pairs) | 1268.63 [1266.28, 1274.00] | 1149.38 [1148.36, 1152.34] | -9.4% (1.10x) | Keep |
 | Stage 2 function constants (`exact`, 539,640 pairs) | 1107.69 [1106.18, 1112.57] | 867.36 [863.17, 967.44] | -21.7% (1.28x) | Keep |
 | Stage 2 exclusion lane splitting (`exclusions`, 179,880 pairs) | 1824.41 [1822.86, 1825.94] | 1149.38 [1148.36, 1152.34] | -37.0% (1.59x) | Keep |
 | Stage 2 partial start dispatch (`starts-atoms`, 2,000 pairs) | 61.70 [60.52, 66.39] | 57.21 [54.94, 58.43] | -7.3% (1.08x) | Keep |
@@ -73,21 +74,21 @@ An interleaved sweep varied `chunk_size` from `65,536` to `2,097,152` pairs acro
 | `Q=10`, 180k confs (`rrf`, 5 rounds) | 3612.9 ms | 3548.4 ms | 3535.5 ms | 3546.9 ms | 3545.8 ms | 3545.8 ms |
 | `Q=32`, 180k confs (`max`, 3 rounds) | 10479.8 ms | 10501.2 ms | 10442.8 ms | 10690.9 ms | 10381.0 ms | 10353.4 ms |
 
-GPU overlay ALU throughput bounds every workload once `chunk_size` reaches `262,144`. Keeping `_DEFAULT_CHUNK_SIZE = 262_144` beats `65,536` by 0.6% to 2.2% (largest on multi-query exact RRF), avoids the 1.4% to 3.0% regression at `1M` and `2M` on `Q=1` where a single dispatch loses CPU/GPU double-buffering overlap, and bounds temporary score buffers to roughly 4 MiB per chunk.
+GPU overlay ALU throughput bounds every workload once `chunk_size` reaches `262,144`. Keeping `_DEFAULT_CHUNK_SIZE = 262_144` beats `65,536` on `Q=1` (`-0.7%`), `Q=10 max` (`-0.6%`), `Q=10 rrf` (`-2.1%`), and `Q=32 max` (`-0.4%`) (while `65,536` was `0.4%` faster on `Q=3 max` and `1M`/`2M` were `0.6%` to `0.9%` faster on `Q=32 max`), avoids the `Q=1` regression at `1M` (`+3.1%`) and `2M` (`+1.4%`) where a single dispatch loses CPU/GPU double-buffering overlap, and bounds per-chunk score output buffers to `4 MiB` (`5 MiB` with exclusions, two chunks in flight when double-buffered).
 
 ## Metal startup profiling and `MTLBinaryArchive` decision
 
-Seven fresh Python launches on Apple M4 Pro spent 100.7 ms total (`import numpy` 27.2 ms, `import metalrocs` 15.1 ms, `device_name()` Metal init 33.9 ms, `import rdkit` 26.1 ms). A standalone Objective-C++ probe timing each `make_gpu()` call across seven fresh processes measured:
+Seven fresh Python launches on Apple M4 Pro spent 100.7 ms total (`import numpy` 27.2 ms, `import metalrocs` 15.1 ms, `device_name()` Metal init 33.9 ms, `import rdkit` 26.1 ms). A standalone Objective-C++ probe timed each `make_gpu()` step across one archive-creation compile, seven fresh launches without an archive, and seven fresh launches with `MTLBinaryArchive`. The first launch without an archive populated macOS's non-archive pipeline cache (`192.89 ms`: `dev=37.58 ms`, `lib=0.64 ms`, `plain4+spec2=154.66 ms`); the table reports the remaining six warm launches without an archive and all seven warm launches with `MTLBinaryArchive`:
 
-| Startup step | First-ever cold compile | Subsequent launches (no archive) | Subsequent launches (`MTLBinaryArchive`) |
+| Startup step | First-ever cold compile | Warm launches, no archive (n=6) | Warm launches, `MTLBinaryArchive` (n=7) |
 | --- | ---: | ---: | ---: |
-| `MTLCreateSystemDefaultDevice()` | 54.43 ms | 28.05 ms [27.25, 31.72] | 27.72 ms [27.51, 32.03] |
-| `newLibraryWithSource:` | 132.11 ms | 0.61 ms [0.55, 0.68] | 0.58 ms [0.55, 0.64] |
-| `newBinaryArchiveWithDescriptor:` | - | - | 0.36 ms [0.35, 0.38] |
+| `MTLCreateSystemDefaultDevice()` | 54.43 ms | 28.72 ms [27.25, 31.72] | 27.72 ms [27.51, 32.03] |
+| `newLibraryWithSource:` | 132.11 ms | 0.59 ms [0.55, 0.68] | 0.58 ms [0.55, 0.64] |
+| `newBinaryArchiveWithDescriptor:` | - | - | 0.36 ms [0.36, 0.38] |
 | Four base pipelines + two default specialized pipelines | 179.77 ms | 0.97 ms [0.88, 1.00] | 0.45 ms [0.42, 0.49] |
-| Total Metal init | 381.68 ms | 29.65 ms [28.71, 33.32] | 29.14 ms [28.90, 33.51] |
+| Total Metal init | 381.68 ms | 30.36 ms [28.71, 33.32] | 29.14 ms [28.90, 33.51] |
 
-macOS's built-in Metal compiler cache already persists both the AIR library and compiled GPU pipelines across processes after the first build, cutting shader and pipeline creation from 311.9 ms cold to 1.6 ms warm (1.6% of CLI and server startup). `MTLBinaryArchive` saves roughly 0.15 ms net inside the 4.6 ms run-to-run spread of `MTLCreateSystemDefaultDevice()`, so metal-rocs does not add on-disk `MTLBinaryArchive` management.
+macOS's built-in Metal compiler cache already persists both the AIR library and compiled GPU pipelines across processes after the first build, cutting shader and pipeline creation from 311.9 ms cold to 1.56 ms warm (1.6% of CLI and server startup). `MTLBinaryArchive` cuts combined library, archive open, and pipeline creation from `1.56 ms` to `1.39 ms` (`~0.17 ms` net), which is well inside the `4.6 ms` run-to-run spread of `MTLCreateSystemDefaultDevice()`, so metal-rocs does not add on-disk `MTLBinaryArchive` management.
 
 ## Reproduce
 
