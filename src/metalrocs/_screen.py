@@ -134,7 +134,7 @@ def screen(
 
     Molecule indices from distinct shards are independent. Ties prefer the
     earlier shard, conformer, and query. Transforms are computed for the final
-    hits only. Pass ``mmap=False`` to load legacy archives.
+    hits only. Pass ``mmap=False`` to copy archive arrays into memory instead of memory-mapping.
     """
     return _screen_database(
         queries,

@@ -649,7 +649,7 @@ class ShapeSet:
         return replace(shapes, _source_token=source_info.get("token"))
 
     def save(self, path: str | os.PathLike[str]) -> None:
-        """Write an aligned binary file atomically. Use a .npz suffix for the legacy archive."""
+        """Write an aligned binary archive atomically."""
         save_archive(Path(path), self._archive_arrays())
 
     def _archive_arrays(self) -> dict[str, np.ndarray]:

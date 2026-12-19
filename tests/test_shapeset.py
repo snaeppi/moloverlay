@@ -226,11 +226,11 @@ def test_from_arrays_rejects_invalid_inputs():
 
 
 def test_save_and_load_round_trip_and_validation(mols, tmp_path):
-    for color, suffix in ((True, ".mrocs"), (False, ".npz")):
+    for color, mmap in ((True, True), (False, False)):
         src = ShapeSet.from_rdkit(mols[:6], color=color)
-        path = tmp_path / f"db{suffix}"
-        src.save(path if suffix == ".mrocs" else str(path))
-        loaded = ShapeSet.load(path)
+        path = tmp_path / f"db_{int(color)}.mrocs"
+        src.save(path if mmap else str(path))
+        loaded = ShapeSet.load(path, mmap=mmap)
 
         assert len(loaded) == len(src)
         np.testing.assert_array_equal(loaded.atoms, src.atoms)
@@ -258,41 +258,26 @@ def test_save_and_load_round_trip_and_validation(mols, tmp_path):
         ShapeSet.load(tmp_path / "missing.mrocs")
 
     corrupt = tmp_path / "corrupt.mrocs"
-    corrupt.write_bytes(b"not a zip archive")
-    with pytest.raises(ValueError):
+    corrupt.write_bytes(b"not a valid archive")
+    with pytest.raises(ValueError, match="invalid ShapeSet magic"):
         ShapeSet.load(corrupt)
 
     npy_file = tmp_path / "plain.npy"
     np.save(npy_file, np.zeros(4, dtype=np.float32))
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="invalid ShapeSet magic"):
         ShapeSet.load(npy_file)
 
-    bad_magic = tmp_path / "bad_magic.npz"
     src = ShapeSet.from_rdkit(mols[:2])
-    src.save(bad_magic)
-    with np.load(bad_magic, allow_pickle=False) as arc:
-        payload = {k: arc[k] for k in arc.files}
-    payload["format_magic"] = np.frombuffer(b"BADMAGIC", dtype=np.uint8)
-    np.savez(bad_magic, **payload)
-    with pytest.raises(ValueError):
-        ShapeSet.load(bad_magic)
-
-    bad_version = tmp_path / "bad_ver.npz"
-    payload["format_magic"] = np.frombuffer(b"MROCS001", dtype=np.uint8)
-    payload["format_version"] = np.array([99], dtype=np.uint32)
-    np.savez(bad_version, **payload)
-    with pytest.raises(ValueError):
-        ShapeSet.load(bad_version)
-
-    payload["format_version"] = np.array([1], dtype=np.uint32)
-    base_atoms = payload["atoms"].copy()
+    base_path = tmp_path / "base.mrocs"
+    src.save(base_path)
+    base_bytes = base_path.read_bytes()
+    _, _, atoms_offset, _ = struct.unpack_from("<IIQQ", base_bytes, 16)
     for bad_alpha in (-1.0, 1e-20, 1e20):
-        bad_atoms = base_atoms.copy()
-        bad_atoms[0, 3] = np.float32(bad_alpha)
-        payload["atoms"] = bad_atoms
-        bad_alpha_path = tmp_path / "bad_alpha.npz"
-        np.savez(bad_alpha_path, **payload)
-        with pytest.raises(ValueError):
+        broken = bytearray(base_bytes)
+        struct.pack_into("<f", broken, atoms_offset + 12, bad_alpha)
+        bad_alpha_path = tmp_path / "bad_alpha.mrocs"
+        bad_alpha_path.write_bytes(broken)
+        with pytest.raises(ValueError, match="invalid atom alpha"):
             ShapeSet.load(bad_alpha_path)
 
 
@@ -367,33 +352,6 @@ def test_aligned_archive_rejects_invalid_payload(mols, tmp_path):
             ShapeSet.load(path, mmap=True)
 
 
-def test_loads_pre_alignment_archive_by_signature(mols, tmp_path):
-    src = ShapeSet.from_rdkit(mols[:1])
-    arrays = {
-        "atoms": src.atoms,
-        "offsets": src.offsets,
-        "self_overlap": src.self_overlap,
-        "features": src.features,
-        "feature_offsets": src.feature_offsets,
-        "self_color": src.self_color,
-        "frame": src.frame,
-        "mol_index": src.mol_index,
-        "conf_id": src.conf_id,
-        "degenerate_axes": src.degenerate_axes,
-    }
-    path = tmp_path / "legacy.mrocs"
-    with path.open("wb") as f:
-        np.savez(
-            f, format_magic=np.frombuffer(b"MROCS001", dtype=np.uint8),
-            format_version=np.array([1], dtype=np.uint32), **arrays,
-        )
-    loaded = ShapeSet.load(path)
-    for name, values in arrays.items():
-        np.testing.assert_array_equal(getattr(loaded, name), values)
-    with pytest.raises(ValueError, match="mmap requires"):
-        ShapeSet.load(path, mmap=True)
-
-
 def test_molecule_names_follow_molecule_indices(mols, tmp_path):
     first, last = (Chem.Mol(mol) for mol in mols[:2])
     first.SetProp("_Name", "ZINC0001")
@@ -414,16 +372,16 @@ def test_molecule_names_follow_molecule_indices(mols, tmp_path):
     with pytest.raises(ValueError, match="conflicting names"):
         ShapeSet.concat([src, conflicting], reindex_molecules=False)
 
-    for suffix in (".mrocs", ".npz"):
-        path = tmp_path / f"named{suffix}"
+    for mmap in (True, False):
+        path = tmp_path / "named.mrocs"
         combined.save(path)
-        restored = ShapeSet.load(path, mmap=suffix == ".mrocs")
+        restored = ShapeSet.load(path, mmap=mmap)
         assert restored.molecule_names == combined.molecule_names
         np.testing.assert_array_equal(restored.mol_index, combined.mol_index)
 
     path = tmp_path / "named.mrocs"
     data = bytearray(path.read_bytes())
-    struct.pack_into("<I", data, 16 + 10 * 24, 0x80000002)
+    struct.pack_into("<I", data, 16 + 10 * 24, 0x800000FF)
     path.write_bytes(data)
     assert ShapeSet.load(path).molecule_names == {}
 
@@ -853,28 +811,20 @@ def test_grouped_archive_compatibility_and_source_identity(tmp_path, monkeypatch
     from metalrocs._shapeset_io import _HEADER, _SECTION, _SKIPPABLE
 
     grouped_mrocs = tmp_path / "grouped.mrocs"
-    grouped_npz = tmp_path / "grouped.npz"
     flat_mrocs = tmp_path / "flat.mrocs"
-    flat_npz = tmp_path / "flat.npz"
     grouped.save(grouped_mrocs)
-    grouped.save(grouped_npz)
     flat.save(flat_mrocs)
-    flat.save(flat_npz)
 
     with grouped_mrocs.open("rb") as f:
         _, _, g_count = _HEADER.unpack(f.read(_HEADER.size))
         g_kinds = [_SECTION.unpack(f.read(_SECTION.size))[0] for _ in range(g_count)]
-    assert 18 in g_kinds
-    assert (_SKIPPABLE | 0x13) in g_kinds
+    assert 17 in g_kinds
+    assert (_SKIPPABLE | 2) in g_kinds
     with flat_mrocs.open("rb") as f:
         _, _, f_count = _HEADER.unpack(f.read(_HEADER.size))
         f_kinds = [_SECTION.unpack(f.read(_SECTION.size))[0] for _ in range(f_count)]
-    assert 18 not in f_kinds
-    assert (_SKIPPABLE | 0x13) in f_kinds
-    with np.load(grouped_npz, allow_pickle=False) as z:
-        assert int(z["format_version"][0]) == 3
-    with np.load(flat_npz, allow_pickle=False) as z:
-        assert int(z["format_version"][0]) in (1, 2)
+    assert 17 not in f_kinds
+    assert (_SKIPPABLE | 2) in f_kinds
 
     mixed_reloaded = ShapeSet.concat([ShapeSet.load(grouped_mrocs), ShapeSet.load(flat_mrocs)[1]])
     assert mixed_reloaded._record_index is not None and mixed_reloaded._record_index.tolist() == [0, 1, 2, 1]
@@ -885,8 +835,6 @@ def test_grouped_archive_compatibility_and_source_identity(tmp_path, monkeypatch
         overlay(flat[:1], mixed_reloaded),
         indices=[2, 3],
     )
-    mixed_npz = ShapeSet.concat([ShapeSet.load(grouped_npz), ShapeSet.load(flat_npz)[1]])
-    assert mixed_npz._record_index is not None and mixed_npz._record_index.tolist() == [0, 1, 2, 1]
 
     import metalrocs._rdkit_io as rdkit_io
 
@@ -914,13 +862,6 @@ def test_grouped_archive_compatibility_and_source_identity(tmp_path, monkeypatch
     assert swapped_concat._record_index is not None and swapped_concat._record_index.tolist() == [-1, -1]
     with pytest.raises(ValueError, match="concatenated grouped sources"):
         write_aligned_sdf(tmp_path / "swapped_err.sdf", [src_mols[0], am], swapped_concat, score(flat[:1], swapped_concat))
-
-    stripped_v3 = tmp_path / "stripped_v3.npz"
-    with np.load(grouped_npz, allow_pickle=False) as z:
-        stripped_fields = {k: z[k] for k in z.files if k != "record_index"}
-    np.savez(stripped_v3, **stripped_fields)
-    with pytest.raises(ValueError, match="record_index"):
-        ShapeSet.load(stripped_v3, mmap=False)
 
 
 def test_parallel_and_skip_invalid_edge_cases(mols):

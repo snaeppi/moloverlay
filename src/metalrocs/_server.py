@@ -60,14 +60,12 @@ def _inspect_shards(
         with p.open("rb") as f:
             ids.append(_archive_id(f.fileno()))
             metas.append(inspect_archive_metadata_file(f, p, mmap=mmap))
-    if any(has_exclusions for _, _, _, has_exclusions, _ in metas):
+    if any(has_exclusions for _, _, _, has_exclusions in metas):
         raise ValueError("cannot serve a ShapeQuery archive")
-    if mmap and any(not is_binary for _, _, _, _, is_binary in metas):
-        raise ValueError("mmap requires aligned .mrocs archives")
-    first_ff, first_gauss, _, _, _ = metas[0]
-    if any(ff != first_ff or gauss != first_gauss for ff, gauss, _, _, _ in metas[1:]):
+    first_ff, first_gauss, _, _ = metas[0]
+    if any(ff != first_ff or gauss != first_gauss for ff, gauss, _, _ in metas[1:]):
         raise ValueError("all served shards must share a force field and Gaussian mode")
-    conformers = sum(count for _, _, count, _, _ in metas)
+    conformers = sum(count for _, _, count, _ in metas)
     return ids, conformers, first_ff, first_gauss
 
 

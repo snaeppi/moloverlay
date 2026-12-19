@@ -12,19 +12,19 @@ from metalrocs._overlay import _search
 
 
 @pytest.mark.parametrize("scores_only", [False, True])
-@pytest.mark.parametrize("extension", [".mrocs", ".npz"])
-def test_overlay_shards_matches_resident_overlay(mols, tmp_path, scores_only, extension):
+@pytest.mark.parametrize("mmap", [True, False])
+def test_overlay_shards_matches_resident_overlay(mols, tmp_path, scores_only, mmap):
     queries = ShapeSet.from_rdkit(mols[:2], conf_ids=[0, 0])
     database = ShapeSet.from_rdkit(mols[2:6])
     expected = overlay_batch(queries, database, opt_param=0.5, scores_only=scores_only)
     bounds = (0, 1, 5, len(database))
     slices = [slice(i, j) for i, j in zip(bounds, bounds[1:])]
-    paths = [tmp_path / f"{i}{extension}" for i in range(len(slices))]
+    paths = [tmp_path / f"{i}.mrocs" for i in range(len(slices))]
     for path, part in zip(paths, slices, strict=True):
         database[part].save(path)
 
     streamed = overlay_shards(
-        queries, iter(paths), opt_param=0.5, scores_only=scores_only, mmap=extension == ".mrocs"
+        queries, iter(paths), opt_param=0.5, scores_only=scores_only, mmap=mmap
     )
     for (shard, scores), part in zip(streamed, slices, strict=True):
         np.testing.assert_array_equal(shard.mol_index, database.mol_index[part])

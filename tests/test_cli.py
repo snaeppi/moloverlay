@@ -1,7 +1,6 @@
 import base64
 import csv
 import json
-import lzma
 from dataclasses import replace
 from http.client import HTTPConnection
 from io import BytesIO
@@ -10,7 +9,6 @@ from pathlib import Path
 import struct
 from threading import Event, Thread
 import time
-import zipfile
 
 import numpy as np
 import pytest
@@ -419,10 +417,8 @@ def test_http_server_multishard_track_b_and_nonblocking_health(tmp_path, mols):
             assert call("POST", "/screen", {"sdf": query_sdf.read_text(), "clash_weight": 1.0})[0] == 400
             assert call("POST", "/screen", {"sdf": query_sdf.read_text(), "w_shape": True})[0] == 400
 
-            npz_sq = tmp_path / "legacy_sq.npz"
-            ShapeQuery(q_shape).save(npz_sq)
-            npz_b64 = base64.b64encode(npz_sq.read_bytes()).decode("ascii")
-            assert call("POST", "/screen", {"sq": npz_b64})[0] == 400
+            bad_sq_b64 = base64.b64encode(b"BADMAGIC" + b"\x00" * 64).decode("ascii")
+            assert call("POST", "/screen", {"sq": bad_sq_b64})[0] == 400
             assert call("POST", "/screen", {"sdf": query_sdf.read_text(), "fusion": "rrf", "rrf_k": 10**400})[0] == 400
             assert call("POST", "/screen", {
                 "sdf": query_sdf.read_text(),
@@ -799,105 +795,6 @@ def test_http_server_multishard_track_b_and_nonblocking_health(tmp_path, mols):
                 assert len(screen_ffs) == 2
             finally:
                 server_mod._run_screen = orig_server_screen
-        finally:
-            conn.close()
-            server.shutdown()
-            thread.join(timeout=5)
-
-
-def test_legacy_npz_malformed_self_overlap_rejected(tmp_path, mols):
-    good_a = tmp_path / "a.npz"
-    good_b = tmp_path / "b.npz"
-    bad_b = tmp_path / "bad_scalar.npz"
-    bad_bytes = tmp_path / "bad_bytes.npz"
-    bad_str = tmp_path / "bad_str.npz"
-    bad_method = tmp_path / "bad_method.npz"
-    bad_atoms_method = tmp_path / "bad_atoms_method.npz"
-    bad_lzma = tmp_path / "bad_lzma.npz"
-    bad_two_sov = tmp_path / "bad_two_sov.npz"
-    query_sdf = tmp_path / "query.sdf"
-    _write_sdf(query_sdf, [("query", mols[0])])
-    ShapeSet.from_rdkit([mols[0]], conf_ids=[0]).save(good_a)
-    ShapeSet.from_rdkit([mols[1]], conf_ids=[0]).save(good_b)
-    with np.load(good_b) as z:
-        orig_arrays = dict(z)
-    arrays = dict(orig_arrays)
-    arrays["self_overlap"] = np.float32(1.0)
-    np.savez(bad_b, **arrays)
-    arrays["self_overlap"] = np.array(["bad"])
-    np.savez(bad_str, **arrays)
-    two_sov_arrays = dict(orig_arrays)
-    two_sov_arrays["self_overlap"] = np.array([1.0, 2.0], dtype=np.float32)
-    np.savez(bad_two_sov, **two_sov_arrays)
-    with zipfile.ZipFile(bad_bytes, "w") as out_zip:
-        with zipfile.ZipFile(good_b, "r") as src_zip:
-            for item in src_zip.infolist():
-                if item.filename == "self_overlap.npy":
-                    out_zip.writestr("self_overlap", b"not-an-npy-payload")
-                else:
-                    out_zip.writestr(item, src_zip.read(item.filename))
-
-    def corrupt_member_method(src_path: Path, dst_path: Path, member: bytes) -> None:
-        raw_zip = bytearray(src_path.read_bytes())
-        name_pos = raw_zip.find(member)
-        local_hdr = raw_zip.rfind(b"PK\x03\x04", 0, name_pos)
-        raw_zip[local_hdr + 8 : local_hdr + 10] = struct.pack("<H", 99)
-        cd_pos = raw_zip.find(b"PK\x01\x02", local_hdr)
-        while cd_pos != -1:
-            if raw_zip[cd_pos + 46 : cd_pos + 46 + len(member)] == member:
-                raw_zip[cd_pos + 10 : cd_pos + 12] = struct.pack("<H", 99)
-                break
-            cd_pos = raw_zip.find(b"PK\x01\x02", cd_pos + 4)
-        dst_path.write_bytes(bytes(raw_zip))
-
-    corrupt_member_method(good_b, bad_method, b"self_overlap.npy")
-    corrupt_member_method(good_b, bad_atoms_method, b"atoms.npy")
-
-    with zipfile.ZipFile(bad_lzma, "w") as out_zip:
-        with zipfile.ZipFile(good_b, "r") as src_zip:
-            for item in src_zip.infolist():
-                compress = zipfile.ZIP_LZMA if item.filename == "atoms.npy" else item.compress_type
-                out_zip.writestr(item.filename, src_zip.read(item.filename), compress_type=compress)
-    raw_lzma = bytearray(bad_lzma.read_bytes())
-    lzma_pos = raw_lzma.find(b"atoms.npy") + len(b"atoms.npy") + 9
-    raw_lzma[lzma_pos] ^= 0xFF
-    bad_lzma.write_bytes(bytes(raw_lzma))
-    with zipfile.ZipFile(bad_lzma, "r") as check_zip:
-        with pytest.raises(lzma.LZMAError):
-            check_zip.read("atoms.npy")
-
-    for bad_path in (bad_b, bad_bytes, bad_str, bad_method, bad_atoms_method, bad_lzma, bad_two_sov):
-        with pytest.raises(ValueError, match="self_overlap|NumPy array|corrupt ShapeSet"):
-            inspect_archive_metadata(bad_path)
-        if bad_path in (bad_method, bad_atoms_method, bad_lzma):
-            with pytest.raises(ValueError, match="corrupt ShapeSet"):
-                ShapeSet.load(bad_path, mmap=False)
-        with pytest.raises(SystemExit) as exc_info:
-            main(["screen", str(query_sdf), str(bad_path), "--no-mmap"])
-        assert exc_info.value.code == 2
-
-    with _ScreenServer(("127.0.0.1", 0), [good_a, good_b], mmap=False) as server:
-        thread = Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        conn = HTTPConnection("127.0.0.1", server.server_port, timeout=5)
-        try:
-            conn.request("GET", "/health")
-            resp1 = conn.getresponse()
-            resp1.read()
-            assert resp1.status == 200
-            for bad_path in (bad_b, bad_bytes, bad_str, bad_method, bad_atoms_method, bad_lzma, bad_two_sov):
-                os.replace(bad_path, good_b)
-                conn.request("GET", "/health")
-                resp2 = conn.getresponse()
-                resp2.read()
-                assert resp2.status == 503
-                conn.request(
-                    "POST", "/screen", json.dumps({"sdf": query_sdf.read_text()}),
-                    {"Content-Type": "application/json"},
-                )
-                resp3 = conn.getresponse()
-                resp3.read()
-                assert resp3.status == 503
         finally:
             conn.close()
             server.shutdown()
@@ -1859,8 +1756,6 @@ def test_source_reader_single_flight_oversize_span_and_digest_gating(tmp_path, m
     gz_src = tmp_path / "src.sdf.gz"
     gz_src.write_bytes(gzip.compress(src_legacy.read_bytes()))
     ShapeSet.from_sdf(src_legacy)
-    assert digest_calls == 0
-    assert main(["prepare", str(src_legacy), str(tmp_path / "out.npz")]) == 0
     assert digest_calls == 0
     assert main(["prepare", str(gz_src), str(tmp_path / "gz.mrocs")]) == 0
     assert digest_calls == 0

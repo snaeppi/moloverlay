@@ -91,7 +91,7 @@ def _parser() -> argparse.ArgumentParser:
     search.add_argument("--max-preiters", type=_nonnegative, default=10)
     search.add_argument("--max-postiters", type=_nonnegative, default=30)
     search.add_argument("--per-conformer", action="store_true", help="Allow multiple hits per molecule.")
-    search.add_argument("--no-mmap", action="store_true", help="Load legacy .npz archives or copy inputs.")
+    search.add_argument("--no-mmap", action="store_true", help="Copy archive arrays into memory instead of memory-mapping.")
     search.add_argument("--csv", metavar="PATH", help="Write a score table. Use - for standard output.")
     search.add_argument("--parquet", type=Path, help="Write a Parquet score table.")
     search.add_argument("--sdf", type=Path, help="Write aligned hits in rank order.")
@@ -177,7 +177,7 @@ def _iter_cxsmiles(path: Path) -> Iterator:
 def _is_archive_query(path: Path) -> bool:
     suffix = path.suffix.lower()
     with path.open("rb") as source:
-        return source.read(len(_MAGIC)) == _MAGIC or suffix in {".mrocs", ".sq", ".npz"}
+        return source.read(len(_MAGIC)) == _MAGIC or suffix in {".mrocs", ".sq"}
 
 
 def _read_queries(
@@ -190,9 +190,9 @@ def _read_queries(
     suffix = path.suffix.lower()
     with path.open("rb") as source:
         binary = source.read(len(_MAGIC)) == _MAGIC
-        if binary or suffix in {".mrocs", ".sq", ".npz"}:
+        if binary or suffix in {".mrocs", ".sq"}:
             source.seek(0)
-            arrays, mapped_sections = load_archive(source, mmap=mmap and (binary or suffix != ".npz"))
+            arrays, mapped_sections = load_archive(source, mmap=mmap)
             if "exclusions" in arrays:
                 return ShapeQuery._from_archive(arrays, source, mapped_sections)
             return ShapeSet._from_archive(arrays, source, mapped_sections)
@@ -215,7 +215,7 @@ def _save_prepared(
     span_by_record: dict[int, tuple[int, int, int]] | None,
     meta_bytes: np.ndarray | None,
 ) -> None:
-    if span_by_record is None or meta_bytes is None or path.suffix == ".npz":
+    if span_by_record is None or meta_bytes is None:
         if span_by_record is not None:
             span_by_record.clear()
         shapes.save(path)
@@ -244,13 +244,12 @@ def _prepare(args: argparse.Namespace) -> None:
         if cxsmiles:
             raise ValueError("--group-by is only supported for SDF inputs")
     force_field = _resolve_force_field(args.force_field)
-    write_spans = args.shard_size is not None or args.output.suffix != ".npz"
-    span_by_record: dict[int, tuple[int, int, int]] | None = {} if write_spans else None
+    span_by_record: dict[int, tuple[int, int, int]] = {}
     source_info: dict[str, object] = {}
     if args.shard_size is None:
         if cxsmiles:
             packed = extract_rdkit_spans_packed(
-                _iter_cxsmiles_with_spans(args.input, write_spans, source_info=source_info),
+                _iter_cxsmiles_with_spans(args.input, True, source_info=source_info),
                 not args.shape_only,
                 args.workers,
                 args.skip_invalid,
@@ -278,7 +277,7 @@ def _prepare(args: argparse.Namespace) -> None:
             )
         meta_bytes = (
             encode_source_meta(source_info["fingerprint"])
-            if write_spans and not source_info.get("is_gz") and "fingerprint" in source_info
+            if not source_info.get("is_gz") and "fingerprint" in source_info
             else None
         )
         _save_prepared(args.output, library, span_by_record, meta_bytes)
@@ -290,7 +289,7 @@ def _prepare(args: argparse.Namespace) -> None:
         batches = (
             ShapeSet._from_packed(packed, args.gaussian, force_field)
             for packed in iter_rdkit_spans_packed(
-                _iter_cxsmiles_with_spans(args.input, write_spans, source_info=source_info),
+                _iter_cxsmiles_with_spans(args.input, True, source_info=source_info),
                 args.shard_size,
                 not args.shape_only,
                 args.skip_invalid,
@@ -329,7 +328,6 @@ def _prepare(args: argparse.Namespace) -> None:
         for count, batch in enumerate(batches, start=1):
             if (
                 meta_bytes is None
-                and write_spans
                 and not source_info.get("is_gz")
                 and "fingerprint" in source_info
             ):
@@ -852,7 +850,7 @@ def _search(args: argparse.Namespace) -> None:
     if _is_archive_query(args.queries):
         queries = _read_queries(args.queries, mmap=not args.no_mmap)
     else:
-        force_field, gaussian, _, is_query, _ = inspect_archive_metadata(
+        force_field, gaussian, _, is_query = inspect_archive_metadata(
             args.database[0], mmap=not args.no_mmap
         )
         if is_query:
