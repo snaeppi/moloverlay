@@ -41,6 +41,8 @@ constexpr uint32_t kSpecHasExclusions = 1u << 2;
 constexpr uint32_t kSpecHasClashPenalty = 1u << 3;
 constexpr uint32_t kSpecCustomColor = 1u << 4;
 constexpr uint32_t kSpecColorGradient = 1u << 5;
+constexpr uint32_t kSpecCustomStarts = 1u << 6;
+constexpr uint32_t kSpecJointColor = 1u << 7;
 
 std::string error_text(NSError *error) {
   return error && error.localizedDescription ? error.localizedDescription.UTF8String : "unknown error";
@@ -69,12 +71,16 @@ id<MTLComputePipelineState> specialized_pipeline(id<MTLDevice> device, id<MTLLib
     bool has_clash_penalty = (key & kSpecHasClashPenalty) != 0u;
     bool custom_color = (key & kSpecCustomColor) != 0u;
     bool color_gradient = (key & kSpecColorGradient) != 0u;
+    bool custom_starts = (key & kSpecCustomStarts) != 0u;
+    bool joint_color = (key & kSpecJointColor) != 0u;
     [values setConstantValue:&exact type:MTLDataTypeBool atIndex:0];
     [values setConstantValue:&weighted type:MTLDataTypeBool atIndex:1];
     [values setConstantValue:&has_exclusions type:MTLDataTypeBool atIndex:2];
     [values setConstantValue:&has_clash_penalty type:MTLDataTypeBool atIndex:3];
     [values setConstantValue:&custom_color type:MTLDataTypeBool atIndex:4];
     [values setConstantValue:&color_gradient type:MTLDataTypeBool atIndex:5];
+    [values setConstantValue:&custom_starts type:MTLDataTypeBool atIndex:6];
+    [values setConstantValue:&joint_color type:MTLDataTypeBool atIndex:7];
     NSError *error = nil;
     id<MTLFunction> function = [library newFunctionWithName:name
                                              constantValues:values
@@ -1182,10 +1188,13 @@ class Shapes {
           ? upload(exclusions->data(), exclusions->nbytes()) : atoms_;
       id<MTLBuffer> out_clash = atom.n_exclusions ? buffer(total * sizeof(float)) : nil;
       uint32_t c_flags = color_flags(query);
+      uint32_t max_batches = max_start_batches(query, q_start, n_q, start_mode, start_count);
+      bool joint_color = opt_param < 1.0f;
+      bool custom_starts = start_mode != 0u || start_count != 0u || max_batches > 1u;
       uint32_t spec_key = spec_flags(exact_, atom.weight_flags != 0u, atom.n_exclusions != 0u,
                                      atom.n_exclusions != 0u && atom.clash_weight > 0.0f,
-                                     c_flags != 0u, color_gradient && opt_param < 1.0f);
-      uint32_t max_batches = max_start_batches(query, q_start, n_q, start_mode, start_count);
+                                     c_flags != 0u, color_gradient && joint_color,
+                                     custom_starts, joint_color);
       OverlayParams base_params{
           static_cast<uint32_t>(n_db), opt_param, scores_only ? 0u : 1u,
           collect_stats ? 1u : 0u, pre_iters, post_iters, exact_ ? 1u : 0u,
@@ -1342,12 +1351,15 @@ class Shapes {
  private:
   static uint32_t spec_flags(bool exact, bool weighted_atoms, bool has_exclusions,
                              bool has_clash_penalty, bool custom_color,
-                             bool color_gradient = false) {
+                             bool color_gradient = false, bool custom_starts = false,
+                             bool joint_color = false) {
     return (exact ? kSpecExact : 0u) | (weighted_atoms ? kSpecWeightedAtoms : 0u) |
            (has_exclusions ? kSpecHasExclusions : 0u) |
            (has_clash_penalty ? kSpecHasClashPenalty : 0u) |
            (custom_color ? kSpecCustomColor : 0u) |
-           (color_gradient ? kSpecColorGradient : 0u);
+           (color_gradient ? kSpecColorGradient : 0u) |
+           (custom_starts ? kSpecCustomStarts : 0u) |
+           (joint_color ? kSpecJointColor : 0u);
   }
 
   static uint32_t max_start_batches(const Shapes &query, size_t q_start, size_t n_q,
