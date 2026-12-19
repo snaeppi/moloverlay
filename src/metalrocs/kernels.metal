@@ -12,6 +12,8 @@ constant bool kHasExclusions [[function_constant(2)]];
 constant bool kHasClashPenalty [[function_constant(3)]];
 constant bool kCustomColor [[function_constant(4)]];
 constant bool kColorGradient [[function_constant(5)]];
+constant bool kCustomStarts [[function_constant(6)]];
+constant bool kJointColor [[function_constant(7)]];
 
 // pubchem-align3d evaluates exp(x) as (1 + x/1024)^1024. That equals
 // exp(1024 * log1p(x/1024)); the series below keeps float32 accurate for x > -12.
@@ -45,11 +47,12 @@ inline ColorParameters color_parameters(uint flags, device const float *model,
 
 inline float color_overlap_spec(float4 a, float4 b, const ColorParameters params,
                                 uint i, uint j, bool exact, bool custom) {
-  uint at = uint(a.w), bt = uint(b.w);
   if (!custom) {
-    if (at != bt) return 0.0f;
-    return pair_overlap(float4(a.xyz, kColorAlpha), float4(b.xyz, kColorAlpha), exact);
+    return a.w == b.w
+        ? pair_overlap(float4(a.xyz, kColorAlpha), float4(b.xyz, kColorAlpha), exact)
+        : 0.0f;
   }
+  uint at = uint(a.w), bt = uint(b.w);
   float interaction = params.model ? params.model[32 * (1 + at) + bt] : float(at == bt);
   if (interaction == 0.0f) return 0.0f;
   float2 ap = params.fit ? params.fit[i] : float2(1.0f, 0.0f);
@@ -342,9 +345,14 @@ inline float overlap_sum(device const float4 *query, uint n_query,
   for (uint i = lanes.atom, g = lanes.chunk; g < lanes.groups; advance(lanes, i, g)) {
     float4 a = atoms[begin + i];
     float4 moved = float4(apply(pose, a.xyz), a.w);
-    float w = atom_weight_at(params.fit_weights, begin + i, weighted);
-    for (uint j = g; j < n_query; j += lanes.groups)
-      sum += w * atom_weight_at(params.query_weights, j, weighted) * pair_overlap(moved, query[j], exact);
+    if (!weighted) {
+      for (uint j = g; j < n_query; j += lanes.groups)
+        sum += pair_overlap(moved, query[j], exact);
+    } else {
+      float w = atom_weight_at(params.fit_weights, begin + i, true);
+      for (uint j = g; j < n_query; j += lanes.groups)
+        sum += w * atom_weight_at(params.query_weights, j, true) * pair_overlap(moved, query[j], exact);
+    }
   }
   return simd_sum(sum);
 }
@@ -566,6 +574,16 @@ inline float3 accumulate_gradient(float4 a, float4 b, float weight, bool exact, 
   return d * (2.0f * gamma * v);
 }
 
+inline float3 accumulate_gradient_unit(float4 a, float4 b, bool exact, thread float &value) {
+  float3 d = a.xyz - b.xyz;
+  float s = a.w + b.w;
+  float inv_s = 1.0f / s;
+  float gamma = a.w * b.w * inv_s;
+  float v = pair_value(dot(d, d), s, inv_s, gamma, exact);
+  value += v;
+  return d * (2.0f * gamma * v);
+}
+
 struct ColorClimb {
   device const float4 *query_features;
   uint qf_begin, qf_end;
@@ -591,7 +609,11 @@ inline Overlap overlap_gradient(device const float4 *query, uint n_query,
       float4 a = float4(apply(pose, atoms[begin + i].xyz), atoms[begin + i].w);
       float w = atom_weight_at(params.fit_weights, begin + i, weighted);
       float3 pull = 0.0f;
-      if (!color_grad || shape_scale > 0.0f) {
+      if (!weighted && !color_grad) {
+        #pragma clang loop unroll_count(4)
+        for (uint j = g; j < n_query; j += lanes.groups)
+          pull += accumulate_gradient_unit(a, query[j], exact, value);
+      } else if (!color_grad || shape_scale > 0.0f) {
         float sw = shape_scale * w;
         #pragma clang loop unroll_count(4)
         for (uint j = g; j < n_query; j += lanes.groups)
@@ -810,7 +832,7 @@ inline PartialBest run_overlay_batches(
   bool wide = ((qm.interacting_types_and_degenerate | dm.interacting_types_and_degenerate) & 1u) != 0u;
   float sum_self = qm.self_overlap + dm.self_overlap;
   bool shared_color = (qm.feature_mask & dm.interacting_types_and_degenerate) != 0u;
-  bool use_color = (params.opt_param < 1.0f) && shared_color;
+  bool use_color = kJointColor && (params.opt_param < 1.0f) && shared_color;
   float sum_color = qm.self_color + dm.self_color;
   bool climb_color = kColorGradient && use_color && (sum_color > 0.0f);
   ColorClimb color_climb = {
@@ -819,11 +841,11 @@ inline PartialBest run_overlay_batches(
       climb_color ? (1.0f - params.opt_param) * (sum_self / sum_color) : 0.0f,
       lane,
   };
-  bool provided = params.start_count != 0;
-  bool current = params.start_mode == 1;
-  bool atom_starts = params.start_mode == 2;
-  bool feature_starts = params.start_mode == 3 || params.start_mode == 4;
-  bool ring_starts = params.start_mode == 4;
+  bool provided = kCustomStarts && (params.start_count != 0);
+  bool current = kCustomStarts && (params.start_mode == 1);
+  bool atom_starts = kCustomStarts && (params.start_mode == 2);
+  bool feature_starts = kCustomStarts && (params.start_mode == 3 || params.start_mode == 4);
+  bool ring_starts = kCustomStarts && (params.start_mode == 4);
 
   uint count = 0;
   Search best = {-1.0f, {float4(1, 0, 0, 0), float3(0)}};
@@ -832,10 +854,13 @@ inline PartialBest run_overlay_batches(
   float best_color = 0.0f;
   bool has_best = false;
 
-  for (uint batch = batch_begin; batch < batch_end; ++batch) {
-    uint start_base = batch * 16;
-    uint n_starts = provided ? min(16u, params.start_count - start_base)
-                             : current ? 1u : wide ? 16u : 4u;
+  uint b_begin = kCustomStarts ? batch_begin : 0u;
+  uint b_end = kCustomStarts ? batch_end : 1u;
+  for (uint batch = b_begin; batch < b_end; ++batch) {
+    uint start_base = kCustomStarts ? batch * 16 : 0u;
+    uint n_starts = !kCustomStarts ? (wide ? 16u : 4u)
+                                   : provided ? min(16u, params.start_count - start_base)
+                                              : current ? 1u : wide ? 16u : 4u;
     float3 anchor = 0;
     if (!provided && batch != 0) {
       float4 center = atom_starts ? q_atoms[batch - 1] : query_features[qf_begin + batch - 1];
@@ -956,17 +981,10 @@ inline void write_overlay_output(
     device float *out_color_overlap, device float *out_clash, device uint *out_start) {
   float sum_self = qm.self_overlap + dm.self_overlap;
   bool shared_color = (qm.feature_mask & dm.interacting_types_and_degenerate) != 0u;
-  bool use_color = (params.opt_param < 1.0f) && shared_color;
+  bool use_color = kJointColor && (params.opt_param < 1.0f) && shared_color;
   float sum_color = qm.self_color + dm.self_color;
-  bool climb_color = kColorGradient && use_color && (sum_color > 0.0f);
-  ColorClimb color_climb = {
-      query_features, qf_begin, qf_end, features, f_begin, f_end, color,
-      climb_color ? params.opt_param : 1.0f,
-      climb_color ? (1.0f - params.opt_param) * (sum_self / sum_color) : 0.0f,
-      lane,
-  };
-  bool provided = params.start_count != 0;
-  bool current = params.start_mode == 1;
+  bool provided = kCustomStarts && (params.start_count != 0);
+  bool current = kCustomStarts && (params.start_mode == 1);
 
   Rigid best_at = {winner.q, winner.t_ov.xyz};
   Pose best_p = pose_of(best_at);

@@ -818,3 +818,24 @@ def test_color_gradient_edge_cases_and_validation(mols, tmp_path):
             overlay(q, db, color_gradient=bad)
         with pytest.raises(ValueError, match="color_gradient"):
             screen(q, db, color_gradient=bad)
+
+
+@pytest.mark.parametrize("starts", ["inertial", "current", "atoms", "features"])
+@pytest.mark.parametrize("opt_param", [1.0, 0.5])
+def test_specialized_starts_and_opt_param_transform_consistency(mols, starts, opt_param):
+    query = ShapeSet.from_rdkit([mols[0]], conf_ids=[0])
+    database = ShapeSet.from_rdkit(mols[:3], conf_ids=[0, 0, 0])
+    colors = rdShapeAlign.ShapeInputOptions()
+
+    res = overlay(query, database, starts=starts, opt_param=opt_param)
+    lean = overlay(query, database, starts=starts, opt_param=opt_param, scores_only=True)
+    assert lean.transform is None
+    np.testing.assert_array_equal(lean.shape_tanimoto, res.shape_tanimoto)
+    np.testing.assert_array_equal(lean.color_tanimoto, res.color_tanimoto)
+    np.testing.assert_array_equal(lean.overlap, res.overlap)
+
+    for idx in range(len(database)):
+        aligned = apply_transform(mols[idx], res.transform[idx], conf_id=0)
+        ref_shape, ref_color = rdShapeAlign.ScoreMol(mols[0], aligned, colors, colors, 0, 0)
+        assert abs(float(res.shape_tanimoto[idx]) - ref_shape) < 1e-3
+        assert abs(float(res.color_tanimoto[idx]) - ref_color) < 1e-3
