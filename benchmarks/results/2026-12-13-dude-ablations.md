@@ -1,6 +1,6 @@
 # DUD-E virtual screening validation and ablations, 2026-12-13
 
-metal-rocs `b9304f2-dirty` with RDKit 2026.09.2 on 8 DUD-E targets.
+moloverlay `b9304f2-dirty` with RDKit 2026.09.2 on 8 DUD-E targets.
 Each target embeds all molecules with zero subsampling (10 ETKDGv3 conformers/mol, seed `0xF00D`).
 This report evaluates deterministic virtual screening enrichment only. Host throughput timings are omitted.
 

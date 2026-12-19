@@ -7,8 +7,8 @@ from rdkit.Chem import rdMolTransforms, rdShapeAlign
 from rdkit.Geometry import Point3D
 
 from conftest import embed, shape_only
-from metalrocs import ShapeSet, apply_transform, overlay, overlay_batch, overlay_shards, score
-from metalrocs._overlay import _search
+from moloverlay import ShapeSet, apply_transform, overlay, overlay_batch, overlay_shards, score
+from moloverlay._overlay import _search
 
 
 @pytest.mark.parametrize("scores_only", [False, True])
@@ -19,7 +19,7 @@ def test_overlay_shards_matches_resident_overlay(mols, tmp_path, scores_only, mm
     expected = overlay_batch(queries, database, opt_param=0.5, scores_only=scores_only)
     bounds = (0, 1, 5, len(database))
     slices = [slice(i, j) for i, j in zip(bounds, bounds[1:])]
-    paths = [tmp_path / f"{i}.mrocs" for i in range(len(slices))]
+    paths = [tmp_path / f"{i}.shapes" for i in range(len(slices))]
     for path, part in zip(paths, slices, strict=True):
         database[part].save(path)
 
@@ -39,9 +39,9 @@ def test_overlay_shards_matches_resident_overlay(mols, tmp_path, scores_only, mm
 
 def test_overlay_shards_yields_completed_shard_before_load_error(mols, tmp_path):
     query = ShapeSet.from_rdkit(mols[:1], conf_ids=[0])
-    path = tmp_path / "query.mrocs"
+    path = tmp_path / "query.shapes"
     query.save(path)
-    streamed = overlay_shards(query, [path, tmp_path / "missing.mrocs"])
+    streamed = overlay_shards(query, [path, tmp_path / "missing.shapes"])
     _, scores = next(streamed)
     assert scores.shape_tanimoto[0, 0] > 0.999
     with pytest.raises(FileNotFoundError):
@@ -209,7 +209,7 @@ def test_optimizer_iteration_limits(mols, pre, post, tmp_path):
     ref, fit = mols[:2]
     query = ShapeSet.from_rdkit([ref], conf_ids=[0])
     database = ShapeSet.from_rdkit([fit], conf_ids=[0])
-    path = tmp_path / "fit.mrocs"
+    path = tmp_path / "fit.shapes"
     database.save(path)
     options = {"max_preiters": pre, "max_postiters": post}
     expected = rdShapeAlign.AlignShapes(
@@ -700,7 +700,7 @@ def test_chunked_and_parallel_multi_batch_starts_exactness_and_tiling():
 @pytest.mark.parametrize("gaussian", ["pubchem", "exact"])
 @pytest.mark.parametrize("opt_param", [0.5, 0.0])
 def test_color_gradient_climb_aligns_shape_symmetric_pharmacophores(gaussian, opt_param):
-    from metalrocs import ColorForceField, ShapeQuery
+    from moloverlay import ColorForceField, ShapeQuery
 
     atoms = np.array([[0.0, 0.0, 0.0]])
     radii = [1.7]
@@ -782,7 +782,7 @@ def test_color_gradient_climb_aligns_shape_symmetric_pharmacophores(gaussian, op
 
 
 def test_color_gradient_edge_cases_and_validation(mols, tmp_path):
-    from metalrocs import screen
+    from moloverlay import screen
 
     q = ShapeSet.from_rdkit([mols[0]], conf_ids=[0])
     db = ShapeSet.from_rdkit(mols[:5], conf_ids=[0] * 5)
@@ -800,7 +800,7 @@ def test_color_gradient_edge_cases_and_validation(mols, tmp_path):
     np.testing.assert_array_equal(disjoint_cg.shape_tanimoto, disjoint_base.shape_tanimoto)
     assert disjoint_cg.color_tanimoto.tolist() == [0.0]
 
-    shard_path = tmp_path / "db.mrocs"
+    shard_path = tmp_path / "db.shapes"
     db.save(shard_path)
     expected = overlay(q, db, opt_param=0.5, color_gradient=True)
     _, sharded = next(overlay_shards(q, [shard_path], opt_param=0.5, color_gradient=True))
@@ -850,7 +850,7 @@ def test_specialized_starts_and_opt_param_transform_consistency(mols, starts, op
 
 
 def test_specialized_pipeline_cross_key_invariants(mols):
-    from metalrocs import ShapeQuery
+    from moloverlay import ShapeQuery
 
     benzene = ShapeSet.from_rdkit([embed("c1ccccc1", 1)])
     ethanol = ShapeSet.from_rdkit([embed("CCO", 1)])

@@ -19,8 +19,8 @@ from typing import BinaryIO
 
 import numpy as np
 
-from metalrocs._color import COLOR_RADIUS, MAX_FEATURE_TYPE, ColorForceField, _alphas
-from metalrocs._shapeset_io import record_digest, source_fingerprint_file
+from moloverlay._color import COLOR_RADIUS, MAX_FEATURE_TYPE, ColorForceField, _alphas
+from moloverlay._shapeset_io import record_digest, source_fingerprint_file
 
 # Bondi radii from RDKit External/pubchem_shape/PubChemShape.cpp, keyed by atomic number.
 BONDI_RADII = {

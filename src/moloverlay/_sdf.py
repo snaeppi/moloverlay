@@ -10,8 +10,8 @@ from typing import TextIO
 
 import numpy as np
 
-from metalrocs._overlay import MoleculeScores, Scores, apply_transform
-from metalrocs._shapeset import ShapeSet, _as_int_array
+from moloverlay._overlay import MoleculeScores, Scores, apply_transform
+from moloverlay._shapeset import ShapeSet, _as_int_array
 
 
 @dataclass(frozen=True)
@@ -136,7 +136,7 @@ def write_aligned_sdf(
 
 def _write_aligned_conformers(target: Path, conformers: Iterable[_AlignedConformer]) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=target.parent, prefix=".metalrocs-") as tmp:
+    with tempfile.TemporaryDirectory(dir=target.parent, prefix=".moloverlay-") as tmp:
         staging = Path(tmp) / "aligned.sdf"
         with staging.open("w", encoding="utf-8") as channel:
             _emit_aligned_conformers(channel, conformers)

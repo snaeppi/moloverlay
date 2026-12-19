@@ -4,7 +4,7 @@ from rdkit import Chem
 from rdkit.Chem import AllChem
 
 from conftest import embed
-from metalrocs import ShapeSet, electrostatic_score, electrostatic_score_rdkit, overlay
+from moloverlay import ShapeSet, electrostatic_score, electrostatic_score_rdkit, overlay
 
 
 def _esp_oracle(query, query_charges, fit, fit_charges):

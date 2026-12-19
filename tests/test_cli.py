@@ -14,13 +14,13 @@ import numpy as np
 import pytest
 from rdkit import Chem
 
-from metalrocs import ColorForceField, ShapeQuery, ShapeSet, screen
-from metalrocs._cli import _SourceReader, _aligned_hits, main
-from metalrocs._rdkit_io import _iter_byte_lines
-from metalrocs._screen import _archive_id
-from metalrocs._sdf import _write_aligned_conformers
-from metalrocs._server import _ScreenServer
-from metalrocs._shapeset_io import (
+from moloverlay import ColorForceField, ShapeQuery, ShapeSet, screen
+from moloverlay._cli import _SourceReader, _aligned_hits, main
+from moloverlay._rdkit_io import _iter_byte_lines
+from moloverlay._screen import _archive_id
+from moloverlay._sdf import _write_aligned_conformers
+from moloverlay._server import _ScreenServer
+from moloverlay._shapeset_io import (
     _SOURCE_SPANS_ID,
     inspect_archive_metadata,
     read_binary_directory,
@@ -48,7 +48,7 @@ def test_prepare_shards_and_export_ranked_hits(tmp_path, mols):
     _write_sdf(queries, [("query", mols[0])])
 
     assert main(["prepare", str(source), str(shards), "--shard-size", "1"]) == 0
-    archives = sorted(shards.glob("*.mrocs"))
+    archives = sorted(shards.glob("*.shapes"))
     assert len(archives) == 3
     assert main(["screen", str(queries), *map(str, archives), "--top-k", "2",
                  "--csv", str(table), "--sdf", str(aligned), "--source", str(source)]) == 0
@@ -71,7 +71,7 @@ def test_prepare_shards_and_export_ranked_hits(tmp_path, mols):
 def test_prepare_3d_cxsmiles_and_write_parquet(tmp_path):
     parquet = pytest.importorskip("pyarrow.parquet")
     source = tmp_path / "input.cxsmiles"
-    archive = tmp_path / "database.mrocs"
+    archive = tmp_path / "database.shapes"
     table = tmp_path / "hits.parquet"
     source.write_text("CCC |(0,0,0;1.5,0,0;2,1,0.5)| propane\n", encoding="utf-8")
     assert main(["prepare", str(source), str(archive)]) == 0
@@ -183,11 +183,11 @@ def test_grouped_sdf_source_export_selects_nonzero_conf_id(tmp_path, mols):
     cx_path = tmp_path / "bad.cxsmiles"
     cx_path.write_text("CCC |(0,0,0;1.5,0,0;2,1,0.5)| propane\n", encoding="utf-8")
     with pytest.raises(SystemExit) as exc_info:
-        main(["prepare", str(cx_path), str(tmp_path / "bad.mrocs"), "--group-by", "_Name"])
+        main(["prepare", str(cx_path), str(tmp_path / "bad.shapes"), "--group-by", "_Name"])
     assert exc_info.value.code == 2
 
     assert main(["prepare", str(source), str(shards_dir), "--shard-size", "2", "--group-by", "_Name"]) == 0
-    shards = sorted(shards_dir.glob("*.mrocs"))
+    shards = sorted(shards_dir.glob("*.shapes"))
     assert len(shards) == 2
     assert ShapeSet.load(shards[1], mmap=True).mol_index.tolist() == [1, 1]
     assert ShapeSet.load(shards[1], mmap=True).conf_id.tolist() == [0, 1]
@@ -235,7 +235,7 @@ def test_grouped_sdf_source_export_selects_nonzero_conf_id(tmp_path, mols):
         atol=2e-4,
     )
 
-    from metalrocs import overlay, write_aligned_sdf
+    from moloverlay import overlay, write_aligned_sdf
 
     dup_db = ShapeSet.concat([reloaded_concat, reloaded_concat[2]])
     assert dup_db._record_index is not None and dup_db._record_index.tolist() == [0, 1, 2, 2]
@@ -277,23 +277,23 @@ def test_cli_prepare_and_screen_track_b_options_and_sq(tmp_path, mols):
     custom_ff.save(ff_path)
 
     with pytest.raises(SystemExit) as exc_info:
-        main(["prepare", str(source), str(tmp_path / "bad.mrocs"), "--shape-only", "--force-field", "mills-dean"])
+        main(["prepare", str(source), str(tmp_path / "bad.shapes"), "--shape-only", "--force-field", "mills-dean"])
     assert exc_info.value.code == 2
 
     cx_path = tmp_path / "bad.cxsmiles"
     cx_path.write_text("CCC |(0,0,0;1.5,0,0;2,1,0.5)| propane\n", encoding="utf-8")
     with pytest.raises(SystemExit) as exc_info:
-        main(["prepare", str(cx_path), str(tmp_path / "bad_cx.mrocs"), "--group-by", "_Name"])
+        main(["prepare", str(cx_path), str(tmp_path / "bad_cx.shapes"), "--group-by", "_Name"])
     assert exc_info.value.code == 2
 
     assert main([
         "prepare", str(source), str(shards_dir), "--shard-size", "1",
         "--force-field", str(ff_path), "--gaussian", "exact", "--group-by", "_Name",
     ]) == 0
-    preset_db = tmp_path / "preset.mrocs"
+    preset_db = tmp_path / "preset.shapes"
     assert main(["prepare", str(source), str(preset_db), "--force-field", "mills-dean"]) == 0
     assert ShapeSet.load(preset_db).force_field == custom_ff
-    archives = sorted(shards_dir.glob("*.mrocs"))
+    archives = sorted(shards_dir.glob("*.shapes"))
     assert len(archives) == 2
     shard0, shard1 = (ShapeSet.load(p, mmap=True) for p in archives)
     assert shard0.force_field == custom_ff and shard0.gaussian == "exact"
@@ -329,7 +329,7 @@ def test_cli_prepare_and_screen_track_b_options_and_sq(tmp_path, mols):
 def test_cli_screen_track_b_parquet(tmp_path, mols):
     parquet = pytest.importorskip("pyarrow.parquet")
     source = tmp_path / "library.sdf"
-    db_path = tmp_path / "library.mrocs"
+    db_path = tmp_path / "library.shapes"
     query_sdf = tmp_path / "query.sdf"
     query_sq = tmp_path / "query.sq"
     table_csv = tmp_path / "hits.csv"
@@ -353,8 +353,8 @@ def test_cli_screen_track_b_parquet(tmp_path, mols):
 def test_http_server_multishard_track_b_and_nonblocking_health(tmp_path, mols):
     source_a = tmp_path / "shard_a.sdf"
     source_b = tmp_path / "shard_b.sdf"
-    shard_a = tmp_path / "shard_a.mrocs"
-    shard_b = tmp_path / "shard_b.mrocs"
+    shard_a = tmp_path / "shard_a.shapes"
+    shard_b = tmp_path / "shard_b.shapes"
     query_sdf = tmp_path / "query.sdf"
     query_sq = tmp_path / "query.sq"
     _write_sdf(source_a, [("first", mols[1])])
@@ -531,8 +531,8 @@ def test_http_server_multishard_track_b_and_nonblocking_health(tmp_path, mols):
                 return q_result["status"]
 
             def replace_both_pubchem():
-                a_pub = tmp_path / "shard_a_pub.mrocs"
-                b_pub = tmp_path / "shard_b_pub.mrocs"
+                a_pub = tmp_path / "shard_a_pub.shapes"
+                b_pub = tmp_path / "shard_b_pub.shapes"
                 ShapeSet.from_sdf(source_a, force_field=ff, gaussian="pubchem").save(a_pub)
                 ShapeSet.from_sdf(source_b, force_field=ff, gaussian="pubchem").save(b_pub)
                 os.replace(a_pub, shard_a)
@@ -543,20 +543,20 @@ def test_http_server_multishard_track_b_and_nonblocking_health(tmp_path, mols):
 
             ShapeSet.from_rdkit([mols[0]], conf_ids=[0], force_field=ff, gaussian="pubchem").save(shard_b)
 
-            shard_b_tmp = tmp_path / "shard_b_new.mrocs"
+            shard_b_tmp = tmp_path / "shard_b_new.shapes"
             ShapeSet.from_rdkit([mols[0], mols[1]], conf_ids=[0, 0], force_field=ff, gaussian="pubchem").save(shard_b_tmp)
             os.replace(shard_b_tmp, shard_b)
             assert call("GET", "/health") == (200, {"conformers": 3})
 
-            shard_b_bad = tmp_path / "shard_b_bad.mrocs"
+            shard_b_bad = tmp_path / "shard_b_bad.shapes"
             ShapeSet.from_rdkit([mols[0]], conf_ids=[0], force_field=ff, gaussian="exact").save(shard_b_bad)
             os.replace(shard_b_bad, shard_b)
             assert call("GET", "/health")[0] == 503
             assert call("POST", "/screen", {"sdf": query_sdf.read_text()})[0] == 503
 
             def reset_shards(gauss: str) -> None:
-                a_tmp = tmp_path / f"reset_a_{gauss}.mrocs"
-                b_tmp = tmp_path / f"reset_b_{gauss}.mrocs"
+                a_tmp = tmp_path / f"reset_a_{gauss}.shapes"
+                b_tmp = tmp_path / f"reset_b_{gauss}.shapes"
                 ShapeSet.from_sdf(source_a, force_field=ff, gaussian=gauss).save(a_tmp)
                 ShapeSet.from_sdf(source_b, force_field=ff, gaussian=gauss).save(b_tmp)
                 os.replace(a_tmp, shard_a)
@@ -567,8 +567,8 @@ def test_http_server_multishard_track_b_and_nonblocking_health(tmp_path, mols):
             pub_sq_b64 = base64.b64encode(pub_sq_path.read_bytes()).decode("ascii")
 
             orig_snapshot = server._refresh_metadata_snapshot
-            import metalrocs._screen as screen_mod
-            import metalrocs._server as server_mod
+            import moloverlay._screen as screen_mod
+            import moloverlay._server as server_mod
             orig_server_screen = server_mod._run_screen
             snapshot_calls = 0
             screen_ffs: list[ColorForceField | None] = []
@@ -613,7 +613,7 @@ def test_http_server_multishard_track_b_and_nonblocking_health(tmp_path, mols):
                 reset_shards("pubchem")
 
                 def corrupt_one_shard():
-                    one_exact = tmp_path / "one_exact.mrocs"
+                    one_exact = tmp_path / "one_exact.shapes"
                     ShapeSet.from_sdf(source_b, force_field=ff, gaussian="exact").save(one_exact)
                     os.replace(one_exact, shard_b)
 
@@ -642,13 +642,13 @@ def test_http_server_multishard_track_b_and_nonblocking_health(tmp_path, mols):
                 featureless_sq_b64 = base64.b64encode(featureless_sq_path.read_bytes()).decode("ascii")
 
                 def replace_one_ff():
-                    b_none = tmp_path / "b_none.mrocs"
+                    b_none = tmp_path / "b_none.shapes"
                     ShapeSet.from_sdf(source_b, force_field=None, gaussian="pubchem").save(b_none)
                     os.replace(b_none, shard_b)
 
                 def replace_both_ff():
-                    a_none = tmp_path / "a_none.mrocs"
-                    b_none = tmp_path / "b_none.mrocs"
+                    a_none = tmp_path / "a_none.shapes"
+                    b_none = tmp_path / "b_none.shapes"
                     ShapeSet.from_sdf(source_a, force_field=None, gaussian="pubchem").save(a_none)
                     ShapeSet.from_sdf(source_b, force_field=None, gaussian="pubchem").save(b_none)
                     os.replace(a_none, shard_a)
@@ -692,8 +692,8 @@ def test_http_server_multishard_track_b_and_nonblocking_health(tmp_path, mols):
                 _write_sdf(new_b_src, [("new_b", mols[1])])
 
                 def install_named_shards(a_src, b_src, tag):
-                    a_tmp = tmp_path / f"{tag}_a.mrocs"
-                    b_tmp = tmp_path / f"{tag}_b.mrocs"
+                    a_tmp = tmp_path / f"{tag}_a.shapes"
+                    b_tmp = tmp_path / f"{tag}_b.shapes"
                     ShapeSet.from_sdf(a_src, force_field=ff, gaussian="pubchem").save(a_tmp)
                     ShapeSet.from_sdf(b_src, force_field=ff, gaussian="pubchem").save(b_tmp)
                     os.replace(a_tmp, shard_a)
@@ -737,7 +737,7 @@ def test_http_server_multishard_track_b_and_nonblocking_health(tmp_path, mols):
                     assert status_503 == 503
                     assert len(screen_ffs) == 2
 
-                restored_b_backup = tmp_path / "restored_b_backup.mrocs"
+                restored_b_backup = tmp_path / "restored_b_backup.shapes"
                 temp_b_src = tmp_path / "temp_b.sdf"
                 _write_sdf(temp_b_src, [("temp_b", mols[2])])
                 orig_archive_id = screen_mod._archive_id
@@ -746,7 +746,7 @@ def test_http_server_multishard_track_b_and_nonblocking_health(tmp_path, mols):
                     install_named_shards(new_a_src, old_b_src, "rar")
                     restored_b_backup.unlink(missing_ok=True)
                     os.link(shard_b, restored_b_backup)
-                    temp_b_file = tmp_path / "temp_b_active.mrocs"
+                    temp_b_file = tmp_path / "temp_b_active.shapes"
                     ShapeSet.from_sdf(temp_b_src, force_field=ff, gaussian="pubchem").save(temp_b_file)
                     temp_ino = temp_b_file.stat().st_ino
                     screen_ffs.clear()
@@ -760,7 +760,7 @@ def test_http_server_multishard_track_b_and_nonblocking_health(tmp_path, mols):
                             loads += 1
                             if (not continuous and swapped == 0 and loads == 1) or (continuous and loads in (1, 2)):
                                 swapped += 1
-                                swap_tmp = tmp_path / f"rar_swap_{swapped}.mrocs"
+                                swap_tmp = tmp_path / f"rar_swap_{swapped}.shapes"
                                 ShapeSet.from_sdf(temp_b_src, force_field=ff, gaussian="pubchem").save(swap_tmp)
                                 os.replace(swap_tmp, shard_b)
                                 temp_ino_box[0] = shard_b.stat().st_ino
@@ -771,7 +771,7 @@ def test_http_server_multishard_track_b_and_nonblocking_health(tmp_path, mols):
                     def rar_archive_id(fd: int) -> str:
                         res = orig_archive_id(fd)
                         if os.fstat(fd).st_ino == temp_ino_box[0]:
-                            restore_tmp = tmp_path / "rar_restore_tmp.mrocs"
+                            restore_tmp = tmp_path / "rar_restore_tmp.shapes"
                             restore_tmp.unlink(missing_ok=True)
                             os.link(restored_b_backup, restore_tmp)
                             os.replace(restore_tmp, shard_b)
@@ -801,10 +801,10 @@ def test_http_server_multishard_track_b_and_nonblocking_health(tmp_path, mols):
             thread.join(timeout=5)
 
 
-def test_zero_self_overlap_mrocs_rejected(tmp_path, mols):
-    good_a = tmp_path / "good_a.mrocs"
-    good_b = tmp_path / "good_b.mrocs"
-    zero_sov = tmp_path / "zero_sov.mrocs"
+def test_zero_self_overlap_shapes_rejected(tmp_path, mols):
+    good_a = tmp_path / "good_a.shapes"
+    good_b = tmp_path / "good_b.shapes"
+    zero_sov = tmp_path / "zero_sov.shapes"
     query_sdf = tmp_path / "query.sdf"
     _write_sdf(query_sdf, [("query", mols[0])])
     ShapeSet.from_rdkit([mols[0]], conf_ids=[0]).save(good_a)
@@ -856,12 +856,12 @@ def test_zero_self_overlap_mrocs_rejected(tmp_path, mols):
             thread.join(timeout=5)
 
 
-def test_oversized_metal_buffer_mrocs_rejected_and_noncontig_prepare_fails(tmp_path, mols, monkeypatch):
-    from metalrocs import _core
+def test_oversized_metal_buffer_shapes_rejected_and_noncontig_prepare_fails(tmp_path, mols, monkeypatch):
+    from moloverlay import _core
 
-    good_a = tmp_path / "good_a.mrocs"
-    good_b = tmp_path / "good_b.mrocs"
-    good_b_next = tmp_path / "good_b_next.mrocs"
+    good_a = tmp_path / "good_a.shapes"
+    good_b = tmp_path / "good_b.shapes"
+    good_b_next = tmp_path / "good_b_next.shapes"
     query_sdf = tmp_path / "query.sdf"
     _write_sdf(query_sdf, [("query", mols[0])])
     ShapeSet.from_rdkit([mols[0]], conf_ids=[0]).save(good_a)
@@ -943,10 +943,10 @@ def test_source_spans_index_and_export_fallbacks(tmp_path, mols):
     )
     _write_sdf(query_sdf, [("query", displaced)])
 
-    archive = tmp_path / "grouped.mrocs"
+    archive = tmp_path / "grouped.shapes"
     shards_dir = tmp_path / "shards"
-    cx_archive = tmp_path / "cx.mrocs"
-    legacy_archive = tmp_path / "legacy.mrocs"
+    cx_archive = tmp_path / "cx.shapes"
+    legacy_archive = tmp_path / "legacy.shapes"
 
     assert main(["prepare", str(sdf_source), str(archive), "--group-by", "_Name"]) == 0
     assert main(["prepare", str(sdf_source), str(shards_dir), "--shard-size", "1", "--group-by", "_Name"]) == 0
@@ -956,7 +956,7 @@ def test_source_spans_index_and_export_fallbacks(tmp_path, mols):
     spans = read_source_spans(archive, [0, 2], sdf_source)
     assert spans is not None and len(spans) == 2
     assert read_source_spans(legacy_archive, [0], sdf_source) is None
-    shard_paths = sorted(shards_dir.glob("*.mrocs"))
+    shard_paths = sorted(shards_dir.glob("*.shapes"))
     assert read_source_spans(shard_paths[1], [0, 1], sdf_source) is not None
     assert read_source_spans(cx_archive, [0, 1], cx_source) is not None
 
@@ -965,7 +965,7 @@ def test_source_spans_index_and_export_fallbacks(tmp_path, mols):
     out_gz = tmp_path / "out_gz.sdf"
     out_cx = tmp_path / "out_cx.sdf"
     out_cx_legacy = tmp_path / "out_cx_legacy.sdf"
-    cx_legacy = tmp_path / "cx_legacy.mrocs"
+    cx_legacy = tmp_path / "cx_legacy.shapes"
     ShapeSet.load(cx_archive).save(cx_legacy)
     assert main(["screen", str(query_sdf), *map(str, shard_paths), "--top-k", "1", "--per-conformer", "--sdf", str(out_fast), "--source", str(sdf_source)]) == 0
     assert main(["screen", str(query_sdf), str(legacy_archive), "--top-k", "1", "--per-conformer", "--sdf", str(out_legacy), "--source", str(sdf_source)]) == 0
@@ -1044,7 +1044,7 @@ def test_prepare_grouped_with_skip_invalid_and_interleaved_groups_exports_exact_
 
     query_sdf = tmp_path / "query.sdf"
     _write_sdf(query_sdf, [("query", displaced)])
-    archive = tmp_path / "grouped.mrocs"
+    archive = tmp_path / "grouped.shapes"
     out_sdf = tmp_path / "out.sdf"
 
     assert main(["prepare", str(sdf_source), str(archive), "--group-by", "_Name", "--skip-invalid"]) == 0
@@ -1061,7 +1061,7 @@ def test_prepare_grouped_with_skip_invalid_and_interleaved_groups_exports_exact_
 
 def test_stale_cxsmiles_span_falls_back_when_fingerprint_collides(tmp_path):
     cx_source = tmp_path / "colliding.cxsmiles"
-    archive = tmp_path / "colliding.mrocs"
+    archive = tmp_path / "colliding.shapes"
     out_sdf = tmp_path / "out.sdf"
 
     head_pad = ("# " + "a" * 126 + "\n") * 36
@@ -1078,7 +1078,7 @@ def test_stale_cxsmiles_span_falls_back_when_fingerprint_collides(tmp_path):
     cx_source.write_text(head_pad + comment_line + rec1 + rec2 + tail_pad, encoding="utf-8")
     assert source_fingerprint(cx_source) == fp_before
 
-    query_eth = tmp_path / "ethanol.mrocs"
+    query_eth = tmp_path / "ethanol.shapes"
     ShapeSet.load(archive)[1].save(query_eth)
     assert main(["screen", str(query_eth), str(archive), "--by", "shape", "--top-k", "1", "--sdf", str(out_sdf), "--source", str(cx_source)]) == 0
     [hit] = list(Chem.SDMolSupplier(str(out_sdf), removeHs=False))
@@ -1088,15 +1088,15 @@ def test_stale_cxsmiles_span_falls_back_when_fingerprint_collides(tmp_path):
 
 
 def test_cxsmiles_nbsp_comment_and_atomic_midread_replacement(tmp_path, mols, monkeypatch):
-    import metalrocs._cli as cli_mod
+    import moloverlay._cli as cli_mod
 
     nbsp_cx = tmp_path / "nbsp.cxsmiles"
     nbsp_cx.write_text(
         "\u00a0# nbsp comment\nCCC |(0,0,0;1.5,0,0;2,1,0.5)| propane\nCC |(0,0,0;1.5,0,0.5)| ethane\n",
         encoding="utf-8",
     )
-    arc = tmp_path / "nbsp.mrocs"
-    legacy = tmp_path / "nbsp_legacy.mrocs"
+    arc = tmp_path / "nbsp.shapes"
+    legacy = tmp_path / "nbsp_legacy.shapes"
     out_nbsp = tmp_path / "nbsp.sdf"
     assert main(["prepare", str(nbsp_cx), str(arc)]) == 0
     spans = read_source_spans(arc, [0, 1], nbsp_cx)
@@ -1109,8 +1109,8 @@ def test_cxsmiles_nbsp_comment_and_atomic_midread_replacement(tmp_path, mols, mo
 
     src = tmp_path / "atomic.sdf"
     new_src = tmp_path / "atomic_new.sdf"
-    sdf_arc = tmp_path / "atomic.mrocs"
-    sdf_legacy = tmp_path / "atomic_legacy.mrocs"
+    sdf_arc = tmp_path / "atomic.shapes"
+    sdf_legacy = tmp_path / "atomic_legacy.shapes"
     _write_sdf(src, [("first", mols[0]), ("second", mols[1])])
     _write_sdf(new_src, [("prepended", mols[2]), ("first", mols[0]), ("second", mols[1])])
     assert main(["prepare", str(src), str(sdf_arc)]) == 0
@@ -1135,8 +1135,8 @@ def test_cxsmiles_nbsp_comment_and_atomic_midread_replacement(tmp_path, mols, mo
     assert got2[0].GetProp("_Name") == "prepended"
 
     trunc_src = tmp_path / "inplace_trunc.sdf"
-    trunc_arc = tmp_path / "inplace_trunc.mrocs"
-    trunc_legacy = tmp_path / "inplace_trunc_legacy.mrocs"
+    trunc_arc = tmp_path / "inplace_trunc.shapes"
+    trunc_legacy = tmp_path / "inplace_trunc_legacy.shapes"
     _write_sdf(trunc_src, [("first", mols[0]), ("second", mols[1])])
     assert main(["prepare", str(trunc_src), str(trunc_arc)]) == 0
     ShapeSet.load(trunc_arc).save(trunc_legacy)
@@ -1175,8 +1175,8 @@ def test_cr_only_sdf_and_cxsmiles_prepare_and_export(tmp_path, mols):
     _write_sdf(query_sdf, [("query", shifted)])
     assert len(ShapeSet.from_sdf(cr_sdf)) == 2
 
-    sdf_arc = tmp_path / "cr_sdf.mrocs"
-    sdf_legacy = tmp_path / "cr_sdf_legacy.mrocs"
+    sdf_arc = tmp_path / "cr_sdf.shapes"
+    sdf_legacy = tmp_path / "cr_sdf_legacy.shapes"
     assert main(["prepare", str(cr_sdf), str(sdf_arc)]) == 0
     sdf_spans = read_source_spans(sdf_arc, [0, 1], cr_sdf)
     assert sdf_spans is not None and len(sdf_spans) == 2
@@ -1193,8 +1193,8 @@ def test_cr_only_sdf_and_cxsmiles_prepare_and_export(tmp_path, mols):
     cr_cx.write_bytes(b"# cr header\rCCC |(0,0,0;1.5,0,0;2,1,0.5)| propane\rCC |(0,0,0;1.5,0,0.5)| ethane\r")
     assert b"\n" not in cr_cx.read_bytes()
 
-    cx_arc = tmp_path / "cr_cx.mrocs"
-    cx_legacy = tmp_path / "cr_cx_legacy.mrocs"
+    cx_arc = tmp_path / "cr_cx.shapes"
+    cx_legacy = tmp_path / "cr_cx_legacy.shapes"
     assert main(["prepare", str(cr_cx), str(cx_arc)]) == 0
     cx_spans = read_source_spans(cx_arc, [0, 1], cr_cx)
     assert cx_spans is not None and len(cx_spans) == 2
@@ -1210,8 +1210,8 @@ def test_cr_only_sdf_and_cxsmiles_prepare_and_export(tmp_path, mols):
 def test_source_reader_evicts_cached_offsets_on_source_replacement(tmp_path, mols):
     src = tmp_path / "src.sdf"
     tmp_src = tmp_path / "src.tmp.sdf"
-    archive = tmp_path / "lib.mrocs"
-    legacy = tmp_path / "legacy.mrocs"
+    archive = tmp_path / "lib.shapes"
+    legacy = tmp_path / "legacy.shapes"
     _write_sdf(src, [("first", mols[0]), ("second", mols[1])])
     assert main(["prepare", str(src), str(archive)]) == 0
     ShapeSet.load(archive).save(legacy)
@@ -1248,8 +1248,8 @@ def test_sdf_formfeed_and_nbsp_delimiters_and_deleted_resident_archive(tmp_path,
     for tag, prefix in (("ff", b"\x0c"), ("nbsp", "\u00a0".encode("utf-8"))):
         sdf_file = tmp_path / f"{tag}.sdf"
         sdf_file.write_bytes(base_bytes.replace(delim, nl + prefix + b"$$$$" + nl))
-        arc = tmp_path / f"{tag}.mrocs"
-        legacy = tmp_path / f"{tag}_legacy.mrocs"
+        arc = tmp_path / f"{tag}.shapes"
+        legacy = tmp_path / f"{tag}_legacy.shapes"
         assert main(["prepare", str(sdf_file), str(arc)]) == 0
         spans = read_source_spans(arc, [0, 1], sdf_file)
         assert spans is not None and len(spans) == 2
@@ -1264,7 +1264,7 @@ def test_sdf_formfeed_and_nbsp_delimiters_and_deleted_resident_archive(tmp_path,
             np.testing.assert_allclose(hit.GetConformer().GetPositions(), shifted.GetConformer(0).GetPositions(), atol=2e-4)
 
     res_src = tmp_path / "resident.sdf"
-    res_arc = tmp_path / "resident.mrocs"
+    res_arc = tmp_path / "resident.shapes"
     _write_sdf(res_src, [("first", mols[1]), ("target", shifted)])
     assert main(["prepare", str(res_src), str(res_arc)]) == 0
     with res_arc.open("rb") as af:
@@ -1303,10 +1303,10 @@ def test_sdf_formfeed_and_nbsp_delimiters_and_deleted_resident_archive(tmp_path,
 
 
 def test_truncated_archive_span_fallback_and_linear_byte_lines(tmp_path, mols, monkeypatch):
-    from metalrocs import _shapeset_io as shapeset_io
+    from moloverlay import _shapeset_io as shapeset_io
 
     src = tmp_path / "src.sdf"
-    arc = tmp_path / "lib.mrocs"
+    arc = tmp_path / "lib.shapes"
     _write_sdf(src, [("first", mols[0]), ("second", mols[1])])
     assert main(["prepare", str(src), str(arc)]) == 0
     fp = source_fingerprint(src)
@@ -1439,8 +1439,8 @@ def test_truncated_archive_span_fallback_and_linear_byte_lines(tmp_path, mols, m
 
 def test_fifo_source_export_and_bounded_prepare_spans(tmp_path, mols):
     import gzip
-    from metalrocs._cli import _iter_cxsmiles_with_spans
-    from metalrocs._rdkit_io import iter_rdkit_spans_packed, iter_sdf_packed
+    from moloverlay._cli import _iter_cxsmiles_with_spans
+    from moloverlay._rdkit_io import iter_rdkit_spans_packed, iter_sdf_packed
 
     plain_sdf = tmp_path / "plain.sdf"
     _write_sdf(plain_sdf, [("first", mols[0]), ("second", mols[1])])
@@ -1450,7 +1450,7 @@ def test_fifo_source_export_and_bounded_prepare_spans(tmp_path, mols):
         gz_out.write(plain_bytes)
     gz_bytes = gz_buf.getvalue()
 
-    arc = tmp_path / "plain.mrocs"
+    arc = tmp_path / "plain.shapes"
     assert main(["prepare", str(plain_sdf), str(arc)]) == 0
 
     plain_cx = tmp_path / "plain.cxsmiles"
@@ -1464,7 +1464,7 @@ def test_fifo_source_export_and_bounded_prepare_spans(tmp_path, mols):
         cx_gz_out.write(plain_cx_bytes)
     cx_gz_bytes = cx_gz_buf.getvalue()
 
-    cx_arc = tmp_path / "plain_cx.mrocs"
+    cx_arc = tmp_path / "plain_cx.shapes"
     assert main(["prepare", str(plain_cx), str(cx_arc)]) == 0
 
     for suffix, payload, split_header in (
@@ -1615,7 +1615,7 @@ def test_fifo_source_export_and_bounded_prepare_spans(tmp_path, mols):
     cx_shards = tmp_path / "cx_skip_shards"
     cx_out_sdf = tmp_path / "cx_skip_out.sdf"
     assert main(["prepare", str(cx_skip), str(cx_shards), "--shard-size", "10", "--skip-invalid"]) == 0
-    [cx_shard_arc] = sorted(cx_shards.glob("*.mrocs"))
+    [cx_shard_arc] = sorted(cx_shards.glob("*.shapes"))
     assert main(["screen", str(cx_shard_arc), str(cx_shard_arc), "--by", "shape", "--top-k", "1", "--sdf", str(cx_out_sdf), "--source", str(cx_skip)]) == 0
     [cx_hit] = list(Chem.SDMolSupplier(str(cx_out_sdf), removeHs=False))
     assert cx_hit.GetProp("_Name") == "valid3d"
@@ -1624,13 +1624,13 @@ def test_fifo_source_export_and_bounded_prepare_spans(tmp_path, mols):
 def test_source_reader_single_flight_oversize_span_and_digest_gating(tmp_path, mols, monkeypatch):
     import gzip
     import threading
-    import metalrocs._cli as cli_mod
-    import metalrocs._rdkit_io as rdkit_io_mod
-    from metalrocs._rdkit_io import record_digest
+    import moloverlay._cli as cli_mod
+    import moloverlay._rdkit_io as rdkit_io_mod
+    from moloverlay._rdkit_io import record_digest
 
     src_legacy = tmp_path / "legacy.sdf"
     _write_sdf(src_legacy, [("first", mols[0]), ("second", mols[1])])
-    arc_legacy = tmp_path / "legacy.mrocs"
+    arc_legacy = tmp_path / "legacy.shapes"
     ShapeSet.from_sdf(src_legacy).save(arc_legacy)
 
     reader = _SourceReader(cache_offsets=True)
@@ -1680,7 +1680,7 @@ def test_source_reader_single_flight_oversize_span_and_digest_gating(tmp_path, m
     big_pad = first_blk + b">  <PAD>\n" + (b"x" * 180_000) + b"\n\n"
     zero_digest_src = tmp_path / "zero_digest.sdf"
     zero_digest_src.write_bytes(big_pad + b"$$$$\n" + second_blk + b"$$$$\n")
-    zero_digest_arc = tmp_path / "zero_digest.mrocs"
+    zero_digest_arc = tmp_path / "zero_digest.shapes"
     assert main(["prepare", str(zero_digest_src), str(zero_digest_arc)]) == 0
 
     forged_src = tmp_path / "forged.sdf"
@@ -1695,7 +1695,7 @@ def test_source_reader_single_flight_oversize_span_and_digest_gating(tmp_path, m
         + b"$$$$\n"
     )
     forged_src.write_bytes(forged_bytes)
-    forged_arc = tmp_path / "forged.mrocs"
+    forged_arc = tmp_path / "forged.shapes"
     assert main(["prepare", str(forged_src), str(forged_arc)]) == 0
 
     read_sizes: list[int] = []
@@ -1757,7 +1757,7 @@ def test_source_reader_single_flight_oversize_span_and_digest_gating(tmp_path, m
     gz_src.write_bytes(gzip.compress(src_legacy.read_bytes()))
     ShapeSet.from_sdf(src_legacy)
     assert digest_calls == 0
-    assert main(["prepare", str(gz_src), str(tmp_path / "gz.mrocs")]) == 0
+    assert main(["prepare", str(gz_src), str(tmp_path / "gz.shapes")]) == 0
     assert digest_calls == 0
 
     fifo = tmp_path / "digest_fifo.sdf"
@@ -1776,16 +1776,16 @@ def test_source_reader_single_flight_oversize_span_and_digest_gating(tmp_path, m
         writer.join(timeout=5)
     assert digest_calls == 0
 
-    assert main(["prepare", str(src_legacy), str(tmp_path / "reg.mrocs")]) == 0
+    assert main(["prepare", str(src_legacy), str(tmp_path / "reg.shapes")]) == 0
     assert digest_calls > 0
 
 
 def test_cli_and_http_color_gradient_flag(mols, tmp_path):
-    from metalrocs._server import _screen_request
+    from moloverlay._server import _screen_request
 
     q_path = tmp_path / "q.sdf"
     lib_path = tmp_path / "lib.sdf"
-    db_path = tmp_path / "lib.mrocs"
+    db_path = tmp_path / "lib.shapes"
     out_csv = tmp_path / "out.csv"
     with Chem.SDWriter(str(q_path)) as w:
         w.write(mols[0], confId=0)

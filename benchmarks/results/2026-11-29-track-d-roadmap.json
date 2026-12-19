@@ -4954,7 +4954,7 @@
         "molecules": 16740,
         "invalid_combo_scores": 0,
         "combo": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.319897961618775,
             "bedroc_20": 0.06011970861426948,
             "ef_1pct": 3.0607020965382743,
@@ -4981,7 +4981,7 @@
         "molecules": 2898,
         "invalid_combo_scores": 0,
         "combo": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.6881140350877227,
             "bedroc_20": 0.33961519406972834,
             "ef_1pct": 22.90086206896552,
@@ -5008,7 +5008,7 @@
         "molecules": 11969,
         "invalid_combo_scores": 0,
         "combo": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.5603161783401386,
             "bedroc_20": 0.05186673513097184,
             "ef_1pct": 1.1734313725490195,
@@ -5035,7 +5035,7 @@
         "molecules": 3445,
         "invalid_combo_scores": 0,
         "combo": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.7536049926578765,
             "bedroc_20": 0.3990769370259239,
             "ef_1pct": 27.067857142857143,
@@ -5062,7 +5062,7 @@
         "molecules": 15256,
         "invalid_combo_scores": 0,
         "combo": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.5734467438035908,
             "bedroc_20": 0.19887204913172973,
             "ef_1pct": 11.594467244262047,
@@ -5089,7 +5089,7 @@
         "molecules": 36283,
         "invalid_combo_scores": 0,
         "combo": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.7331434033291122,
             "bedroc_20": 0.21653859231441416,
             "ef_1pct": 7.645671436207393,
@@ -5116,7 +5116,7 @@
         "molecules": 19215,
         "invalid_combo_scores": 0,
         "combo": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.6389715984481177,
             "bedroc_20": 0.1621848913518663,
             "ef_1pct": 8.247539626575099,
@@ -5143,7 +5143,7 @@
         "molecules": 6966,
         "invalid_combo_scores": 0,
         "combo": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.7985552479235185,
             "bedroc_20": 0.40789999256153603,
             "ef_1pct": 15.441871921182265,
@@ -5172,7 +5172,7 @@
         "molecules": 16740,
         "invalid_combo_scores": 0,
         "combo": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.3202745980417758,
             "bedroc_20": 0.05995615736435715,
             "ef_1pct": 3.0607020965382743,
@@ -5199,7 +5199,7 @@
         "molecules": 2898,
         "invalid_combo_scores": 0,
         "combo": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.6891739766081904,
             "bedroc_20": 0.33988110368456637,
             "ef_1pct": 22.90086206896552,
@@ -5226,7 +5226,7 @@
         "molecules": 11969,
         "invalid_combo_scores": 0,
         "combo": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.5598505356884729,
             "bedroc_20": 0.05226444499092956,
             "ef_1pct": 1.1734313725490195,
@@ -5253,7 +5253,7 @@
         "molecules": 3445,
         "invalid_combo_scores": 0,
         "combo": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.7535976505139705,
             "bedroc_20": 0.39897835243496454,
             "ef_1pct": 27.067857142857143,
@@ -5280,7 +5280,7 @@
         "molecules": 15256,
         "invalid_combo_scores": 0,
         "combo": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.5740563858126909,
             "bedroc_20": 0.19917880279423159,
             "ef_1pct": 11.980949485737447,
@@ -5307,7 +5307,7 @@
         "molecules": 36283,
         "invalid_combo_scores": 0,
         "combo": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.7337963127267652,
             "bedroc_20": 0.21761431174105372,
             "ef_1pct": 7.459191645080383,
@@ -5334,7 +5334,7 @@
         "molecules": 19215,
         "invalid_combo_scores": 0,
         "combo": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.6384758635238503,
             "bedroc_20": 0.16148908258685218,
             "ef_1pct": 8.247539626575099,
@@ -5361,7 +5361,7 @@
         "molecules": 6966,
         "invalid_combo_scores": 0,
         "combo": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.7987968789328276,
             "bedroc_20": 0.40835664490764867,
             "ef_1pct": 15.441871921182265,
@@ -5390,7 +5390,7 @@
         "molecules": 16740,
         "invalid_combo_scores": 0,
         "combo": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.31929970111876593,
             "bedroc_20": 0.06006123733388658,
             "ef_1pct": 3.0607020965382743,
@@ -5417,7 +5417,7 @@
         "molecules": 2898,
         "invalid_combo_scores": 0,
         "combo": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.6893713450292422,
             "bedroc_20": 0.33686665175370445,
             "ef_1pct": 22.90086206896552,
@@ -5444,7 +5444,7 @@
         "molecules": 11969,
         "invalid_combo_scores": 0,
         "combo": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.5598006810148367,
             "bedroc_20": 0.051536071184704636,
             "ef_1pct": 1.1734313725490195,
@@ -5471,7 +5471,7 @@
         "molecules": 3445,
         "invalid_combo_scores": 0,
         "combo": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.7535829662261586,
             "bedroc_20": 0.39987637566578227,
             "ef_1pct": 27.067857142857143,
@@ -5498,7 +5498,7 @@
         "molecules": 15256,
         "invalid_combo_scores": 0,
         "combo": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.5739395743722193,
             "bedroc_20": 0.19817152802491117,
             "ef_1pct": 11.594467244262047,
@@ -5525,7 +5525,7 @@
         "molecules": 36283,
         "invalid_combo_scores": 0,
         "combo": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.7330275915023701,
             "bedroc_20": 0.21636581817824455,
             "ef_1pct": 7.459191645080383,
@@ -5552,7 +5552,7 @@
         "molecules": 19215,
         "invalid_combo_scores": 0,
         "combo": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.6389936972860353,
             "bedroc_20": 0.16157579168367642,
             "ef_1pct": 8.542094613238495,
@@ -5579,7 +5579,7 @@
         "molecules": 6966,
         "invalid_combo_scores": 0,
         "combo": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.7990498363957038,
             "bedroc_20": 0.4089500281196457,
             "ef_1pct": 15.441871921182265,
@@ -5608,7 +5608,7 @@
         "molecules": 16740,
         "invalid_combo_scores": 0,
         "combo": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.319897961618775,
             "bedroc_20": 0.06011970861426948,
             "ef_1pct": 3.0607020965382743,
@@ -5635,7 +5635,7 @@
         "molecules": 2898,
         "invalid_combo_scores": 0,
         "combo": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.6881140350877227,
             "bedroc_20": 0.33961519406972834,
             "ef_1pct": 22.90086206896552,
@@ -5662,7 +5662,7 @@
         "molecules": 11969,
         "invalid_combo_scores": 0,
         "combo": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.5603161783401386,
             "bedroc_20": 0.05186673513097184,
             "ef_1pct": 1.1734313725490195,
@@ -5689,7 +5689,7 @@
         "molecules": 3445,
         "invalid_combo_scores": 0,
         "combo": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.7536049926578765,
             "bedroc_20": 0.3990769370259239,
             "ef_1pct": 27.067857142857143,
@@ -5716,7 +5716,7 @@
         "molecules": 15256,
         "invalid_combo_scores": 0,
         "combo": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.5734467438035908,
             "bedroc_20": 0.19887204913172973,
             "ef_1pct": 11.594467244262047,
@@ -5743,7 +5743,7 @@
         "molecules": 36283,
         "invalid_combo_scores": 0,
         "combo": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.7331434033291122,
             "bedroc_20": 0.21653859231441416,
             "ef_1pct": 7.645671436207393,
@@ -5770,7 +5770,7 @@
         "molecules": 19215,
         "invalid_combo_scores": 0,
         "combo": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.6389715984481177,
             "bedroc_20": 0.1621848913518663,
             "ef_1pct": 8.247539626575099,
@@ -5797,7 +5797,7 @@
         "molecules": 6966,
         "invalid_combo_scores": 0,
         "combo": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.7985552479235185,
             "bedroc_20": 0.40789999256153603,
             "ef_1pct": 15.441871921182265,

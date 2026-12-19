@@ -38,7 +38,7 @@ uv run python benchmarks/enrichment.py --self-test
 
 The first command downloads and embeds the eight DUD-E diverse targets, then compares rankings based on the best conformer per molecule. The second command checks the metric calculations with small fixtures and makes no downloads or GPU dispatches.
 
-Use `--targets` to choose a subset and `--no-write` for a local check that leaves the reports directory untouched. By default, the ablation compares metal-rocs at `opt_param=0.5` with RDKit at its shape-only search default. Pass `--opt-params` with no values to skip that run.
+Use `--targets` to choose a subset and `--no-write` for a local check that leaves the reports directory untouched. By default, the ablation compares moloverlay at `opt_param=0.5` with RDKit at its shape-only search default. Pass `--opt-params` with no values to skip that run.
 
 ### Inputs and kernel comparisons
 
@@ -51,7 +51,7 @@ uv run python benchmarks/track_d_shards.py --help
 
 `conformers.py` caches its output by SMILES content, conformer count, seed, and RDKit version. Run `select_nci.py` only when regenerating the checked-in input files. It selects single-component molecules with 10 to 40 heavy atoms and elements from the supported radius table.
 
-For `track_d.py`, omit package arguments to benchmark the active environment (`--suite track-b` or `--suite screen`), or supply distinct installation directories containing `metalrocs/` packages for interleaved A/B comparisons. Use `track_d_shards.py` to check timing and score consistency for the currently installed build. The [Track D report](results/2026-11-29-track-d-roadmap.md) and [Stage 3 audit](results/2026-12-19-track-b-m4pro.md) record the comparisons.
+For `track_d.py`, omit package arguments to benchmark the active environment (`--suite track-b` or `--suite screen`), or supply distinct installation directories containing `moloverlay/` packages for interleaved A/B comparisons. Use `track_d_shards.py` to check timing and score consistency for the currently installed build. The [Track D report](results/2026-11-29-track-d-roadmap.md) and [Stage 3 audit](results/2026-12-19-track-b-m4pro.md) record the comparisons.
 
 ### Stage 2 scientific validation and external parity
 
@@ -66,14 +66,14 @@ uv run --locked python benchmarks/external_exact.py --self-test
 
 ### Resident HTTP screening
 
-Run on an idle Apple Silicon Mac. Prepare a `.mrocs` archive for each library size and use the same 3D SDF query for every run.
+Run on an idle Apple Silicon Mac. Prepare a `.shapes` archive for each library size and use the same 3D SDF query for every run.
 
 ```sh
-uv run --locked python benchmarks/serve.py query.sdf library-small.mrocs library-large.mrocs \
+uv run --locked python benchmarks/serve.py query.sdf library-small.shapes library-large.shapes \
 	--top-k 25 --repeats 10 > benchmarks/results/$(date +%F)-resident-http.json
 ```
 
-The script starts a fresh `metalrocs serve` process with memory mapping for each archive. Startup includes Python imports and archive loading. The script checks for the listening message every 10 ms. It leaves the OS file cache in place, so a fresh process can still read cached pages. Run the command again to collect another startup sample per archive.
+The script starts a fresh `moloverlay serve` process with memory mapping for each archive. Startup includes Python imports and archive loading. The script checks for the listening message every 10 ms. It leaves the OS file cache in place, so a fresh process can still read cached pages. Run the command again to collect another startup sample per archive.
 
 The script samples the server's RSS with `ps` just after startup and after screening. RSS includes resident mapped pages when the OS accounts for them in the process. It does not measure peak or total system memory. The first request can include Metal initialization and first access to mapped pages. Warm samples come from subsequent requests. Each sample includes the loopback connection, query parsing, screening, and receipt of the JSON response. Pass `--transforms` to measure the extra cost of returning hit poses.
 
@@ -103,7 +103,7 @@ Both the paired DUD-E plot and the residual plot come from the clean eight-targe
 ## Results index
 
 <!-- begin results index -->
-| Date | Report | Kind | Chip | metal-rocs commit | Headline |
+| Date | Report | Kind | Chip | moloverlay commit | Headline |
 | --- | --- | --- | --- | --- | --- |
 | 2026-11-25 | [2026-11-25-m4pro](results/2026-11-25-m4pro.md) | throughput | Apple M4 Pro | `ff2724a` | 328,716 overlays/s |
 | 2026-11-25 | [2026-11-25-m4pro-2](results/2026-11-25-m4pro-2.md) | throughput | Apple M4 Pro | `aeece3f` | 333,784 overlays/s |
@@ -132,8 +132,8 @@ Use an Apple Silicon Mac with [uv](https://docs.astral.sh/uv/) and an Xcode inst
 1. Clone the repository and run its tests.
 
 	```sh
-	git clone https://github.com/snaeppi/metal-rocs
-	cd metal-rocs
+	git clone https://github.com/snaeppi/moloverlay
+	cd moloverlay
 	uv run --locked pytest
 	```
 

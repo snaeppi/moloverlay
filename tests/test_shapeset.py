@@ -10,8 +10,8 @@ from rdkit.Chem import AllChem, rdMolTransforms, rdShapeAlign
 
 import oracle
 from conftest import embed, shape_only
-from metalrocs import ShapeSet, overlay, score, write_aligned_sdf
-from metalrocs._shapeset import BONDI_RADII
+from moloverlay import ShapeSet, overlay, score, write_aligned_sdf
+from moloverlay._shapeset import BONDI_RADII
 
 
 def _canonical_alignment(mol, conf_id: int, frame: np.ndarray) -> np.ndarray:
@@ -228,7 +228,7 @@ def test_from_arrays_rejects_invalid_inputs():
 def test_save_and_load_round_trip_and_validation(mols, tmp_path):
     for color, mmap in ((True, True), (False, False)):
         src = ShapeSet.from_rdkit(mols[:6], color=color)
-        path = tmp_path / f"db_{int(color)}.mrocs"
+        path = tmp_path / f"db_{int(color)}.shapes"
         src.save(path if mmap else str(path))
         loaded = ShapeSet.load(path, mmap=mmap)
 
@@ -255,9 +255,9 @@ def test_save_and_load_round_trip_and_validation(mols, tmp_path):
         np.testing.assert_array_equal(o_load.color_tanimoto, o_src.color_tanimoto)
 
     with pytest.raises(FileNotFoundError):
-        ShapeSet.load(tmp_path / "missing.mrocs")
+        ShapeSet.load(tmp_path / "missing.shapes")
 
-    corrupt = tmp_path / "corrupt.mrocs"
+    corrupt = tmp_path / "corrupt.shapes"
     corrupt.write_bytes(b"not a valid archive")
     with pytest.raises(ValueError, match="invalid ShapeSet magic"):
         ShapeSet.load(corrupt)
@@ -268,14 +268,14 @@ def test_save_and_load_round_trip_and_validation(mols, tmp_path):
         ShapeSet.load(npy_file)
 
     src = ShapeSet.from_rdkit(mols[:2])
-    base_path = tmp_path / "base.mrocs"
+    base_path = tmp_path / "base.shapes"
     src.save(base_path)
     base_bytes = base_path.read_bytes()
     _, _, atoms_offset, _ = struct.unpack_from("<IIQQ", base_bytes, 16)
     for bad_alpha in (-1.0, 1e-20, 1e20):
         broken = bytearray(base_bytes)
         struct.pack_into("<f", broken, atoms_offset + 12, bad_alpha)
-        bad_alpha_path = tmp_path / "bad_alpha.mrocs"
+        bad_alpha_path = tmp_path / "bad_alpha.shapes"
         bad_alpha_path.write_bytes(broken)
         with pytest.raises(ValueError, match="invalid atom alpha"):
             ShapeSet.load(bad_alpha_path)
@@ -284,11 +284,11 @@ def test_save_and_load_round_trip_and_validation(mols, tmp_path):
 @pytest.mark.parametrize("color", [False, True])
 def test_aligned_archive_and_read_only_mapping(mols, tmp_path, color):
     src = ShapeSet.from_rdkit(mols[:2], color=color)
-    path = tmp_path / "db.mrocs"
+    path = tmp_path / "db.shapes"
     src.save(path)
     data = path.read_bytes()
     assert len(data) % 16384 == 0
-    assert struct.unpack_from("<8sII", data) == (b"MROCSBIN", 1, 10)
+    assert struct.unpack_from("<8sII", data) == (b"MOLOVL01", 1, 10)
     sections = list(struct.iter_unpack("<IIQQ", data[16 : 16 + 10 * 24]))
     assert all(offset % 16384 == 0 for _, _, offset, _ in sections)
     _, _, atoms_offset, atoms_size = sections[0]
@@ -318,7 +318,7 @@ def test_aligned_archive_and_read_only_mapping(mols, tmp_path, color):
     ],
 )
 def test_aligned_archive_rejects_invalid_directory(mols, tmp_path, offset, fmt, value, error):
-    path = tmp_path / "db.mrocs"
+    path = tmp_path / "db.shapes"
     ShapeSet.from_rdkit(mols[:1]).save(path)
     data = bytearray(path.read_bytes())
     struct.pack_into(fmt, data, offset, value)
@@ -329,7 +329,7 @@ def test_aligned_archive_rejects_invalid_directory(mols, tmp_path, offset, fmt, 
 
 def test_aligned_archive_rejects_invalid_payload(mols, tmp_path):
     src = ShapeSet.from_rdkit(mols[:1])
-    path = tmp_path / "db.mrocs"
+    path = tmp_path / "db.shapes"
     src.save(path)
     data = path.read_bytes()
     path.write_bytes(data[:-1])
@@ -373,13 +373,13 @@ def test_molecule_names_follow_molecule_indices(mols, tmp_path):
         ShapeSet.concat([src, conflicting], reindex_molecules=False)
 
     for mmap in (True, False):
-        path = tmp_path / "named.mrocs"
+        path = tmp_path / "named.shapes"
         combined.save(path)
         restored = ShapeSet.load(path, mmap=mmap)
         assert restored.molecule_names == combined.molecule_names
         np.testing.assert_array_equal(restored.mol_index, combined.mol_index)
 
-    path = tmp_path / "named.mrocs"
+    path = tmp_path / "named.shapes"
     data = bytearray(path.read_bytes())
     struct.pack_into("<I", data, 16 + 10 * 24, 0x800000FF)
     path.write_bytes(data)
@@ -434,7 +434,7 @@ def test_from_arrays_snapshots_caller_buffers_and_validates_ranges(tmp_path):
     with pytest.raises(ValueError):
         s.offsets[1] = 2
 
-    archive_path = tmp_path / "snap.mrocs"
+    archive_path = tmp_path / "snap.shapes"
     s.save(archive_path)
     reloaded = ShapeSet.load(archive_path)
     assert reloaded.offsets.tolist() == [0, 1, 3]
@@ -452,7 +452,7 @@ def test_from_arrays_snapshots_caller_buffers_and_validates_ranges(tmp_path):
     )
     assert np.isfinite(tiny.frame).all()
     assert np.isfinite(tiny.self_overlap).all() and tiny.self_overlap[0] > 0.0
-    tiny_path = tmp_path / "tiny.mrocs"
+    tiny_path = tmp_path / "tiny.shapes"
     tiny.save(tiny_path)
     assert ShapeSet.load(tiny_path).self_overlap.tolist() == tiny.self_overlap.tolist()
 
@@ -746,7 +746,7 @@ def test_group_by_sdf_and_streaming(tmp_path):
     with pytest.raises(ValueError, match="concatenated grouped sources"):
         write_aligned_sdf(sep_out, eth_recs + am_recs, sep_concat, sep_scores)
 
-    joined_arc = tmp_path / "joined_ambiguous.mrocs"
+    joined_arc = tmp_path / "joined_ambiguous.shapes"
     sep_concat.save(joined_arc)
     joined_reloaded = ShapeSet.load(joined_arc)
     assert joined_reloaded._record_index is not None and joined_reloaded._record_index.tolist() == [-1, -1, -1]
@@ -759,8 +759,8 @@ def test_group_by_sdf_and_streaming(tmp_path):
             cp = Chem.Mol(rec_mol)
             cp.SetProp("_Name", rec_name)
             writer.write(cp, confId=0)
-    eth_arc = tmp_path / "ethanol.mrocs"
-    am_arc = tmp_path / "ethylamine_slice2.mrocs"
+    eth_arc = tmp_path / "ethanol.shapes"
+    am_arc = tmp_path / "ethylamine_slice2.shapes"
     eth_db.save(eth_arc)
     ShapeSet.from_sdf(am_three_sdf, group_by="_Name")[2].save(am_arc)
     disk_sep = ShapeSet.concat([ShapeSet.load(eth_arc), ShapeSet.load(am_arc)])
@@ -768,13 +768,13 @@ def test_group_by_sdf_and_streaming(tmp_path):
     with pytest.raises(ValueError, match="concatenated grouped sources"):
         write_aligned_sdf(sep_out, eth_recs + [am_mol], disk_sep, overlay(eth_db[:1], disk_sep))
 
-    nc_arc = tmp_path / "noncontig.mrocs"
+    nc_arc = tmp_path / "noncontig.shapes"
     noncontig.save(nc_arc)
     nc_loaded = ShapeSet.load(nc_arc)
     assert ShapeSet.concat([nc_loaded, nc_loaded[2]])._record_index.tolist() == [0, 1, 2, 2]
 
-    shard0_arc = tmp_path / "shard0.mrocs"
-    shard1_arc = tmp_path / "shard1.mrocs"
+    shard0_arc = tmp_path / "shard0.shapes"
+    shard1_arc = tmp_path / "shard1.shapes"
     noncontig[:1].save(shard0_arc)
     noncontig[1:].save(shard1_arc)
     disjoint_shards = ShapeSet.concat([ShapeSet.load(shard0_arc), ShapeSet.load(shard1_arc)], reindex_molecules=False)
@@ -808,25 +808,25 @@ def test_grouped_archive_compatibility_and_source_identity(tmp_path, monkeypatch
         write_aligned_sdf(tmp_path / "neg_list.sdf", src_mols, neg_idx_db, score(flat[:1], neg_idx_db))
     write_aligned_sdf(tmp_path / "neg_map.sdf", {-1: src_mols[0]}, neg_idx_db, score(flat[:1], neg_idx_db))
 
-    from metalrocs._shapeset_io import _HEADER, _SECTION, _SKIPPABLE
+    from moloverlay._shapeset_io import _HEADER, _SECTION, _SKIPPABLE
 
-    grouped_mrocs = tmp_path / "grouped.mrocs"
-    flat_mrocs = tmp_path / "flat.mrocs"
-    grouped.save(grouped_mrocs)
-    flat.save(flat_mrocs)
+    grouped_shapes = tmp_path / "grouped.shapes"
+    flat_shapes = tmp_path / "flat.shapes"
+    grouped.save(grouped_shapes)
+    flat.save(flat_shapes)
 
-    with grouped_mrocs.open("rb") as f:
+    with grouped_shapes.open("rb") as f:
         _, _, g_count = _HEADER.unpack(f.read(_HEADER.size))
         g_kinds = [_SECTION.unpack(f.read(_SECTION.size))[0] for _ in range(g_count)]
     assert 17 in g_kinds
     assert (_SKIPPABLE | 2) in g_kinds
-    with flat_mrocs.open("rb") as f:
+    with flat_shapes.open("rb") as f:
         _, _, f_count = _HEADER.unpack(f.read(_HEADER.size))
         f_kinds = [_SECTION.unpack(f.read(_SECTION.size))[0] for _ in range(f_count)]
     assert 17 not in f_kinds
     assert (_SKIPPABLE | 2) in f_kinds
 
-    mixed_reloaded = ShapeSet.concat([ShapeSet.load(grouped_mrocs), ShapeSet.load(flat_mrocs)[1]])
+    mixed_reloaded = ShapeSet.concat([ShapeSet.load(grouped_shapes), ShapeSet.load(flat_shapes)[1]])
     assert mixed_reloaded._record_index is not None and mixed_reloaded._record_index.tolist() == [0, 1, 2, 1]
     write_aligned_sdf(
         tmp_path / "mixed_reloaded.sdf",
@@ -836,7 +836,7 @@ def test_grouped_archive_compatibility_and_source_identity(tmp_path, monkeypatch
         indices=[2, 3],
     )
 
-    import metalrocs._rdkit_io as rdkit_io
+    import moloverlay._rdkit_io as rdkit_io
 
     repl_sdf = tmp_path / "replacement.sdf"
     with Chem.SDWriter(str(repl_sdf)) as writer:

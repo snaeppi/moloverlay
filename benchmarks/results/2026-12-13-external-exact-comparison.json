@@ -2,7 +2,7 @@
   "kind": "external-comparison",
   "date": "2026-12-13",
   "versions": {
-    "metal-rocs": "b9304f2",
+    "moloverlay": "b9304f2",
     "cdpkit": "1.3.0",
     "espsim": "0.0.1",
     "numpy": "2.5.5",

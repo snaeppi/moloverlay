@@ -15,8 +15,8 @@ from typing import BinaryIO, Literal
 
 import numpy as np
 
-from metalrocs import _core
-from metalrocs._overlay import (
+from moloverlay import _core
+from moloverlay._overlay import (
     Scores,
     _check_bool,
     _check_clash_weight,
@@ -33,10 +33,10 @@ from metalrocs._overlay import (
     _start_mode,
     _Starts,
 )
-from metalrocs._query import ShapeQuery
-from metalrocs._rdkit_io import _check_positive_int
-from metalrocs._shapeset import ShapeSet
-from metalrocs._shapeset_io import decode_names, encode_names
+from moloverlay._query import ShapeQuery
+from moloverlay._rdkit_io import _check_positive_int
+from moloverlay._shapeset import ShapeSet
+from moloverlay._shapeset_io import decode_names, encode_names
 
 _Fusion = Literal["max", "mean", "rrf"]
 _Database = ShapeSet | Iterable[str | PathLike[str]]
@@ -497,7 +497,7 @@ def _rank_rrf(
     gconf_cursor = 0
     entity_total = 0
 
-    with tempfile.TemporaryDirectory(prefix="metalrocs-rank-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="moloverlay-rank-") as tmp:
         tmp_dir = Path(tmp)
         spool = _QuerySpool(tmp_dir)
         try:

@@ -12,9 +12,9 @@ import numpy as np
 from rdkit import Chem
 from rdkit.Chem import AllChem
 
-import metalrocs
-from metalrocs import ShapeSet, electrostatic_score_rdkit, overlay, overlay_batch, score_batch
-from metalrocs._shapeset import BONDI_RADII
+import moloverlay
+from moloverlay import ShapeSet, electrostatic_score_rdkit, overlay, overlay_batch, score_batch
+from moloverlay._shapeset import BONDI_RADII
 
 HERE = Path(__file__).parent
 HARDNESS_EXACT = 2.7
@@ -240,7 +240,7 @@ def markdown(report: dict) -> str:
     lines = [
         f"# External exact Gaussian and ESP engine comparison, {report['date']}",
         "",
-        f"metal-rocs `{report['versions']['metal-rocs']}` compared against CDPKit `{cdpl['cdpkit_version']}` (`CDPL.Shape`) and `espsim` `{esp['espsim_version']}` on prepared NCI conformers.",
+        f"moloverlay `{report['versions']['moloverlay']}` compared against CDPKit `{cdpl['cdpkit_version']}` (`CDPL.Shape`) and `espsim` `{esp['espsim_version']}` on prepared NCI conformers.",
         "This report checks numerical agreement where model settings match and documents structural differences where they differ. Host timing numbers are omitted.",
         "",
         "## Exact Gaussian shape comparison (`gaussian=\"exact\"` vs `CDPL.Shape`)",
@@ -255,7 +255,7 @@ def markdown(report: dict) -> str:
         "",
         "## Electrostatic similarity comparison (`electrostatic_score_rdkit` vs `espsim`)",
         "",
-        "Both engines evaluate the same aligned poses (`metal-rocs` applies `transform` on the GPU inside `esp_score`).",
+        "Both engines evaluate the same aligned poses (`moloverlay` applies `transform` on the GPU inside `esp_score`).",
         "",
         "| Charge model | Pairs | Skipped | Max abs diff | Mean abs diff | Within 1e-5 | Spearman |",
         "| --- | --- | --- | --- | --- | --- | --- |",
@@ -271,7 +271,7 @@ def markdown(report: dict) -> str:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Compare metal-rocs exact Gaussian and ESP scoring with CDPKit and espsim.")
+    parser = argparse.ArgumentParser(description="Compare moloverlay exact Gaussian and ESP scoring with CDPKit and espsim.")
     parser.add_argument("--fixed-mols", type=int, default=200)
     parser.add_argument("--align-mols", type=int, default=50)
     parser.add_argument("--esp-mols", type=int, default=200)
@@ -298,14 +298,14 @@ def main() -> int:
         "kind": "external-comparison",
         "date": datetime.date.today().isoformat(),
         "versions": {
-            "metal-rocs": commit,
+            "moloverlay": commit,
             "cdpkit": cdpl["cdpkit_version"],
             "espsim": esp["espsim_version"],
             "numpy": np.__version__,
             "python": platform.python_version(),
         },
         "machine": {
-            "gpu": metalrocs.device_name(),
+            "gpu": moloverlay.device_name(),
             "macos": platform.mac_ver()[0],
         },
         "exact_gaussian_cdpl": cdpl,

@@ -1,10 +1,10 @@
 # Resident HTTP screening benchmark, Apple M4 Pro, 2026-12-19
 
-Mapped startup latency, resident memory (RSS), and cold/warm loopback `POST /screen` latency for `metalrocs serve` on `7ae5299` across 100k, 1M, and 5M conformers (Apple M4 Pro, 24 GiB unified memory, macOS 27.3, Python 3.13.12, load average at start `1.39, 1.74, 1.60`). [Raw JSON](2026-12-19-resident-http.json)
+Mapped startup latency, resident memory (RSS), and cold/warm loopback `POST /screen` latency for `moloverlay serve` on `7ae5299` across 100k, 1M, and 5M conformers (Apple M4 Pro, 24 GiB unified memory, macOS 27.3, Python 3.13.12, load average at start `1.39, 1.74, 1.60`). [Raw JSON](2026-12-19-resident-http.json)
 
 ## Inputs
 
-The query is the 22-heavy-atom NCI query (`conformers.load("queries")[1]`, SHA-256 `217902115de9...45d11ad`), matching the tiled GPU query in `benchmarks/run.py`. Each `.mrocs` library tiles the prepared 14,990-conformer NCI database (`16.5` heavy atoms and `6.5` color features on average) to exact conformer counts of 100,000, 1,000,000, and 5,000,000. Each size runs in a fresh `metalrocs serve --port 0` process with memory mapping enabled, returning `top_k=25` hits over loopback HTTP (`1` cold first request followed by `10` warm requests).
+The query is the 22-heavy-atom NCI query (`conformers.load("queries")[1]`, SHA-256 `217902115de9...45d11ad`), matching the tiled GPU query in `benchmarks/run.py`. Each `.shapes` library tiles the prepared 14,990-conformer NCI database (`16.5` heavy atoms and `6.5` color features on average) to exact conformer counts of 100,000, 1,000,000, and 5,000,000. Each size runs in a fresh `moloverlay serve --port 0` process with memory mapping enabled, returning `top_k=25` hits over loopback HTTP (`1` cold first request followed by `10` warm requests).
 
 ## Scaling results
 
@@ -24,6 +24,6 @@ All 33 requests returned 25 hits with zero errors.
 
 ```sh
 uv run --locked python benchmarks/serve.py query.sdf \
-	library-100k.mrocs library-1m.mrocs library-5m.mrocs \
+	library-100k.shapes library-1m.shapes library-5m.shapes \
 	--top-k 25 --repeats 10 --timeout 180 > benchmarks/results/2026-12-19-resident-http.json
 ```

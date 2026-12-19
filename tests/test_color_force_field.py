@@ -6,7 +6,7 @@ from rdkit.Chem import rdShapeAlign
 from rdkit.Geometry import Point3D
 
 from conftest import embed
-from metalrocs import ColorForceField, ShapeSet, overlay, score
+from moloverlay import ColorForceField, ShapeSet, overlay, score
 
 
 @pytest.mark.parametrize("mmap", [True, False])
@@ -19,7 +19,7 @@ def test_weighted_cross_type_color_survives_archive_and_selection(tmp_path, mmap
     fit = ShapeSet.from_arrays(
         xyz, [1.7], force_field=model, feature_coords=xyz, feature_types=[2], feature_radii=[1.8]
     )
-    path = tmp_path / "custom.mrocs"
+    path = tmp_path / "custom.shapes"
     ShapeSet.concat([query, fit]).save(path)
     loaded = ShapeSet.load(path, mmap=mmap)[[1, 0]]
 

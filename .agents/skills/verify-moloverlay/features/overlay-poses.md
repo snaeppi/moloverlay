@@ -13,7 +13,7 @@ For `ShapeQuery` construction/editing, receptor exclusions, `ColorForceField` pr
 
 ## How to get to it (user POV)
 
-- Import `score` or `score_batch` from `metalrocs` to evaluate existing poses.
+- Import `score` or `score_batch` from `moloverlay` to evaluate existing poses.
 - Import `overlay`, `overlay_batch`, or `overlay_shards` to search and rank poses, reduce with `scores.best_per_molecule(...)`, and apply matrices with `apply_transform`.
 
 ## Driving it with Python
@@ -21,12 +21,12 @@ For `ShapeQuery` construction/editing, receptor exclusions, `ColorForceField` pr
 Use the baseline query SDF and library archive. Check fixed-pose scores (with and without `scores_only=True`), fitted alignments, search starts, `overlay_shards`, extended `Scores`/`MoleculeScores` properties, and both copy and in-place `apply_transform`.
 
 ```bash
-record pose-python "$MR_PY" -c '
+record pose-python "$MO_PY" -c '
 import sys
 from pathlib import Path
 import numpy as np
 from rdkit import Chem
-from metalrocs import (
+from moloverlay import (
     ShapeSet,
     apply_transform,
     overlay,
@@ -38,7 +38,7 @@ from metalrocs import (
 
 work, evidence = map(Path, sys.argv[1:])
 query = ShapeSet.from_sdf(work / "query.sdf")
-library = ShapeSet.load(work / "library.mrocs", mmap=True)
+library = ShapeSet.load(work / "library.shapes", mmap=True)
 fixed = score(query, library, scores_only=True)
 fixed_self = score(query, query)
 assert fixed.transform is None
@@ -84,7 +84,7 @@ for batch in (score_batch, overlay_batch):
     assert scores.shape_tanimoto.shape == (3, 3)
     np.testing.assert_allclose(scores.shape_tanimoto.diagonal(), 1.0, atol=1e-4)
 
-shards = list(overlay_shards(query, [work / "library.mrocs", work / "library.mrocs"], opt_param=0.5, color_gradient=True))
+shards = list(overlay_shards(query, [work / "library.shapes", work / "library.shapes"], opt_param=0.5, color_gradient=True))
 assert len(shards) == 2 and all(len(s) == 3 for s, _ in shards)
 for _, shard_scores in shards:
     np.testing.assert_allclose(shard_scores.shape_tanimoto[0], fitted_cg.shape_tanimoto, atol=1e-5)
@@ -107,8 +107,8 @@ for mode in ("atoms", "features", "rings"):
     np.testing.assert_allclose(overlay(two_site, frag, starts=mode, scores_only=True).shape_tanimoto[0], 0.5, atol=1e-5)
 
 print(f"pose-python ok: fixed={fixed.shape_tanimoto[row]:.6f} fitted={fitted.shape_tanimoto[row]:.6f} cg_sym={cg_sym.color_tanimoto[0]:.6f}")
-' "$MR_WORK" "$MR_EVIDENCE"
-cat "$MR_EVIDENCE/pose-python.stdout"
+' "$MO_WORK" "$MO_EVIDENCE"
+cat "$MO_EVIDENCE/pose-python.stdout"
 ```
 
 The fit must move `matched-diol` to shape and color Tanimoto near `1`, match the query within `0.001 Å` via both copy and in-place transforms, recover exact rigid transforms under zero-iteration `initial_poses`, and find fragment overlap under `starts="atoms"`.
@@ -118,5 +118,5 @@ The fit must move `matched-diol` to shape and color Tanimoto near `1`, match the
 - Both `score` and `overlay` require `len(query) == 1` (or a `ShapeQuery`); use `score_batch` and `overlay_batch` for multi-conformer queries.
 - `color_gradient=True` requires a `bool` and is inactive at the default `opt_param=1.0`; pass `opt_param < 1.0` for joint shape and color gradient ascent.
 - `scores_only=True` omits `transform`; leave it `False` when applying matrices or calling `write_aligned_sdf`.
-- `overlay_shards` always yields `(Q, N_shard)` batch shapes, does not accept `initial_poses`, and requires `mmap=False` for legacy `.npz` archives.
+- `overlay_shards` always yields `(Q, N_shard)` batch shapes and does not accept `initial_poses`.
 - `initial_poses` requires `starts="inertial"` and proper rigid transforms (`det(R) = +1`), `best_per_molecule(..., w_shape, w_color)` applies weights only when `by="combo"`, and `apply_transform(..., copy=False)` mutates the RDKit molecule in place.

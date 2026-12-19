@@ -13,7 +13,7 @@
     ]
   },
   "versions": {
-    "metal-rocs": "aeece3f",
+    "moloverlay": "aeece3f",
     "rdkit": "2026.09.2",
     "numpy": "2.5.5",
     "python": "3.13.12"
@@ -33,7 +33,7 @@
     "degenerate_share": 0.10707138092061375
   },
   "throughput": {
-    "metal-rocs": {
+    "moloverlay": {
       "runs": [
         {
           "pairs": 44970,
@@ -141,7 +141,7 @@
         "max": 27536.93605191534
       }
     },
-    "metal-rocs_tiled": {
+    "moloverlay_tiled": {
       "conformers": 1004330,
       "runs": [
         {
@@ -261,7 +261,7 @@
     "atom_pair_terms_per_s": 27670720276.42716
   },
   "errors": {
-    "metal-rocs_bad_scores": [
+    "moloverlay_bad_scores": [
       0,
       0,
       0,
@@ -275,7 +275,7 @@
       0,
       0
     ],
-    "metal-rocs_runs_differing_from_first": 0,
+    "moloverlay_runs_differing_from_first": 0,
     "rdkit_runs_differing_from_first": 0,
     "rdkit_single_differing_from_pool": 0
   },

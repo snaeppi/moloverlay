@@ -60,9 +60,9 @@ In a 180-shard soak that discarded each result, process RSS reached 341 MiB befo
 Install the baseline and this revision into distinct target directories, using the same Python and dependencies. Run these commands from the tuned checkout.
 
 ```sh
-uv pip install --target /tmp/metal-rocs-baseline --no-deps /path/to/ce66d32/checkout
-uv pip install --target /tmp/metal-rocs-final --no-deps .
-uv run python benchmarks/track_d.py /tmp/metal-rocs-baseline /tmp/metal-rocs-final --cases batch scores-only joint mmap load fixed --rounds 7
+uv pip install --target /tmp/moloverlay-baseline --no-deps /path/to/ce66d32/checkout
+uv pip install --target /tmp/moloverlay-final --no-deps .
+uv run python benchmarks/track_d.py /tmp/moloverlay-baseline /tmp/moloverlay-final --cases batch scores-only joint mmap load fixed --rounds 7
 uv run python benchmarks/track_d_shards.py
 uv run python benchmarks/run.py
 uv run python benchmarks/enrichment.py --no-write

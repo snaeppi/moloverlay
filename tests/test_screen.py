@@ -7,9 +7,9 @@ import weakref
 import numpy as np
 import pytest
 
-from metalrocs import ColorForceField, ShapeQuery, ShapeSet, all_vs_all, knn, overlay, overlay_batch, screen
-from metalrocs import _core
-from metalrocs import _screen
+from moloverlay import ColorForceField, ShapeQuery, ShapeSet, all_vs_all, knn, overlay, overlay_batch, screen
+from moloverlay import _core
+from moloverlay import _screen
 
 
 MATRIX = np.array([
@@ -81,21 +81,21 @@ def test_rrf_uses_global_molecule_ranks(cpu_scores):
 def test_streamed_shards_with_equal_molecule_ids(cpu_scores, monkeypatch, tmp_path):
     queries, _ = cpu_scores
     shards = {
-        tmp_path / "first.mrocs": shapes([0, 1], [10, 10]),
-        tmp_path / "second.mrocs": shapes([2, 3], [10, 10]),
+        tmp_path / "first.shapes": shapes([0, 1], [10, 10]),
+        tmp_path / "second.shapes": shapes([2, 3], [10, 10]),
     }
     for path, shard in shards.items():
         shard.save(path)
     monkeypatch.setattr(ShapeSet, "_load_file", lambda file, *, mmap: shards[Path(file.name)])
     hits = screen(queries, iter(shards), top_k=10)
     assert [(hit.shard_index, hit.shard_path, hit.conf_index, hit.mol_index) for hit in hits] == [
-        (1, tmp_path / "second.mrocs", 1, 10), (0, tmp_path / "first.mrocs", 0, 10),
+        (1, tmp_path / "second.shapes", 1, 10), (0, tmp_path / "first.shapes", 0, 10),
     ]
 
 
 def test_replaced_shard_cannot_supply_a_pose(cpu_scores, monkeypatch, tmp_path):
     queries, library = cpu_scores
-    path = tmp_path / "library.mrocs"
+    path = tmp_path / "library.shapes"
     library.save(path)
     monkeypatch.setattr(ShapeSet, "_load_file", lambda file, *, mmap: library)
 
@@ -110,7 +110,7 @@ def test_replaced_shard_cannot_supply_a_pose(cpu_scores, monkeypatch, tmp_path):
 def test_mapped_archive_arrays_survive_atomic_replacement(monkeypatch, tmp_path):
     monkeypatch.setattr(_core, "Shapes", lambda *args, **kwargs: None)
     library = shapes([0, 1])
-    path = tmp_path / "library.mrocs"
+    path = tmp_path / "library.shapes"
     library.save(path)
     loaded = ShapeSet.load(path, mmap=True)
     shapes([2]).save(path)
@@ -139,7 +139,7 @@ def test_metal_ranges_and_mapped_hits_match_resident_overlay(mols, tmp_path, gau
     database = ShapeSet.from_rdkit(mols[:3], gaussian=gaussian, force_field=force_field)
     queries = database[[2, 4]]
     oracle = overlay_batch(queries, database, opt_param=0.5)
-    path = tmp_path / "library.mrocs"
+    path = tmp_path / "library.shapes"
     database.save(path)
     mapped = ShapeSet.load(path, mmap=True)
     np.testing.assert_allclose(overlay_batch(queries, mapped, opt_param=0.5).combo, oracle.combo)
@@ -164,7 +164,7 @@ def test_metal_ranges_and_mapped_hits_match_resident_overlay(mols, tmp_path, gau
 def test_screen_rejects_mismatched_force_fields(mols, tmp_path):
     queries = ShapeSet.from_rdkit(mols[:1], force_field=ColorForceField.mills_dean())
     database = ShapeSet.from_rdkit(mols[:1])
-    path = tmp_path / "library.mrocs"
+    path = tmp_path / "library.shapes"
     database.save(path)
     for source in (database, [path]):
         with pytest.raises(ValueError, match="force fields must match"):
@@ -176,7 +176,7 @@ def test_screen_supports_shape_query_starts_iterations_and_clash_overlap(tmp_pat
     query_shape = ShapeSet.from_arrays(xyz, [1.5, 1.5], feature_coords=xyz, feature_types=[3, 3])
     query = ShapeQuery(query_shape).with_exclusions([[-8.4, 0.0, 0.0]], [1.5], weights=[1.4])
     fragment = ShapeSet.from_arrays([[2.0, 2.0, 2.0]], [1.5])
-    frag_path = tmp_path / "frag.mrocs"
+    frag_path = tmp_path / "frag.shapes"
     fragment.save(frag_path)
 
     for target in (fragment, [frag_path]):
@@ -443,8 +443,8 @@ def test_fast_exact_rrf_matches_reference_oracle(monkeypatch, tmp_path):
     mols1 = np.array([10, 10, 20, 20], dtype=np.int32)
 
     shards = {
-        tmp_path / "s0.mrocs": _matrix_fixture(m0, mols0, clash=c0),
-        tmp_path / "s1.mrocs": _matrix_fixture(m1, mols1, clash=c1),
+        tmp_path / "s0.shapes": _matrix_fixture(m0, mols0, clash=c0),
+        tmp_path / "s1.shapes": _matrix_fixture(m1, mols1, clash=c1),
     }
     for path, db in shards.items():
         db.save(path)
@@ -549,8 +549,8 @@ def test_rrf_handles_split_chunks_non_monotonic_mols_and_record_index(monkeypatc
     rec1 = np.array([200, 201, 202, 203, 204], dtype=np.int64)
 
     shards = {
-        tmp_path / "s0.mrocs": _matrix_fixture(m0, mols0, record_index=rec0),
-        tmp_path / "s1.mrocs": _matrix_fixture(m1, mols1, record_index=rec1),
+        tmp_path / "s0.shapes": _matrix_fixture(m0, mols0, record_index=rec0),
+        tmp_path / "s1.shapes": _matrix_fixture(m1, mols1, record_index=rec1),
     }
     for path, db in shards.items():
         db.save(path)
@@ -615,8 +615,8 @@ def test_external_rrf_matches_in_memory_and_reference(monkeypatch, tmp_path):
     rec1 = np.array([200, 201, 202, 203, 204], dtype=np.int64)
 
     shards = {
-        tmp_path / "ext_s0.mrocs": _matrix_fixture(m0, mols0, clash=c0, record_index=rec0),
-        tmp_path / "ext_s1.mrocs": _matrix_fixture(m1, mols1, clash=c1, record_index=rec1),
+        tmp_path / "ext_s0.shapes": _matrix_fixture(m0, mols0, clash=c0, record_index=rec0),
+        tmp_path / "ext_s1.shapes": _matrix_fixture(m1, mols1, clash=c1, record_index=rec1),
     }
     for path, db in shards.items():
         db.save(path)
@@ -664,8 +664,8 @@ def test_external_rrf_matches_in_memory_and_reference(monkeypatch, tmp_path):
 
 
 def test_rrf_materialize_streams_names_per_shard_and_promotes_large_ids(monkeypatch, tmp_path):
-    from metalrocs._cli import _hit_record_index
-    from metalrocs._shapeset_io import encode_names
+    from moloverlay._cli import _hit_record_index
+    from moloverlay._shapeset_io import encode_names
 
     local_idx = np.array([0, 5, 10], dtype=np.int32)
     large = _screen._global_ids(2**31 - 2, local_idx)
@@ -699,7 +699,7 @@ def test_rrf_materialize_streams_names_per_shard_and_promotes_large_ids(monkeypa
             enc = encode_names(names_map).tobytes()
             off = names_buf.tell()
             names_buf.write(enc)
-            shard_infos.append(_screen._RrfShard(s, Path(f"s{s}.mrocs"), None, gconf_pos, n_mols, off, len(enc)))
+            shard_infos.append(_screen._RrfShard(s, Path(f"s{s}.shapes"), None, gconf_pos, n_mols, off, len(enc)))
             gconf_pos += n_mols
 
         meta_buf.flush()

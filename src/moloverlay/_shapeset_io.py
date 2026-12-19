@@ -13,10 +13,10 @@ from typing import BinaryIO, Literal
 
 import numpy as np
 
-from metalrocs import _core
-from metalrocs._color import MAX_FEATURE_TYPE, ColorForceField, _alphas
+from moloverlay import _core
+from moloverlay._color import MAX_FEATURE_TYPE, ColorForceField, _alphas
 
-_MAGIC = b"MROCSBIN"
+_MAGIC = b"MOLOVL01"
 _VERSION = 1
 _PAGE = 16 * 1024
 _HEADER = struct.Struct("<8sII")
@@ -62,7 +62,7 @@ def save_archive(
     tmp_path: Path | None = None
     try:
         with tempfile.NamedTemporaryFile(
-            dir=path.parent, prefix=".metalrocs-", suffix=".tmp", delete=False
+            dir=path.parent, prefix=".moloverlay-", suffix=".tmp", delete=False
         ) as f:
             tmp_path = Path(f.name)
             _write_binary(f, arrays, extra_sections=extra_sections)

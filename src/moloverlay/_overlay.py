@@ -8,9 +8,9 @@ from typing import Literal, TypeVar, get_args
 
 import numpy as np
 
-from metalrocs import _core
-from metalrocs._query import ShapeQuery
-from metalrocs._shapeset import ShapeSet, _as_float64_array
+from moloverlay import _core
+from moloverlay._query import ShapeQuery
+from moloverlay._shapeset import ShapeSet, _as_float64_array
 
 _RankingMetric = Literal[
     "combo", "shape", "color",

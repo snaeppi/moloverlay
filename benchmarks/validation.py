@@ -19,8 +19,8 @@ from rdkit import Chem, RDLogger
 from rdkit.Chem import AllChem
 from rdkit.ML.Scoring import Scoring
 
-import metalrocs
-from metalrocs import (
+import moloverlay
+from moloverlay import (
     ColorForceField,
     ShapeQuery,
     ShapeSet,
@@ -28,7 +28,7 @@ from metalrocs import (
     overlay,
     overlay_batch,
 )
-from metalrocs._shapeset import BONDI_RADII
+from moloverlay._shapeset import BONDI_RADII
 
 RDLogger.DisableLog("rdApp.*")
 
@@ -788,13 +788,13 @@ def _package_report(dataset: str, study: str, methods: list[str], rows: list[dic
         "rrf_k": RRF_K,
         "methods": methods,
         "versions": {
-            "metal-rocs": commit,
+            "moloverlay": commit,
             "rdkit": rdkit.__version__,
             "numpy": np.__version__,
             "python": platform.python_version(),
         },
         "machine": {
-            "gpu": metalrocs.device_name(),
+            "gpu": moloverlay.device_name(),
             "macos": platform.mac_ver()[0],
         },
         "targets": rows,
@@ -816,7 +816,7 @@ def markdown(report: dict) -> str:
     lines = [
         f"# {dataset} virtual screening validation and ablations, {report['date']}",
         "",
-        f"metal-rocs `{report['versions']['metal-rocs']}` with RDKit {report['versions']['rdkit']} on {len(targets)} {dataset} targets.",
+        f"moloverlay `{report['versions']['moloverlay']}` with RDKit {report['versions']['rdkit']} on {len(targets)} {dataset} targets.",
         f"Each target embeds all molecules with zero subsampling ({report['confs_per_mol']} ETKDGv3 conformers/mol, seed `0x{report['seed']:X}`).{subset_note}",
         "This report evaluates deterministic virtual screening enrichment only. Host throughput timings are omitted.",
         "",

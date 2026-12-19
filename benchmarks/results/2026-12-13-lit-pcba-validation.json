@@ -29,7 +29,7 @@
     "esp_rescore"
   ],
   "versions": {
-    "metal-rocs": "b9304f2-dirty",
+    "moloverlay": "b9304f2-dirty",
     "rdkit": "2026.09.2",
     "numpy": "2.5.5",
     "python": "3.13.12"

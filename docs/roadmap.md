@@ -1,14 +1,14 @@
-# metal-rocs roadmap
+# moloverlay roadmap
 
-metal-rocs aims to be a full-featured, open-source alternative to OpenEye FastROCS on Apple Silicon.
+moloverlay aims to be a full-featured, open-source alternative to OpenEye FastROCS on Apple Silicon.
 
 Work is organized into five tracks and executed in stages separated by whether work requires an idle GPU. Hardware micro-optimization, regression checks, and published performance plots need an idle machine and repeatable thermals, so they are decoupled from feature, integration, scientific validation, tooling, and packaging work. New kernels and kernel refactors can land at baseline performance with oracle parity tests while the GPU is busy, then be A/B timed and tuned later on a quiet machine.
 
 | Track | Focus | Needs quiet GPU? | Main dependencies |
 | --- | --- | --- | --- |
-| [Track A](#track-a-data-format-metadata-and-scoring-metrics) | 16 KB-aligned `.mrocs` + `mmap`, molecule metadata, Tversky & `ScaledColor` | No | Complete; provides schema fields for Track B and Track C `mmap` |
+| [Track A](#track-a-data-format-metadata-and-scoring-metrics) | 16 KB-aligned `.shapes` + `mmap`, molecule metadata, Tversky & `ScaledColor` | No | Complete; provides schema fields for Track B and Track C `mmap` |
 | [Track B](#track-b-search-algorithms-and-scientific-features) | `ShapeQuery`, color force fields, exclusion volumes, subshape, custom starts, electrostatics | No (baseline perf) | Complete (including GPU electrostatic transforms and opt-in color-gradient climb in Stage 2) |
-| [Track C](#track-c-large-scale-screening-cli-and-fastrocs-server) | Chunked `top_k`, `all_vs_all`, sharded `mmap`, CLI, persistent HTTP server | No | Complete |
+| [Track C](#track-c-large-scale-screening-cli-and-http-server) | Chunked `top_k`, `all_vs_all`, sharded `mmap`, CLI, persistent HTTP server | No | Complete |
 | [Track D](#track-d-kernel-optimization-and-precision-modes) | Idle-GPU baselines, float32 kernel tuning, function constants, precision decisions, async streaming | **Yes** (timing & tuning) | Complete on M4 Pro; Stage 5 covers M1–M3 and Max/Ultra |
 | [Track E](#track-e-documentation-benchmarks-visuals-and-distribution) | `benchmarks/README.md`, plots, user docs, validation studies, PyPI/conda-forge, CPU CI | Mixed (**Yes** for final timing runs & perf plots; No for validation & packaging) | Advances continuously alongside other tracks |
 
@@ -27,10 +27,10 @@ Work is organized into five tracks and executed in stages separated by whether w
 *Complete.* Track B (`PR #22`) and Track C (`PR #21`) landed in parallel, so unifying them first makes the Python, CLI, and server surfaces coherent before scientific validation and PyPI publication.
 
 - [x] Wire `ShapeQuery`, `starts`, `clash_weight`, `max_preiters`, `max_postiters`, and `clash_overlap` into `screen`, `ScreenHit`, and `_core.Shapes._submit_overlay_range`.
-- [x] Expose Track B options in `metalrocs` (`prepare` `--force-field`, `--gaussian`, `--group-by`; `screen` `.sq` query loading, automatic matching of database `force_field`/`gaussian` for SDF/CXSMILES queries, `--starts`, `--clash-weight`, `--w-shape`/`--w-color`, `--rrf-k`, iteration limits) and `serve` (multi-shard libraries, Track B query parameters, threaded HTTP handling with a GPU lock so `/health` does not block).
-- [x] Add multi-conformer SDF grouping (`group_by="_Name"` or an SD property) in `ShapeSet.from_sdf`, `ShapeSet.iter_sdf`, and `metalrocs prepare` so `from_sdf` and single-archive `prepare` keep all matching records under one `mol_index` while streaming `iter_sdf` and `prepare --shard-size` coalesce consecutive matching records under one `mol_index` within the same shard and reject nonconsecutive repeated keys.
+- [x] Expose Track B options in `moloverlay` (`prepare` `--force-field`, `--gaussian`, `--group-by`; `screen` `.sq` query loading, automatic matching of database `force_field`/`gaussian` for SDF/CXSMILES queries, `--starts`, `--clash-weight`, `--w-shape`/`--w-color`, `--rrf-k`, iteration limits) and `serve` (multi-shard libraries, Track B query parameters, threaded HTTP handling with a GPU lock so `/health` does not block).
+- [x] Add multi-conformer SDF grouping (`group_by="_Name"` or an SD property) in `ShapeSet.from_sdf`, `ShapeSet.iter_sdf`, and `moloverlay prepare` so `from_sdf` and single-archive `prepare` keep all matching records under one `mol_index` while streaming `iter_sdf` and `prepare --shard-size` coalesce consecutive matching records under one `mol_index` within the same shard and reject nonconsecutive repeated keys.
 - [x] Add RDKit-boundary workflow helpers: `ShapeQuery.with_receptor`, an RDKit partial-charge wrapper for `electrostatic_score`, and public `ColorForceField` JSON serialization.
-- [x] Remove large-library CPU/dispatch bottlenecks: lift the 65,536-pair `_PAIR_BUDGET` clamp in `screen`, use `np.argpartition` in `_rank_scores`, `_rank_rrf`, and `knn`, double-buffer `all_vs_all`, replace the linear `--source` scan on aligned-SDF export by looking up the selected hits in an embedded per-conformer byte-offset index and sorting those hits by source offset in `O(K log K)` (`1` seek per hit up to 64 KiB, `2` seeks when stream-verifying larger spans) for indexed binary `.mrocs` archives backed by regular uncompressed inputs (falling back to scanning span-less archives, `.npz`, compressed streams, or FIFOs), and accelerate exact RRF with spooled binary merges instead of per-row Python/SQLite inserts.
+- [x] Remove large-library CPU/dispatch bottlenecks: lift the 65,536-pair `_PAIR_BUDGET` clamp in `screen`, use `np.argpartition` in `_rank_scores`, `_rank_rrf`, and `knn`, double-buffer `all_vs_all`, replace the linear `--source` scan on aligned-SDF export by looking up the selected hits in an embedded per-conformer byte-offset index and sorting those hits by source offset in `O(K log K)` (`1` seek per hit up to 64 KiB, `2` seeks when stream-verifying larger spans) for indexed binary `.shapes` archives backed by regular uncompressed inputs (falling back to scanning span-less archives, compressed streams, or FIFOs), and accelerate exact RRF with spooled binary merges instead of per-row Python/SQLite inserts.
 
 ### Stage 2: Scientific validation, kernel prototypes, and benchmark tooling
 
@@ -92,7 +92,7 @@ Items 1 to 7 are the pre-track milestones complete on `main` (`PR #1` to `PR #9`
 
 Extend the `ShapeSet` storage format and scoring surface so large persisted databases are self-contained, zero-copy capable on Apple Silicon, and ready for richer color models.
 
-- [x] **Versioned, 16 KB-aligned `.mrocs` files.** Save aligned arrays, load read-only mapped host views, and read legacy `.npz` archives. The directory implements sections `11`, `12`, and `14` through `18` (plus skippable sections `0x80000001`, `0x80000010`, `0x80000011`, and `0x80000013`), reserving section `13` for atom radii. [ShapeSet file format](design.md#shapeset-file-format)
+- [x] **Versioned, 16 KB-aligned `.shapes` files.** Save aligned arrays and load read-only mapped host views. The directory implements required sections `1` through `10`, optional sections `11` through `17`, and skippable sections `0x80000001` through `0x80000004`. [ShapeSet file format](design.md#shapeset-file-format)
 - [x] **Molecule metadata in `ShapeSet`.** Save optional names and identifiers in `molecule_names`, keyed by `mol_index`, and retain them when selecting or reindexing conformers.
 - [x] **Extended metrics and SDF export.** Expose `color_overlap`, the shape, color, and combo variants of RefTversky and FitTversky, ScaledColor, and weighted Tanimoto combos on both score result types. Export aligned conformers and score properties with `write_aligned_sdf`.
 
@@ -112,18 +112,18 @@ Expand from RDKit `rdShapeAlign` parity to a full ROCS feature set. Implement ea
 
 [Track B recipes](cookbook.md#refine-a-pose-or-align-a-fragment) · [Scoring and search design](design.md#scoring-model)
 
-## Track C: Large-scale screening, CLI, and FastROCS server
+## Track C: Large-scale screening, CLI, and HTTP server
 
-Turn `metal-rocs` into a practical end-to-end virtual screening engine that takes advantage of Apple Silicon unified memory (36 to 512 GB).
+Turn `moloverlay` into a practical end-to-end virtual screening engine that takes advantage of Apple Silicon unified memory (36 to 512 GB).
 
 - [x] **Chunked top-K screening and multi-query fusion.** `screen` ranks a resident or sharded library using bounded score blocks and keeps up to K hits between blocks. It supports max, mean, and exact reciprocal rank fusion.
 - [x] **All-vs-all and k-NN 3D similarity.** `all_vs_all` streams directed conformer similarity blocks, and `knn` streams the best neighbors per conformer. Both omit transforms.
 - [x] **Zero-copy `mmap` and sharded out-of-core libraries.** Bind the aligned atom, feature, and offset sections as Metal buffers when supported. Sharded screening overlaps submission and result collection using the same pipeline as `overlay_shards`.
-- [x] **CLI (`metalrocs`).** `prepare` converts 3D SDF and CXSMILES inputs into archives. `screen` writes CSV or Parquet score tables and aligned SDF hits.
-- [x] **HTTP server (`metalrocs serve`).** Serve one resident library in memory or multiple shards on disk for local or LAN queries. Desktop viewer macros (`scripts/metalrocs_viewer.py` for PyMOL and ChimeraX), the Jupyter notebook recipe, and 100k–5M conformer latency measurements are complete. [Screening guide](screening.md) · [Resident HTTP report](../benchmarks/results/2026-12-19-resident-http.md)
-- [x] **Track B integration in `screen`, CLI, and `serve` (Stage 1).** `screen` and `_submit_overlay_range` support `ShapeQuery`, `starts`, `clash_weight`, `max_preiters`, `max_postiters`, and `clash_overlap`; `metalrocs` supports `--force-field`, `--gaussian`, `.sq` queries, auto-matched query preparation, and Track B search flags; `metalrocs serve` supports multi-shard serving, Track B query parameters, and non-blocking `/health` (`ThreadingHTTPServer` with a GPU lock).
-- [x] **Multi-conformer SDF grouping (Stage 1).** `ShapeSet.from_sdf`, `ShapeSet.iter_sdf`, and `metalrocs prepare` support `group_by` (`_Name` or an SD property): full loads keep all matching records under one `mol_index`, while streaming `iter_sdf` and `prepare --shard-size` coalesce consecutive matching records under one `mol_index` within the same shard and reject nonconsecutive repeated keys.
-- [x] **Large-library screening and export scalability (Stage 1).** `screen` lifts the 65,536-pair clamp via `_DEFAULT_CHUNK_SIZE`, `_rank_scores`, `_rank_rrf`, and `knn` use `np.argpartition`, `all_vs_all` shares double-buffered GPU submission, exact RRF uses spooled binary merges instead of SQLite inserts, and `--source` aligned-SDF export looks up selected hits in an embedded per-conformer byte-offset index and sorts those hits by source offset in `O(K log K)` (`1` seek per hit up to 64 KiB, `2` seeks when stream-verifying larger spans) for indexed binary `.mrocs` archives backed by regular uncompressed inputs.
+- [x] **CLI (`moloverlay`).** `prepare` converts 3D SDF and CXSMILES inputs into archives. `screen` writes CSV or Parquet score tables and aligned SDF hits.
+- [x] **HTTP server (`moloverlay serve`).** Serve one resident library in memory or multiple shards on disk for local or LAN queries. Desktop viewer macros (`scripts/moloverlay_viewer.py` for PyMOL and ChimeraX), the Jupyter notebook recipe, and 100k–5M conformer latency measurements are complete. [Screening guide](screening.md) · [Resident HTTP report](../benchmarks/results/2026-12-19-resident-http.md)
+- [x] **Track B integration in `screen`, CLI, and `serve` (Stage 1).** `screen` and `_submit_overlay_range` support `ShapeQuery`, `starts`, `clash_weight`, `max_preiters`, `max_postiters`, and `clash_overlap`; `moloverlay` supports `--force-field`, `--gaussian`, `.sq` queries, auto-matched query preparation, and Track B search flags; `moloverlay serve` supports multi-shard serving, Track B query parameters, and non-blocking `/health` (`ThreadingHTTPServer` with a GPU lock).
+- [x] **Multi-conformer SDF grouping (Stage 1).** `ShapeSet.from_sdf`, `ShapeSet.iter_sdf`, and `moloverlay prepare` support `group_by` (`_Name` or an SD property): full loads keep all matching records under one `mol_index`, while streaming `iter_sdf` and `prepare --shard-size` coalesce consecutive matching records under one `mol_index` within the same shard and reject nonconsecutive repeated keys.
+- [x] **Large-library screening and export scalability (Stage 1).** `screen` lifts the 65,536-pair clamp via `_DEFAULT_CHUNK_SIZE`, `_rank_scores`, `_rank_rrf`, and `knn` use `np.argpartition`, `all_vs_all` shares double-buffered GPU submission, exact RRF uses spooled binary merges instead of SQLite inserts, and `--source` aligned-SDF export looks up selected hits in an embedded per-conformer byte-offset index and sorts those hits by source offset in `O(K log K)` (`1` seek per hit up to 64 KiB, `2` seeks when stream-verifying larger spans) for indexed binary `.shapes` archives backed by regular uncompressed inputs.
 
 ## Track D: Kernel optimization and precision modes
 
@@ -149,7 +149,7 @@ Run timing comparisons and tuning on an idle GPU with repeatable thermals (Stage
 
 ## Track E: Documentation, benchmarks, visuals, and distribution
 
-Make `metal-rocs` easy to understand, verify, reproduce, and install.
+Make `moloverlay` easy to understand, verify, reproduce, and install.
 
 - [x] **Benchmark guide and results index.** The [guide](../benchmarks/README.md) covers the scripts, measurement methodology, commit and chip provenance, and how to contribute results from another Apple Silicon Mac.
 - [x] **Reproducible benchmark figures.** The [figure generator](../benchmarks/plot.py) uses JSON reports to render throughput, DUD-E enrichment and residuals, GPU size scaling and evaluation cost, progression by commit and chip, resident HTTP scaling, Track B mode throughput, LIT-PCBA enrichment, and DUD-E/LIT-PCBA ablations in light and dark SVG or PNG.
@@ -178,7 +178,7 @@ Make `metal-rocs` easy to understand, verify, reproduce, and install.
 
 ## Scope boundaries
 
-- **No conformer generation.** Porting RDKit `ETKDGv3` and force-field minimization is an order of magnitude larger than `metal-rocs` and would turn a focused FastROCS engine into a general cheminformatics library. Conformer generation stays offline (RDKit, OMEGA, or external tools) and feeds `metal-rocs` via `ShapeSet.save` and `ShapeSet.load`.
+- **No conformer generation.** Porting RDKit `ETKDGv3` and force-field minimization is an order of magnitude larger than `moloverlay` and would turn a focused 3D shape-overlay engine into a general cheminformatics library. Conformer generation stays offline (RDKit, OMEGA, or external tools) and feeds `moloverlay` via `ShapeSet.save` and `ShapeSet.load`.
 - **RDKit stays at the Python boundary.** The C++ extension (`_core.mm`) never links `libRDKit*.dylib`, keeping wheels portable across RDKit versions and Python environments.
 - **Minimal core dependencies.** Core installation requires only `numpy`. RDKit and Parquet (`pyarrow`) stay optional extras; plotting and notebook 3D visualization stay outside core package dependencies.
 - **No M5/M6 tensor-core rewrite for Gaussian overlay.** Metal 4 Neural Accelerators target dense matrix multiplication tiles, which fit `K = 3` nonlinear `exp(-gamma * d^2)` pair loops with a 4.5 Å cutoff and sequential line searches poorly. Future Apple Silicon gains come from regular `float32` SIMD ALU throughput and occupancy.

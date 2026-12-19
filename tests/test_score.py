@@ -4,7 +4,7 @@ from rdkit.Chem import rdShapeAlign
 
 import oracle
 from conftest import embed
-from metalrocs import ShapeSet, overlay, overlay_batch, score, score_batch
+from moloverlay import ShapeSet, overlay, overlay_batch, score, score_batch
 
 
 def test_score_matches_oracle_and_score_mol(mols):
@@ -44,7 +44,7 @@ def test_color_is_zero_without_a_shared_feature_type():
 def test_exact_gaussian_scores_outside_pubchem_cutoff(tmp_path):
     query = ShapeSet.from_arrays([[0, 0, 0]], [3.0], gaussian="exact")
     database = ShapeSet.from_arrays([[5, 0, 0]], [3.0], gaussian="exact")
-    path = tmp_path / "exact.mrocs"
+    path = tmp_path / "exact.shapes"
     database.save(path)
     loaded = ShapeSet.load(path, mmap=True)
     alpha = np.pi / (4 * np.pi / (3 * 2.7)) ** (2 / 3) / 9

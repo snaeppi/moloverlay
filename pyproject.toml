@@ -3,9 +3,9 @@ requires = ["scikit-build-core>=0.11", "nanobind>=2.4"]
 build-backend = "scikit_build_core.build"
 
 [project]
-name = "metal-rocs"
+name = "moloverlay"
 version = "0.1.0"
-description = "FastROCS-style shape overlay on the Apple Silicon GPU"
+description = "GPU-accelerated 3D molecular shape and pharmacophore overlay on Apple Silicon"
 readme = "docs/pypi.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -25,10 +25,10 @@ classifiers = [
 ]
 
 [project.urls]
-Repository = "https://github.com/snaeppi/metal-rocs"
+Repository = "https://github.com/snaeppi/moloverlay"
 
 [project.scripts]
-metalrocs = "metalrocs._cli:main"
+moloverlay = "moloverlay._cli:main"
 
 [project.optional-dependencies]
 rdkit = ["rdkit>=2025.9"]
@@ -41,7 +41,7 @@ plot = ["matplotlib>=3.9"]
 [tool.scikit-build]
 minimum-version = "build-system.requires"
 build-dir = "build/{wheel_tag}"
-wheel.packages = ["src/metalrocs"]
+wheel.packages = ["src/moloverlay"]
 wheel.exclude = ["*.mm", "*.metal"]
 sdist.include = ["docs/pypi.md"]
 sdist.exclude = [
@@ -64,8 +64,8 @@ cmake.build-type = "Release"
 cache-keys = [
   { file = "pyproject.toml" },
   { file = "CMakeLists.txt" },
-  { file = "src/metalrocs/*.mm" },
-  { file = "src/metalrocs/*.metal" },
+  { file = "src/moloverlay/*.mm" },
+  { file = "src/moloverlay/*.metal" },
 ]
 
 [tool.pytest.ini_options]

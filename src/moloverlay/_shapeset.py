@@ -10,9 +10,9 @@ from typing import BinaryIO, TYPE_CHECKING, Literal
 
 import numpy as np
 
-from metalrocs import _core
-from metalrocs._color import COLOR_RADIUS, ColorForceField, MAX_FEATURE_TYPE, _alphas
-from metalrocs._rdkit_io import (
+from moloverlay import _core
+from moloverlay._color import COLOR_RADIUS, ColorForceField, MAX_FEATURE_TYPE, _alphas
+from moloverlay._rdkit_io import (
     BONDI_RADII,
     extract_rdkit_packed,
     extract_sdf_packed,
@@ -20,7 +20,7 @@ from metalrocs._rdkit_io import (
     iter_sdf_packed,
 )
 
-from metalrocs._shapeset_io import (
+from moloverlay._shapeset_io import (
     REQUIRED_ARRAYS,
     _as_int_array,
     _as_uint32_offsets,

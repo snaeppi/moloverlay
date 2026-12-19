@@ -1,14 +1,14 @@
 # Getting started
 
-Use metal-rocs on an Apple Silicon Mac with macOS 13 or later and Python 3.11 or later. A source install requires Git and the Xcode command line tools (Clang 19+ / Xcode 16.3+ for `#embed`). Create and activate a virtual environment, then install from the repository with the RDKit extra.
+Use moloverlay on an Apple Silicon Mac with macOS 13 or later and Python 3.11 or later. A source install requires Git and the Xcode command line tools (Clang 19+ / Xcode 16.3+ for `#embed`). Create and activate a virtual environment, then install from the repository with the RDKit extra.
 
 ```sh
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install "metal-rocs[rdkit] @ git+https://github.com/snaeppi/metal-rocs.git"
+python -m pip install "moloverlay[rdkit] @ git+https://github.com/snaeppi/moloverlay.git"
 ```
 
-Use the plain `metal-rocs` requirement in that command if your inputs are already prepared as `.mrocs` files. The core package uses NumPy and Metal. The RDKit extra is needed to read SDF files or RDKit molecules and to export aligned structures.
+Use the plain `moloverlay` requirement in that command if your inputs are already prepared as `.shapes` files. The core package uses NumPy and Metal. The RDKit extra is needed to read SDF files or RDKit molecules and to export aligned structures.
 
 ## Overlay two molecules
 
@@ -18,7 +18,7 @@ Generate one 3D conformer for each molecule with RDKit. Pack the conformers into
 from rdkit import Chem
 from rdkit.Chem import AllChem
 
-from metalrocs import ShapeSet, apply_transform, device_name, overlay
+from moloverlay import ShapeSet, apply_transform, device_name, overlay
 
 
 def embed(smiles):
@@ -47,8 +47,8 @@ The script prints the GPU name and two scores between 0 and 1. `scores.combo` ad
 Reuse the database for later queries without repeating RDKit preparation.
 
 ```python
-database.save("library.mrocs")
-database = ShapeSet.load("library.mrocs", mmap=True)
+database.save("library.shapes")
+database = ShapeSet.load("library.shapes", mmap=True)
 ```
 
 Try the [cookbook](cookbook.md) for SDF input, ranking, and export, or the [screening guide](screening.md) for CLI, sharded screening, and HTTP serving workflows. See the [coordinate convention](coordinates.md) for the returned transform.

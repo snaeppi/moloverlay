@@ -1,7 +1,7 @@
 {
   "date": "2026-12-19",
   "versions": {
-    "metal-rocs": "7ae5299",
+    "moloverlay": "7ae5299",
     "python": "3.13.12"
   },
   "machine": {
@@ -22,7 +22,7 @@
   },
   "libraries": [
     {
-      "archive": "library-100k.mrocs",
+      "archive": "library-100k.shapes",
       "archive_bytes": 45514752,
       "conformers": 100000,
       "startup_ms": 159.88391591235995,
@@ -44,7 +44,7 @@
       "hits": 25
     },
     {
-      "archive": "library-1m.mrocs",
+      "archive": "library-1m.shapes",
       "archive_bytes": 456048640,
       "conformers": 1000000,
       "startup_ms": 204.8380000051111,
@@ -66,7 +66,7 @@
       "hits": 25
     },
     {
-      "archive": "library-5m.mrocs",
+      "archive": "library-5m.shapes",
       "archive_bytes": 2280243200,
       "conformers": 5000000,
       "startup_ms": 464.6705419290811,

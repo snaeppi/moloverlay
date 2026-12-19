@@ -23,9 +23,9 @@ from typing import BinaryIO, get_args
 
 import numpy as np
 
-from metalrocs import ColorForceField, ScreenHit, ShapeQuery, ShapeSet, screen
-from metalrocs._overlay import _RankingMetric, _Starts
-from metalrocs._rdkit_io import (
+from moloverlay import ColorForceField, ScreenHit, ShapeQuery, ShapeSet, screen
+from moloverlay._overlay import _RankingMetric, _Starts
+from moloverlay._rdkit_io import (
     _detect_gzip_stream,
     _is_sdf_delimiter,
     _iter_byte_lines,
@@ -35,10 +35,10 @@ from metalrocs._rdkit_io import (
     iter_sdf_byte_blocks_file,
     iter_sdf_packed,
 )
-from metalrocs._screen import _Fusion, _archive_id
-from metalrocs._sdf import _AlignedConformer, _write_aligned_conformers
-from metalrocs._shapeset import _Gaussian
-from metalrocs._shapeset_io import (
+from moloverlay._screen import _Fusion, _archive_id
+from moloverlay._sdf import _AlignedConformer, _write_aligned_conformers
+from moloverlay._shapeset import _Gaussian
+from moloverlay._shapeset_io import (
     _MAGIC,
     _SOURCE_META_ID,
     _SOURCE_SPANS_ID,
@@ -59,8 +59,8 @@ _FIELDS_WITH_CLASH = (*_FIELDS, "clash_overlap")
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="metalrocs", description="3D shape screening on Apple Silicon.")
-    parser.add_argument("--version", action="version", version=version("metal-rocs"))
+    parser = argparse.ArgumentParser(prog="moloverlay", description="3D shape screening on Apple Silicon.")
+    parser.add_argument("--version", action="version", version=version("moloverlay"))
     commands = parser.add_subparsers(dest="command", required=True)
 
     prepare = commands.add_parser("prepare", help="Prepare a library from SDF or 3D CXSMILES.")
@@ -177,7 +177,7 @@ def _iter_cxsmiles(path: Path) -> Iterator:
 def _is_archive_query(path: Path) -> bool:
     suffix = path.suffix.lower()
     with path.open("rb") as source:
-        return source.read(len(_MAGIC)) == _MAGIC or suffix in {".mrocs", ".sq"}
+        return source.read(len(_MAGIC)) == _MAGIC or suffix in {".shapes", ".sq"}
 
 
 def _read_queries(
@@ -190,7 +190,7 @@ def _read_queries(
     suffix = path.suffix.lower()
     with path.open("rb") as source:
         binary = source.read(len(_MAGIC)) == _MAGIC
-        if binary or suffix in {".mrocs", ".sq"}:
+        if binary or suffix in {".shapes", ".sq"}:
             source.seek(0)
             arrays, mapped_sections = load_archive(source, mmap=mmap)
             if "exclusions" in arrays:
@@ -320,7 +320,7 @@ def _prepare(args: argparse.Namespace) -> None:
             )
         )
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=args.output.parent, prefix=".metalrocs-") as temp:
+    with tempfile.TemporaryDirectory(dir=args.output.parent, prefix=".moloverlay-") as temp:
         staging = Path(temp) / "shards"
         staging.mkdir()
         count = 0
@@ -332,7 +332,7 @@ def _prepare(args: argparse.Namespace) -> None:
                 and "fingerprint" in source_info
             ):
                 meta_bytes = encode_source_meta(source_info["fingerprint"])
-            _save_prepared(staging / f"part-{count:08d}.mrocs", batch, span_by_record, meta_bytes)
+            _save_prepared(staging / f"part-{count:08d}.shapes", batch, span_by_record, meta_bytes)
         if count == 0:
             raise ValueError("input contains no valid 3D conformers")
         os.rename(staging, args.output)
@@ -354,7 +354,7 @@ def _hit_row(rank: int, hit: ScreenHit, *, include_clash: bool = False) -> dict:
 @contextmanager
 def _staged_output(path: Path) -> Iterator[Path]:
     path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=path.parent, prefix=".metalrocs-") as tmp:
+    with tempfile.TemporaryDirectory(dir=path.parent, prefix=".moloverlay-") as tmp:
         staging = Path(tmp) / path.name
         yield staging
         os.replace(staging, path)
@@ -845,7 +845,7 @@ def _search(args: argparse.Namespace) -> None:
         try:
             import pyarrow
         except ImportError as exc:
-            raise ValueError('install "metal-rocs[parquet]" to write Parquet') from exc
+            raise ValueError('install "moloverlay[parquet]" to write Parquet') from exc
 
     if _is_archive_query(args.queries):
         queries = _read_queries(args.queries, mmap=not args.no_mmap)
@@ -887,15 +887,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.command == "screen":
             _search(args)
         else:
-            from metalrocs._server import serve
+            from moloverlay._server import serve
 
             serve(args.database, args.host, args.port, mmap=not args.no_mmap, source=args.source)
     except ModuleNotFoundError as exc:
         if exc.name == "rdkit":
-            parser.exit(2, 'metalrocs: install "metal-rocs[rdkit]" for molecule input or output\n')
+            parser.exit(2, 'moloverlay: install "moloverlay[rdkit]" for molecule input or output\n')
         raise
     except (OSError, ValueError, RuntimeError) as exc:
-        parser.exit(2, f"metalrocs: {exc}\n")
+        parser.exit(2, f"moloverlay: {exc}\n")
     return 0
 
 

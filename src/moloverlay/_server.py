@@ -15,20 +15,20 @@ from pathlib import Path
 
 import numpy as np
 
-from metalrocs import ShapeQuery, ShapeSet
-from metalrocs._cli import _SourceReader, _aligned_hits, _hit_row, _path_archive_id
-from metalrocs._screen import _archive_id
-from metalrocs._color import ColorForceField, _alphas
-from metalrocs._overlay import (
+from moloverlay import ShapeQuery, ShapeSet
+from moloverlay._cli import _SourceReader, _aligned_hits, _hit_row, _path_archive_id
+from moloverlay._screen import _archive_id
+from moloverlay._color import ColorForceField, _alphas
+from moloverlay._overlay import (
     _check_clash_weight,
     _check_combo_weights,
     _check_opt_param,
     _check_ranking_metric,
     _start_mode,
 )
-from metalrocs._screen import _ShardChangedError, _screen_database
-from metalrocs._sdf import _emit_aligned_conformers
-from metalrocs._shapeset_io import _MAGIC, inspect_archive_metadata_file
+from moloverlay._screen import _ShardChangedError, _screen_database
+from moloverlay._sdf import _emit_aligned_conformers
+from moloverlay._shapeset_io import _MAGIC, inspect_archive_metadata_file
 
 _MAX_BODY = 1024 * 1024
 _MAX_QUERIES = 32
@@ -514,7 +514,7 @@ def serve(
         (host, port), database, sources, mmap=mmap,
         shard_paths=shard_paths, shard_archive_ids=shard_archive_ids,
     ) as server:
-        print(f"metalrocs listening on http://{host}:{server.server_port}", file=sys.stderr)
+        print(f"moloverlay listening on http://{host}:{server.server_port}", file=sys.stderr)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

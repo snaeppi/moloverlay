@@ -78,7 +78,7 @@ class ColorForceField:
     @classmethod
     def mills_dean(cls) -> ColorForceField:
         """Build the open Mills-Dean-style preset with hydrophobes."""
-        from metalrocs._rdkit_io import FEATURE_SMARTS
+        from moloverlay._rdkit_io import FEATURE_SMARTS
 
         definitions = dict(FEATURE_SMARTS)
         definitions["ring"] = ("[a]1[a][a][a][a]1", "[a]1[a][a][a][a][a]1")
@@ -159,7 +159,7 @@ class ColorForceField:
         tmp_path: Path | None = None
         try:
             with tempfile.NamedTemporaryFile(
-                "w", encoding="utf-8", dir=target.parent, prefix=".metalrocs-", suffix=".tmp", delete=False
+                "w", encoding="utf-8", dir=target.parent, prefix=".moloverlay-", suffix=".tmp", delete=False
             ) as f:
                 tmp_path = Path(f.name)
                 f.write(payload)
