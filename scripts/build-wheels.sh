@@ -29,12 +29,16 @@ done
 
 echo "Verifying sdist contents and self-contained build..."
 tar -tzf "$SDIST" | grep -q "CMakeLists.txt"
+tar -tzf "$SDIST" | grep -q "cmake/embed_metal.cmake"
+tar -tzf "$SDIST" | grep -q "docs/pypi.md"
 tar -tzf "$SDIST" | grep -q "src/moloverlay/kernels.metal"
 tar -tzf "$SDIST" | grep -q "src/moloverlay/py.typed"
-if tar -tzf "$SDIST" | grep -qE '(^|/)(tests|benchmarks|\.venv|\.agents|\.claude)/'; then
+if tar -tzf "$SDIST" | grep -qE '(^|/)(tests|benchmarks|\.venv|\.agents|\.claude|\.github)/'; then
   echo "ERROR: sdist contains excluded directory" >&2
   exit 1
 fi
+echo "Running twine check --strict on staged artifacts..."
+uvx twine check --strict "$STAGE_DIR"/*.tar.gz "$STAGE_DIR"/*.whl
 mkdir -p "$TMP_DIR/sdist-src" "$TMP_DIR/sdist-wheel"
 tar -xzf "$SDIST" -C "$TMP_DIR/sdist-src"
 SDIST_DIR="$(find "$TMP_DIR/sdist-src" -mindepth 1 -maxdepth 1 -type d)"
@@ -87,6 +91,7 @@ for py in "${PYTHONS[@]}"; do
   (
     cd /tmp
     "$SMOKE_VENV/bin/python" -c "import moloverlay; name = moloverlay.device_name(); assert name.startswith('Apple'), name; print('smoke OK:', name)"
+    "$SMOKE_VENV/bin/moloverlay" --version
   )
 
   TEST_VENV="$TMP_DIR/venv-test-$py"

@@ -30,9 +30,7 @@ namespace nb = nanobind;
 
 namespace {
 
-const char kKernelSource[] = {
-#embed "kernels.metal"
-    , 0};
+#include "kernels_metal.h"
 
 constexpr NSUInteger kSimdWidth = 32;
 constexpr uint32_t kSpecExact = 1u << 0;

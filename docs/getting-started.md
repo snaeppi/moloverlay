@@ -1,6 +1,6 @@
 # Getting started
 
-Use moloverlay on an Apple Silicon Mac with macOS 13 or later and Python 3.11 or later. A source install requires Git and the Xcode command line tools (Clang 19+ / Xcode 16.3+ for `#embed`). Create and activate a virtual environment, then install from the repository with the RDKit extra.
+Use moloverlay on an Apple Silicon Mac with macOS 13 or later and Python 3.11 or later. A source install requires Git and the Xcode command line tools. Create and activate a virtual environment, then install from the repository with the RDKit extra.
 
 ```sh
 python3 -m venv .venv

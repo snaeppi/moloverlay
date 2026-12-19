@@ -10,7 +10,7 @@ The blue query is crystallographic benzamidine. The orange probe is a 4-ethoxy a
 
 ## Install
 
-On Apple Silicon with macOS 13 or later and Python 3.11 or later, install from source in a virtual environment. The build uses Git and the Xcode command line tools (Clang 19+ / Xcode 16.3+ for `#embed`).
+On Apple Silicon with macOS 13 or later and Python 3.11 or later, install from source in a virtual environment. The build uses Git and the Xcode command line tools.
 
 ```sh
 python -m pip install "moloverlay[rdkit] @ git+https://github.com/snaeppi/moloverlay.git"

@@ -47,6 +47,7 @@ sdist.include = ["docs/pypi.md"]
 sdist.exclude = [
   ".agents/**",
   ".claude/**",
+  ".github/**",
   ".gitignore",
   ".python-version",
   "assets/**",
@@ -64,6 +65,7 @@ cmake.build-type = "Release"
 cache-keys = [
   { file = "pyproject.toml" },
   { file = "CMakeLists.txt" },
+  { file = "cmake/embed_metal.cmake" },
   { file = "src/moloverlay/*.mm" },
   { file = "src/moloverlay/*.metal" },
 ]
