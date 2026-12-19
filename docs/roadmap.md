@@ -42,7 +42,7 @@ Work is organized into five tracks and executed in stages separated by whether w
 
 ### Stage 3: Idle-GPU performance audit, kernel tuning, and final plots
 
-*Complete* (`PR #31`, clean reports on `7ae5299`).
+*Complete* (`PR #31`, `PR #32`, clean reports on `7ae5299`).
 
 - [x] Compare `main` against pre-Track B `f707217` and pre-Stage 2 `fdd89e4` via `benchmarks/track_d.py` to check default-search regressions and record baselines for weighted color, color-gradient climb, fragment starts, receptor exclusions, exact Gaussian, `electrostatic_score`, and `screen` chunk sizes. [Stage 3 audit and Track B report](../benchmarks/results/2026-12-19-track-b-m4pro.md)
 - [x] A/B test Stage 2 and Stage 3 kernel optimizations (Metal function constants `-9.4%` to `-22.6%`, exclusion lane splitting `-37.0%` / `1.59x`, multi-batch partial dispatch `-7.3%`, GPU ESP transforms `-70.9%` / `3.44x`, Stage 3 `kCustomStarts` + `kJointColor` + direct `a.w == b.w` adding `-0.7%` to `-4.2%` so `7ae5299` beats `f707217` on all five default workloads), tune multi-query `screen` chunk sizes (keeping `_DEFAULT_CHUNK_SIZE = 262_144`), and reject `MTLBinaryArchive` because macOS's built-in cache already reduces warm shader and pipeline creation to 1.6 ms.

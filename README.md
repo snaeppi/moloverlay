@@ -73,7 +73,7 @@ Across Track B and `screen` workloads on Apple M4 Pro (`7ae5299`), default `scor
   <img src="benchmarks/figures/track-b-light.svg" alt="Track B and screen() median throughput and ranges on Apple M4 Pro">
 </picture>
 
-With memory-mapped `.mrocs` libraries, `metalrocs serve` starts on 5,000,000 conformers (`2.12 GiB`) in 465 ms and screens over loopback HTTP at 576,401 conformers/s warm (180 ms for 100k, 1.75 s for 1M, and 8.67 s for 5M conformers). [Resident HTTP report](benchmarks/results/2026-12-19-resident-http.md)
+With memory-mapped `.mrocs` libraries, `metalrocs serve` starts on 5,000,000 conformers (`2.12 GiB`) in 465 ms and screens over loopback HTTP at 576,403 conformers/s warm (180 ms for 100k, 1.75 s for 1M, and 8.67 s for 5M conformers). [Resident HTTP report](benchmarks/results/2026-12-19-resident-http.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="benchmarks/figures/resident-http-dark.svg">

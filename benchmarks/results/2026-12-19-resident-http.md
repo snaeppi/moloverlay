@@ -10,9 +10,9 @@ The query is the 22-heavy-atom NCI query (`conformers.load("queries")[1]`, SHA-2
 
 | Library size | Archive size | Startup | RSS at ready | RSS after requests | First request | Warm median [min, max] | Warm throughput |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 100,000 confs | 43.4 MiB | 159.9 ms | 122.0 MiB | 138.6 MiB | 202.2 ms | 180.3 ms [179.5, 185.8] | 554,650 confs/s |
-| 1,000,000 confs | 434.9 MiB | 204.8 ms | 680.6 MiB | 718.5 MiB | 1777.4 ms | 1745.5 ms [1740.4, 1881.6] | 572,915 confs/s |
-| 5,000,000 confs | 2174.6 MiB | 464.7 ms | 3163.2 MiB | 2577.6 MiB | 8818.2 ms | 8674.5 ms [8658.6, 8847.9] | 576,401 confs/s |
+| 100,000 confs | 43.4 MiB | 159.9 ms | 122.0 MiB | 138.6 MiB | 202.2 ms | 180.3 ms [179.5, 185.8] | 554,571 confs/s |
+| 1,000,000 confs | 434.9 MiB | 204.8 ms | 680.6 MiB | 718.5 MiB | 1777.4 ms | 1745.5 ms [1740.4, 1881.6] | 572,916 confs/s |
+| 5,000,000 confs | 2174.6 MiB | 464.7 ms | 3163.2 MiB | 2577.6 MiB | 8818.2 ms | 8674.5 ms [8658.6, 8847.9] | 576,403 confs/s |
 
 All 33 requests returned 25 hits with zero errors.
 
