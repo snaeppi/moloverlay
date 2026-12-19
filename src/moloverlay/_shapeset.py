@@ -674,9 +674,9 @@ class ShapeSet:
     def load(cls, path: str | os.PathLike[str], *, mmap: bool = False) -> ShapeSet:
         """Load a ShapeSet and make its conformers available to Metal.
 
-        With ``mmap=True``, host arrays in an aligned file are read-only views of
-        the file. Metal can bind the mapped atom, feature, and offset sections
-        directly. Replace mapped files atomically.
+        With ``mmap=True``, host arrays are read-only views of the file. Metal
+        can bind the mapped atom, feature, and offset sections directly. Replace
+        mapped files atomically.
         """
         with Path(path).open("rb") as f:
             return cls._load_file(f, mmap=mmap)

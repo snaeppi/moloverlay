@@ -59,7 +59,7 @@ def _inspect_shards(
     for p in paths:
         with p.open("rb") as f:
             ids.append(_archive_id(f.fileno()))
-            metas.append(inspect_archive_metadata_file(f, p, mmap=mmap))
+            metas.append(inspect_archive_metadata_file(f, mmap=mmap))
     if any(has_exclusions for _, _, _, has_exclusions in metas):
         raise ValueError("cannot serve a ShapeQuery archive")
     first_ff, first_gauss, _, _ = metas[0]

@@ -104,7 +104,23 @@ def _write_binary(
 
 
 def load_archive(f: BinaryIO, *, mmap: bool) -> tuple[dict[str, np.ndarray], dict[str, int]]:
-    return _read_binary(f, mmap=mmap)
+    entries = read_binary_directory(f)
+    sections = []
+    for kind, (offset, length) in entries.items():
+        name, dtype, tail = _ARRAYS[kind]
+        row_size = dtype.itemsize * prod(tail)
+        sections.append((name, dtype, (length // row_size, *tail), offset, length))
+
+    mapping = map_file(f.fileno(), 0, access=ACCESS_READ) if mmap else None
+    arrays = {}
+    for name, dtype, shape, offset, length in sections:
+        if mapping is not None:
+            arrays[name] = np.ndarray(shape, dtype=dtype, buffer=mapping, offset=offset)
+        else:
+            f.seek(offset)
+            arrays[name] = np.fromfile(f, dtype=dtype, count=length // dtype.itemsize).reshape(shape)
+    mapped_offsets = {name: offset for name, _, _, offset, _ in sections} if mmap else {}
+    return arrays, mapped_offsets
 
 
 def encode_names(names: Mapping[int, str]) -> np.ndarray:
@@ -352,7 +368,6 @@ def validate_archive_arrays(archive: dict[str, np.ndarray]) -> dict[str, object]
 
 def inspect_archive_metadata_file(
     f: BinaryIO,
-    path: Path,
     *,
     mmap: bool = True,
 ) -> tuple[ColorForceField | None, Literal["pubchem", "exact"], int, bool]:
@@ -413,9 +428,6 @@ def read_source_spans_file(
     if not conf_indices:
         return {}
     f.seek(0)
-    if f.read(len(_MAGIC)) != _MAGIC:
-        return None
-    f.seek(0)
     entries = read_binary_directory(f, include_unknown_skippable=True)
     if _SOURCE_SPANS_ID not in entries or _SOURCE_META_ID not in entries or 3 not in entries:
         return None
@@ -472,24 +484,4 @@ def inspect_archive_metadata(
     mmap: bool = True,
 ) -> tuple[ColorForceField | None, Literal["pubchem", "exact"], int, bool]:
     with path.open("rb") as f:
-        return inspect_archive_metadata_file(f, path, mmap=mmap)
-
-
-def _read_binary(f: BinaryIO, *, mmap: bool) -> tuple[dict[str, np.ndarray], dict[str, int]]:
-    entries = read_binary_directory(f)
-    sections = []
-    for kind, (offset, length) in entries.items():
-        name, dtype, tail = _ARRAYS[kind]
-        row_size = dtype.itemsize * prod(tail)
-        sections.append((name, dtype, (length // row_size, *tail), offset, length))
-
-    mapping = map_file(f.fileno(), 0, access=ACCESS_READ) if mmap else None
-    arrays = {}
-    for name, dtype, shape, offset, length in sections:
-        if mapping is not None:
-            arrays[name] = np.ndarray(shape, dtype=dtype, buffer=mapping, offset=offset)
-        else:
-            f.seek(offset)
-            arrays[name] = np.fromfile(f, dtype=dtype, count=length // dtype.itemsize).reshape(shape)
-    mapped_offsets = {name: offset for name, _, _, offset, _ in sections} if mmap else {}
-    return arrays, mapped_offsets
+        return inspect_archive_metadata_file(f, mmap=mmap)
