@@ -4,17 +4,17 @@ Prepare an archive once so subsequent screens can reuse the packed conformers. L
 
 ## Sub-features
 
-- `prepare-sdf` creates a single `.mrocs` archive from SDF (with embedded source spans when read from an uncompressed regular file).
+- `prepare-sdf` creates a single `.mrocs` archive from SDF (uncompressed regular SDF and CXSMILES inputs, single or sharded, embed `0x80000010`/`0x80000011` source spans and fingerprint metadata; SDF inputs also embed `0x80000013` `source_id`).
 - `prepare-shards` writes ordered `part-*.mrocs` shards from SDF, `.sdf.gz`, or 3D CXSMILES.
 - `prepare-cxsmiles` prepares 3D CXSMILES (`.smi`, `.smiles`, `.cxsmiles`, and `.gz` variants).
-- `prepare-grouped` groups conformers into one `mol_index` via `--group-by _Name` or an SD property (`from_sdf` allows interleaved records; `--shard-size` / `iter_sdf` require consecutive retained records and reject nonconsecutive repeats).
+- `prepare-grouped` groups conformers into one `mol_index` via `--group-by _Name` or an SD property (single-archive `prepare` and `from_sdf` allow interleaved records; `--shard-size` / `iter_sdf` require consecutive retained records and reject nonconsecutive repeats).
 - `prepare-forcefield` selects `--force-field` (`mills-dean` or JSON path), `--gaussian exact`, `--shape-only`, `--workers`, and `--skip-invalid`.
 - `prepare-python` builds `ShapeSet` (`from_sdf`, `iter_sdf`, `from_rdkit`, `iter_rdkit`, `from_arrays`, `concat`) and persists binary `.mrocs`, legacy `.npz` (`mmap=False`), or `ShapeQuery` `.sq` archives.
 
 ## How to get to it (user POV)
 
 - In a terminal, run `metalrocs prepare INPUT OUTPUT`. Pass `--shard-size N` to a non-existing `OUTPUT` directory for shards, `--group-by _Name` (or a property name) for multi-conformer SDF grouping, `--force-field mills-dean` or a JSON file, `--gaussian exact`, `--shape-only`, `--workers N`, or `--skip-invalid`.
-- In Python, call `ShapeSet.from_sdf`, `ShapeSet.iter_sdf`, `ShapeSet.from_rdkit`, `ShapeSet.iter_rdkit`, or `ShapeSet.from_arrays`, combine same-source sets with `ShapeSet.concat`, and round-trip libraries via `ShapeSet.save` and `ShapeSet.load` (and single-conformer queries via `ShapeQuery.save` and `ShapeQuery.load` for `.sq` archives).
+- In Python, call `ShapeSet.from_sdf`, `ShapeSet.iter_sdf`, `ShapeSet.from_rdkit`, `ShapeSet.iter_rdkit`, or `ShapeSet.from_arrays`, combine compatible sets with `ShapeSet.concat`, and round-trip libraries via `ShapeSet.save` and `ShapeSet.load` (and single-conformer queries via `ShapeQuery.save` and `ShapeQuery.load` for `.sq` archives).
 
 ## Driving it with the CLI and Python
 

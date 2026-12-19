@@ -11,7 +11,7 @@ Screen a 3D query (`ShapeSet`, `.sq` `ShapeQuery`, archive, SDF, or 3D CXSMILES)
 
 ## How to get to it (user POV)
 
-- In a terminal, run `metalrocs screen QUERY DATABASE [DATABASE ...]`. Pass SDF, 3D CXSMILES, `.sq`, `.mrocs`, or `.npz` as `QUERY` (SDF/CXSMILES queries automatically match `force_field` and `gaussian` from the first database archive), plus `--by`, `--fusion`, `--rrf-k`, `--w-shape`, `--w-color`, `--opt-param`, `--color-gradient`, `--starts`, `--clash-weight`, `--max-preiters`, `--max-postiters`, `--per-conformer`, and `--no-mmap`.
+- In a terminal, run `metalrocs screen QUERY DATABASE [DATABASE ...]`. Pass SDF, 3D CXSMILES, `.sq`, `.mrocs`, or `.npz` as `QUERY` (SDF/CXSMILES queries automatically match `force_field` and `gaussian` from the first database archive), plus `--top-k`, `--by`, `--fusion`, `--rrf-k`, `--w-shape`, `--w-color`, `--opt-param`, `--color-gradient`, `--starts`, `--clash-weight`, `--max-preiters`, `--max-postiters`, `--per-conformer`, `--no-mmap`, `--csv`, and `--parquet`.
 - In Python, call `screen(queries, database, ...)` with a `ShapeSet` or `ShapeQuery` and a resident `ShapeSet` or iterable of paths; call `all_vs_all(database)` and `knn(database, k)` for conformer similarity matrices and neighbor tables.
 
 ## Driving it with the CLI and Python
@@ -170,4 +170,4 @@ The top hit must be `matched-diol` across single-query stdout, CSV, Parquet, sha
 - `score` equals `tanimoto_combo` only for unweighted default `combo` ranking (`--w-shape 1 --w-color 1` with `--fusion max`, or with `--fusion mean` over a single query); weighted combos, other `--by` metrics, multi-query `--fusion mean`, and `--fusion rrf` (even with one query) change `score` while `tanimoto_combo` stays unweighted.
 - `metalrocs screen` suppresses stdout CSV whenever `--csv`, `--parquet`, or `--sdf` is given (pass `--csv -` alongside other outputs if stdout CSV is still wanted).
 - Molecule indices from distinct shards are independent (even interleaved indices *within* one shard reduce accurately, whereas split keys across separate shards rank separately).
-- Supply an iterable for Python `screen` archive paths (e.g., `[path]`); a bare path string raises `TypeError`.
+- Supply an iterable for Python `screen` archive paths (e.g., `[path]`); a bare path (`str` or `os.PathLike`) raises `TypeError`.

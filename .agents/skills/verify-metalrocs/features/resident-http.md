@@ -6,7 +6,7 @@ Start `metalrocs serve` with one resident archive or multiple shards on disk and
 
 - `http-resident` keeps a single prepared archive resident in memory (`shard_path: null`) and rejects `aligned_sdf: true` (`400`) when `--source` is omitted.
 - `http-health` responds on `GET /health` without blocking on GPU work, refreshes multi-shard metadata on atomic replacement, and returns `503` if any shard becomes corrupt or incompatible.
-- `http-screen` supports `sdf` (auto-matching the served `force_field` and `gaussian` mode), base64 binary `sq`, `exclusions`, Track B scoring/search parameters (`by`, `fusion`, `rrf_k`, `opt_param`, `color_gradient`, `w_shape`, `w_color`, `starts`, `clash_weight`, `max_preiters`, `max_postiters`, `per_molecule`), `transforms`, and `aligned_sdf`, plus `400`/`404`/`415`/`503` error semantics.
+- `http-screen` supports `sdf` (auto-matching the served `force_field` and `gaussian` mode), base64 binary `sq`, `exclusions`, Track B scoring/search parameters (`by`, `fusion`, `rrf_k`, `opt_param`, `color_gradient`, `w_shape`, `w_color`, `starts`, `clash_weight`, `max_preiters`, `max_postiters`, `per_molecule`), `transforms`, and `aligned_sdf`, plus `400`/`404`/`413`/`415`/`503` error semantics.
 
 ## How to get to it (user POV)
 
@@ -217,6 +217,6 @@ test "$(cat "$MR_EVIDENCE/http-closed.exit")" -eq 7
 ## Gotchas
 
 - Request fields accept JSON `sdf` or base64 binary `sq` (never both, max `1 MiB` body, up to `32` SDF records, `top_k` in `[1, 1000]`, `max_preiters`/`max_postiters` in `[0, 1000]`); aligned export is requested via `"aligned_sdf": true`, not `format`.
-- Single-archive serving keeps one `ShapeSet` resident (`shard_path` is `null`); multi-shard serving keeps shard paths on disk (`shard_path` is a string), refreshes metadata on `/health` when shard files change atomically, and returns `503` if a shard is unreadable, incompatible, or replaced continuously across retries.
+- Single-archive serving keeps one `ShapeSet` resident (`shard_path` is `null`); multi-shard serving keeps shard paths on disk (`shard_path` is a string), refreshes metadata on `GET /health` and `POST /screen` when shard files change atomically (retrying `POST /screen` once on mid-screen swaps), and returns `503` if a shard is unreadable, incompatible, or replaced continuously across retries.
 - `--source` supports one shared source across shards or one `--source` per archive in shard order (supporting `.sdf.gz`, 3D CXSMILES, and grouped `_record_index` archives).
 - If launching a second server instance in the same shell, stop and verify closure of the first before overwriting `MR_SERVER_PID` and use a separate `serve.*.stderr` filename.
