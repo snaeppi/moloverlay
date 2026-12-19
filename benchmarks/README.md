@@ -51,7 +51,7 @@ uv run python benchmarks/track_d_shards.py --help
 
 `conformers.py` caches its output by SMILES content, conformer count, seed, and RDKit version. Run `select_nci.py` only when regenerating the checked-in input files. It selects single-component molecules with 10 to 40 heavy atoms and elements from the supported radius table.
 
-For `track_d.py`, omit package arguments to benchmark the active environment (`--suite track-b` or `--suite screen`), or supply distinct installation directories containing `metalrocs/` packages for interleaved A/B comparisons. Use `track_d_shards.py` to check timing and score consistency for the currently installed build. The [Track D report](results/2026-11-29-track-d-roadmap.md) records the comparisons.
+For `track_d.py`, omit package arguments to benchmark the active environment (`--suite track-b` or `--suite screen`), or supply distinct installation directories containing `metalrocs/` packages for interleaved A/B comparisons. Use `track_d_shards.py` to check timing and score consistency for the currently installed build. The [Track D report](results/2026-11-29-track-d-roadmap.md) and [Stage 3 audit](results/2026-12-19-track-b-m4pro.md) record the comparisons.
 
 ### Stage 2 scientific validation and external parity
 
@@ -90,7 +90,7 @@ uv run --locked --only-group plot python benchmarks/plot.py --format png --outpu
 
 Both generators run without Metal. With the locked plotting dependencies, the same reports produce the same SVGs even outside a Git checkout. The scripts sort dated report names by date, family, and numeric rerun suffix. The throughput and scaling figures use the last throughput report in that order. The progression figure shows one point per chip and measured revision, with the last report used for repeat measurements of a point. Enrichment figures prefer the broadest target coverage, then the last report in report order. The residual figure uses reports with a histogram for every target. Older enrichment reports can still supply paired metrics.
 
-The current paired DUD-E plot comes from the Track D run at `f707217-dirty`. The residual plot comes from the eight-target run at `d76b42f`, which recorded the histogram bins and counts. The Stage 2 scientific figures (`lit-pcba` and `ablations`) come from the deterministic ten-conformer DUD-E and LIT-PCBA validation runs, and `plot.py` also renders `resident-http` and `track-b` figures when those reports are present. [Paired-metrics report](results/2026-11-29-track-d-dude-enrichment.md) · [Residual report](results/2026-11-29-dude-enrichment.md) · [DUD-E ablations](results/2026-12-13-dude-ablations.md) · [LIT-PCBA validation](results/2026-12-13-lit-pcba-validation.md) · [External parity](results/2026-12-13-external-exact-comparison.md)
+Both the paired DUD-E plot and the residual plot come from the clean eight-target run at `7ae5299`. The `resident-http` and `track-b` figures come from the Stage 3 idle-GPU runs at `7ae5299`, and the Stage 2 scientific figures (`lit-pcba` and `ablations`) come from the deterministic ten-conformer DUD-E and LIT-PCBA validation runs. [DUD-E parity report](results/2026-12-19-dude-enrichment.md) · [Stage 3 audit and Track B report](results/2026-12-19-track-b-m4pro.md) · [Resident HTTP report](results/2026-12-19-resident-http.md) · [DUD-E ablations](results/2026-12-13-dude-ablations.md) · [LIT-PCBA validation](results/2026-12-13-lit-pcba-validation.md) · [External parity](results/2026-12-13-external-exact-comparison.md)
 
 ## Methodology
 
@@ -119,6 +119,10 @@ The current paired DUD-E plot comes from the Track D run at `f707217-dirty`. The
 | 2026-12-13 | [2026-12-13-dude-ablations](results/2026-12-13-dude-ablations.md) | validation | Apple M4 Pro | `b9304f2-dirty` | DUD-E, 8 targets, 8 modes, mean AUC 0.630 |
 | 2026-12-13 | [2026-12-13-external-exact-comparison](results/2026-12-13-external-exact-comparison.md) | external-comparison | Apple M4 Pro | `b9304f2` | CDPL max diff 2.30e-07, ESP-Sim max diff 3.92e-06 |
 | 2026-12-13 | [2026-12-13-lit-pcba-validation](results/2026-12-13-lit-pcba-validation.md) | validation | Apple M4 Pro | `b9304f2-dirty` | LIT-PCBA, 6 targets, 10 modes, mean AUC 0.596 |
+| 2026-12-19 | [2026-12-19-dude-enrichment](results/2026-12-19-dude-enrichment.md) | enrichment | Apple M4 Pro | `7ae5299` | 8 targets, worst combo ROC-AUC delta 0.00055 |
+| 2026-12-19 | [2026-12-19-m4pro](results/2026-12-19-m4pro.md) | throughput | Apple M4 Pro | `7ae5299` | 472,503 overlays/s |
+| 2026-12-19 | [2026-12-19-resident-http](results/2026-12-19-resident-http.md) | resident-http | Apple M4 Pro | `7ae5299` | 3 sizes up to 5,000,000 confs, 8674.5 ms warm |
+| 2026-12-19 | [2026-12-19-track-b-m4pro](results/2026-12-19-track-b-m4pro.md) | track-b | Apple M4 Pro | `7ae5299` | 12 modes, 594,299 pairs/s |
 <!-- end results index -->
 
 ## Contributing a run from another chip

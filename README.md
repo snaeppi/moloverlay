@@ -59,14 +59,28 @@ Use `screen` for ranked library hits, or run `metalrocs prepare`, `metalrocs scr
 
 ## Benchmarks
 
-The recorded M4 Pro NCI run reached 486,000 overlays per second with color features, 18.7 times the throughput of pooled RDKit on 12 CPU cores including preparation. [Throughput report](benchmarks/results/2026-11-29-m4pro.md)
+On Apple M4 Pro (`7ae5299`), metal-rocs reached 472,503 overlays per second interleaved (17.2 times pooled RDKit on 12 CPU cores including preparation) and 573,628 overlays per second on 1,004,330 tiled conformers. [Throughput report](benchmarks/results/2026-12-19-m4pro.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="benchmarks/figures/throughput-dark.svg">
   <img src="benchmarks/figures/throughput-light.svg" alt="Median overlay throughput and min–max ranges for RDKit and metal-rocs">
 </picture>
 
-The Track D run at `f707217-dirty` covered eight DUD-E diverse targets. TanimotoCombo ROC-AUC agreed within 0.00055 and EF1% was identical. [Enrichment report](benchmarks/results/2026-11-29-track-d-dude-enrichment.md)
+Across Track B and `screen` workloads on Apple M4 Pro (`7ae5299`), default `scores_only=True` batch overlay reaches 594,299 pairs/s, `gaussian="exact"` reaches 634,954 pairs/s, GPU-transformed `electrostatic_score` reaches 1.55M fits/s, and `screen()` with its default 262,144-pair chunk size reaches 820,819 pairs/s. [Stage 3 audit and Track B report](benchmarks/results/2026-12-19-track-b-m4pro.md)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="benchmarks/figures/track-b-dark.svg">
+  <img src="benchmarks/figures/track-b-light.svg" alt="Track B and screen() median throughput and ranges on Apple M4 Pro">
+</picture>
+
+With memory-mapped `.mrocs` libraries, `metalrocs serve` starts on 5,000,000 conformers (`2.12 GiB`) in 465 ms and screens over loopback HTTP at 576,403 conformers/s warm (180 ms for 100k, 1.75 s for 1M, and 8.67 s for 5M conformers). [Resident HTTP report](benchmarks/results/2026-12-19-resident-http.md)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="benchmarks/figures/resident-http-dark.svg">
+  <img src="benchmarks/figures/resident-http-light.svg" alt="Resident HTTP latency and mapped memory scaling across 100k, 1M, and 5M conformers">
+</picture>
+
+Across all eight DUD-E diverse targets (`112,772` molecules, `1,127,568` conformers) on `7ae5299`, TanimotoCombo ROC-AUC agreed with RDKit within 0.00055 and EF1% matched on every target. [Enrichment report](benchmarks/results/2026-12-19-dude-enrichment.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="benchmarks/figures/dude-parity-dark.svg">
