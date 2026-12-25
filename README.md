@@ -10,13 +10,13 @@ The blue query is crystallographic benzamidine. The orange probe is a 4-ethoxy a
 
 ## Install
 
-On Apple Silicon with macOS 13 or later and Python 3.11 or later, install from source in a virtual environment. The build uses Git and the Xcode command line tools.
+On Apple Silicon with macOS 13 or later and Python 3.11 through 3.14, install prebuilt wheels from PyPI in a virtual environment.
 
 ```sh
-python -m pip install "moloverlay[rdkit] @ git+https://github.com/snaeppi/moloverlay.git"
+python -m pip install 'moloverlay[rdkit]'
 ```
 
-The `rdkit` extra enables SDF and RDKit molecule I/O, and the optional `parquet` extra enables Parquet score tables. Omit extras if you only use NumPy and prepared `.shapes` inputs. [Getting started](docs/getting-started.md)
+The `rdkit` extra enables SDF and RDKit molecule I/O, and the optional `parquet` extra enables Parquet score tables. Install `moloverlay` without extras if you only use NumPy and prepared `.shapes` inputs. [Getting started](docs/getting-started.md)
 
 ## API at a glance
 
