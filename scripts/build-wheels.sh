@@ -28,12 +28,14 @@ for py in "${PYTHONS[@]}"; do
 done
 
 echo "Verifying sdist contents and self-contained build..."
-tar -tzf "$SDIST" | grep -q "CMakeLists.txt"
-tar -tzf "$SDIST" | grep -q "cmake/embed_metal.cmake"
-tar -tzf "$SDIST" | grep -q "docs/pypi.md"
-tar -tzf "$SDIST" | grep -q "src/moloverlay/kernels.metal"
-tar -tzf "$SDIST" | grep -q "src/moloverlay/py.typed"
-if tar -tzf "$SDIST" | grep -qE '(^|/)(tests|benchmarks|\.venv|\.agents|\.claude|\.github)/'; then
+tar -tzf "$SDIST" | grep -qE '^moloverlay-[^/]+/CMakeLists\.txt$'
+tar -tzf "$SDIST" | grep -qE '^moloverlay-[^/]+/cmake/embed_metal\.cmake$'
+tar -tzf "$SDIST" | grep -qE '^moloverlay-[^/]+/LICENSE$'
+tar -tzf "$SDIST" | grep -qE '^moloverlay-[^/]+/THIRD_PARTY_LICENSES$'
+tar -tzf "$SDIST" | grep -qE '^moloverlay-[^/]+/docs/pypi\.md$'
+tar -tzf "$SDIST" | grep -qE '^moloverlay-[^/]+/src/moloverlay/kernels\.metal$'
+tar -tzf "$SDIST" | grep -qE '^moloverlay-[^/]+/src/moloverlay/py\.typed$'
+if tar -tzf "$SDIST" | grep -qE '(^|/)(tests|benchmarks|\.venv|\.agents|\.audit|\.claude|\.github|\.mypy_cache|\.pytest_cache)/'; then
   echo "ERROR: sdist contains excluded directory" >&2
   exit 1
 fi
@@ -50,7 +52,7 @@ for py in "${PYTHONS[@]}"; do
   echo "Verifying $WHL..."
 
   CONTENTS="$(unzip -Z1 "$WHL")"
-  for required in "moloverlay/__init__.py" "moloverlay/_overlay.py" "moloverlay/_shapeset.py" "moloverlay/py.typed" "moloverlay/_core.pyi" "licenses/LICENSE"; do
+  for required in "moloverlay/__init__.py" "moloverlay/_overlay.py" "moloverlay/_shapeset.py" "moloverlay/py.typed" "moloverlay/_core.pyi" "licenses/LICENSE" "licenses/THIRD_PARTY_LICENSES"; do
     echo "$CONTENTS" | grep -q "$required" || {
       echo "ERROR: $WHL missing $required" >&2
       exit 1
@@ -90,7 +92,7 @@ for py in "${PYTHONS[@]}"; do
   uv pip install --python "$SMOKE_VENV/bin/python" "$WHL"
   (
     cd /tmp
-    "$SMOKE_VENV/bin/python" -c "import moloverlay; name = moloverlay.device_name(); assert name.startswith('Apple'), name; print('smoke OK:', name)"
+    "$SMOKE_VENV/bin/python" -c "import moloverlay; name = moloverlay.device_name(); assert name.startswith('Apple'), name; assert moloverlay.__version__, moloverlay.__version__; print('smoke OK:', moloverlay.__version__, name)"
     "$SMOKE_VENV/bin/moloverlay" --version
   )
 

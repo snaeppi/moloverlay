@@ -23,3 +23,7 @@ moloverlay screen query.sdf library.shapes --top-k 10 --csv hits.csv \
 ```
 
 Use `moloverlay serve --help` to run a single-archive resident or multi-shard screening server. In Python, use `ShapeSet` to prepare or load conformer libraries, `ShapeQuery` to wrap a single conformer or load a saved `.sq` query, `overlay` to align conformers, and `screen` to get ranked hits.
+
+## License
+
+moloverlay is MIT licensed and bundles third-party notices in `THIRD_PARTY_LICENSES` for statically linked `nanobind` (BSD-3-Clause) and `tsl::robin_map` (MIT), atom radii and default pharmacophore SMARTS derived from RDKit `PubChemShape.cpp` (BSD-3-Clause), and the public-domain NCBI `pubchem-align3d` search algorithm.

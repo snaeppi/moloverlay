@@ -7,12 +7,23 @@ name = "moloverlay"
 version = "0.1.0"
 description = "GPU-accelerated 3D molecular shape and pharmacophore overlay on Apple Silicon"
 readme = "docs/pypi.md"
-license = "MIT"
-license-files = ["LICENSE"]
+license = "MIT AND BSD-3-Clause"
+license-files = ["LICENSE", "THIRD_PARTY_LICENSES"]
 requires-python = ">=3.11"
 dependencies = ["numpy>=1.26"]
+keywords = [
+  "cheminformatics",
+  "molecular-shape",
+  "virtual-screening",
+  "pharmacophore",
+  "apple-silicon",
+  "metal",
+  "gpu",
+  "rdkit",
+]
 classifiers = [
   "Development Status :: 4 - Beta",
+  "Environment :: MacOS X",
   "Intended Audience :: Science/Research",
   "Operating System :: MacOS :: MacOS X",
   "Programming Language :: C++",
@@ -25,7 +36,10 @@ classifiers = [
 ]
 
 [project.urls]
+Homepage = "https://github.com/snaeppi/moloverlay"
+Documentation = "https://github.com/snaeppi/moloverlay/tree/main/docs"
 Repository = "https://github.com/snaeppi/moloverlay"
+Issues = "https://github.com/snaeppi/moloverlay/issues"
 
 [project.scripts]
 moloverlay = "moloverlay._cli:main"
@@ -46,9 +60,12 @@ wheel.exclude = ["*.mm", "*.metal"]
 sdist.include = ["docs/pypi.md"]
 sdist.exclude = [
   ".agents/**",
+  ".audit/**",
   ".claude/**",
   ".github/**",
   ".gitignore",
+  ".mypy_cache/**",
+  ".pytest_cache/**",
   ".python-version",
   "assets/**",
   "benchmarks/**",

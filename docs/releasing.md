@@ -31,6 +31,6 @@ After verifying the PyPI install, update the `pip install` commands in [README.m
 
 ## Submit to conda-forge
 
-Use the published PyPI source distribution and its SHA-256 in the staged recipe. Build for `osx-arm64` with C++20 Objective-C++ support, the macOS SDK, CMake, Ninja, `scikit-build-core`, and `nanobind`. Link Foundation and Metal from the SDK. The installed package requires Python and NumPy. Keep RDKit optional for molecule input and output.
+Use the published PyPI source distribution and its SHA-256 in the staged recipe. Target `osx-arm64` with macOS 13.0 deployment target (`c_stdlib_version: 13.0` and `MACOSX_DEPLOYMENT_TARGET: 13.0` in `conda_build_config.yaml`), C++20 Objective-C++ support, CMake, Ninja, `scikit-build-core`, and `nanobind`. Link Foundation and Metal from the macOS SDK, set `license: MIT AND BSD-3-Clause` with `license_file: [LICENSE, THIRD_PARTY_LICENSES]`, and note that cross-compiled builds skip `_core.pyi` generation via `NOT CMAKE_CROSSCOMPILING`. The installed package requires Python and NumPy. Keep RDKit and PyArrow optional.
 
-Check import and `moloverlay --version` in the recipe tests. Run `moloverlay.device_name()` and the test suite after installing the built package on Apple Silicon with access to a Metal device. [Adding a conda-forge package](https://conda-forge.org/docs/maintainer/adding_pkgs/)
+Check `imports: [moloverlay]` and `moloverlay --version` in the recipe tests (CI builders have no Metal GPU). Run `moloverlay.device_name()` and the test suite after installing the built package on Apple Silicon with access to a Metal device. [Adding a conda-forge package](https://conda-forge.org/docs/maintainer/adding_pkgs/)
