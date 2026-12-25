@@ -6,11 +6,11 @@ from rdkit.Chem import rdShapeAlign
 from rdkit.Geometry import Point3D
 
 from conftest import embed
-from metalrocs import ColorForceField, ShapeSet, overlay, score
+from moloverlay import ColorForceField, ShapeSet, overlay, score
 
 
-@pytest.mark.parametrize("extension", [".mrocs", ".npz"])
-def test_weighted_cross_type_color_survives_archive_and_selection(tmp_path, extension):
+@pytest.mark.parametrize("mmap", [True, False])
+def test_weighted_cross_type_color_survives_archive_and_selection(tmp_path, mmap):
     model = ColorForceField({"donor": (), "basic": ()}, radii=[1.1, 1.5], interactions=[[1, 0.4], [0.4, 1]])
     xyz = [[0, 0, 0]]
     query = ShapeSet.from_arrays(
@@ -19,9 +19,9 @@ def test_weighted_cross_type_color_survives_archive_and_selection(tmp_path, exte
     fit = ShapeSet.from_arrays(
         xyz, [1.7], force_field=model, feature_coords=xyz, feature_types=[2], feature_radii=[1.8]
     )
-    path = tmp_path / f"custom{extension}"
+    path = tmp_path / "custom.shapes"
     ShapeSet.concat([query, fit]).save(path)
-    loaded = ShapeSet.load(path, mmap=extension == ".mrocs")[[1, 0]]
+    loaded = ShapeSet.load(path, mmap=mmap)[[1, 0]]
 
     kappa = np.pi / (4 * np.pi / (3 * 2.7)) ** (2 / 3)
     alpha, beta = kappa / np.square([1.1, 1.8])

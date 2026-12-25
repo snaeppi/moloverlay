@@ -10,22 +10,19 @@ from typing import BinaryIO, TYPE_CHECKING, Literal
 
 import numpy as np
 
-from metalrocs import _core
-from metalrocs._color import COLOR_RADIUS, ColorForceField, MAX_FEATURE_TYPE, _alphas
-from metalrocs._rdkit_io import (
-    BONDI_RADII,
+from moloverlay import _core
+from moloverlay._color import COLOR_RADIUS, ColorForceField, MAX_FEATURE_TYPE, _alphas
+from moloverlay._rdkit_io import (
     extract_rdkit_packed,
     extract_sdf_packed,
     iter_rdkit_packed,
     iter_sdf_packed,
 )
 
-from metalrocs._shapeset_io import (
+from moloverlay._shapeset_io import (
     REQUIRED_ARRAYS,
     _as_int_array,
     _as_uint32_offsets,
-    _checked_archive_array,
-    decode_names,
     encode_names,
     load_archive,
     save_archive,
@@ -649,7 +646,7 @@ class ShapeSet:
         return replace(shapes, _source_token=source_info.get("token"))
 
     def save(self, path: str | os.PathLike[str]) -> None:
-        """Write an aligned binary file atomically. Use a .npz suffix for the legacy archive."""
+        """Write an aligned binary archive atomically."""
         save_archive(Path(path), self._archive_arrays())
 
     def _archive_arrays(self) -> dict[str, np.ndarray]:
@@ -674,9 +671,9 @@ class ShapeSet:
     def load(cls, path: str | os.PathLike[str], *, mmap: bool = False) -> ShapeSet:
         """Load a ShapeSet and make its conformers available to Metal.
 
-        With ``mmap=True``, host arrays in an aligned file are read-only views of
-        the file. Metal can bind the mapped atom, feature, and offset sections
-        directly. Replace mapped files atomically.
+        With ``mmap=True``, host arrays are read-only views of the file. Metal
+        can bind the mapped atom, feature, and offset sections directly. Replace
+        mapped files atomically.
         """
         with Path(path).open("rb") as f:
             return cls._load_file(f, mmap=mmap)

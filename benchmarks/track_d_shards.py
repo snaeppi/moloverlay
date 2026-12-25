@@ -11,7 +11,7 @@ import time
 import numpy as np
 
 import conformers
-from metalrocs import ShapeSet, device_name, overlay_batch, overlay_shards
+from moloverlay import ShapeSet, device_name, overlay_batch, overlay_shards
 
 
 def serial(queries, paths, scores_only):
@@ -60,7 +60,7 @@ def main():
     runs = {}
     checksums = {}
     with tempfile.TemporaryDirectory() as folder:
-        paths = [Path(folder) / f"{i}.mrocs" for i in range(args.shards)]
+        paths = [Path(folder) / f"{i}.shapes" for i in range(args.shards)]
         for path in paths:
             database.save(path)
         total_bytes = sum(p.stat().st_size for p in paths)

@@ -14,7 +14,7 @@ from pathlib import Path
 from time import perf_counter, sleep
 from urllib.request import Request, urlopen
 
-READY = re.compile(r"^metalrocs listening on http://127\.0\.0\.1:(\d+)$", re.MULTILINE)
+READY = re.compile(r"^moloverlay listening on http://127\.0\.0\.1:(\d+)$", re.MULTILINE)
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -32,17 +32,17 @@ def _rss_kib(pid: int) -> int:
 def _wait_for_port(process: subprocess.Popen, server_log: Path, deadline: float) -> int:
     while perf_counter() < deadline:
         if process.poll() is not None:
-            raise RuntimeError(f"metalrocs serve exited with status {process.returncode}")
+            raise RuntimeError(f"moloverlay serve exited with status {process.returncode}")
         match = READY.search(server_log.read_text(encoding="utf-8", errors="replace"))
         if match:
             return int(match[1])
         sleep(0.01)
-    raise RuntimeError("timed out waiting for metalrocs serve to listen")
+    raise RuntimeError("timed out waiting for moloverlay serve to listen")
 
 
 def _measure(archive: Path, body: bytes, repeats: int, timeout: int) -> dict:
     archive_bytes = archive.stat().st_size
-    command = [sys.executable, "-m", "metalrocs._cli", "serve", str(archive), "--port", "0"]
+    command = [sys.executable, "-m", "moloverlay._cli", "serve", str(archive), "--port", "0"]
     with tempfile.TemporaryDirectory() as temp:
         server_log = Path(temp) / "server.log"
         with server_log.open("wb") as log:
@@ -86,7 +86,7 @@ def _measure(archive: Path, body: bytes, repeats: int, timeout: int) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("query", type=Path, help="3D SDF query used for every archive")
-    parser.add_argument("archives", nargs="+", type=Path, help="one prepared .mrocs file per run")
+    parser.add_argument("archives", nargs="+", type=Path, help="one prepared .shapes file per run")
     parser.add_argument("--top-k", type=int, default=100)
     parser.add_argument("--repeats", type=int, default=5, help="warm requests after the first request")
     parser.add_argument("--timeout", type=int, default=120, help="seconds per startup or HTTP request")
@@ -101,7 +101,7 @@ def main() -> None:
                            "transforms": args.transforms}).encode("utf-8")
         report = {
             "date": date.today().isoformat(),
-            "versions": {"metal-rocs": subprocess.check_output(
+            "versions": {"moloverlay": subprocess.check_output(
                 ["git", "describe", "--always", "--dirty"], cwd=ROOT, text=True,
             ).strip(), "python": platform.python_version()},
             "machine": {"chip": subprocess.check_output(

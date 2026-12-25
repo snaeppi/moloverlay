@@ -12,7 +12,7 @@ from pathlib import Path
 import matplotlib
 
 matplotlib.use("Agg")
-matplotlib.rcParams["svg.hashsalt"] = "metal-rocs"
+matplotlib.rcParams["svg.hashsalt"] = "moloverlay"
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -122,15 +122,15 @@ def throughput(theme: dict, source: Report):
             {"median": np.median(align_rates), "min": min(align_rates), "max": max(align_rates)},
             THEIRS,
         ),
-        ("metal-rocs", t["metal-rocs"]["overlays_per_s"], OURS),
+        ("moloverlay", t["moloverlay"]["overlays_per_s"], OURS),
         (
-            f"metal-rocs, {t['metal-rocs_tiled']['conformers'] / 1e6:.0f}M tiled (1 query)",
-            t["metal-rocs_tiled"]["overlays_per_s"], OURS,
+            f"moloverlay, {t['moloverlay_tiled']['conformers'] / 1e6:.0f}M tiled (1 query)",
+            t["moloverlay_tiled"]["overlays_per_s"], OURS,
         ),
     ]
     fig, (ax,) = figure(theme, (8.4, 3.6))
     y = np.arange(len(rows))[::-1]
-    for pos, (label, rate, slot) in zip(y, rows):
+    for pos, (_, rate, slot) in zip(y, rows):
         color = theme["series"][slot]
         ax.barh(pos, rate["median"], height=0.58, color=color, linewidth=0)
         median = rate["median"]
@@ -164,7 +164,7 @@ def throughput(theme: dict, source: Report):
         plt.Rectangle((0, 0), 1, 1, color=theme["series"][OURS]),
         plt.Rectangle((0, 0), 1, 1, color=theme["series"][THEIRS]),
     ]
-    legend(ax, theme, handles, ["metal-rocs", "RDKit"], loc="upper right")
+    legend(ax, theme, handles, ["moloverlay", "RDKit"], loc="upper right")
     fig.tight_layout()
     return fig
 
@@ -176,7 +176,7 @@ def dude_parity(theme: dict, source: Report):
     y = np.arange(len(targets))[::-1]
     worst = 0.0
     for ax, (key, label) in zip(axes, PARITY_METRICS):
-        ours = np.array([row["enrichment"][MEASURE]["metal_rocs"][key] for row in rows])
+        ours = np.array([row["enrichment"][MEASURE]["moloverlay"][key] for row in rows])
         theirs = np.array([row["enrichment"][MEASURE]["rdkit"][key] for row in rows])
         if key == "roc_auc":
             worst = float(np.abs(ours - theirs).max())
@@ -202,7 +202,7 @@ def dude_parity(theme: dict, source: Report):
     )
     fig.legend(
         handles,
-        ["RDKit", "metal-rocs"],
+        ["RDKit", "moloverlay"],
         loc="upper right", ncols=2, frameon=False, fontsize=8.5, labelcolor=theme["text"],
     )
     fig.tight_layout(rect=(0, 0, 1, 0.87))
@@ -293,9 +293,9 @@ def progression(theme: dict, reports: list[Report]):
     for entry in reports:
         report = entry.data
         chip = report["machine"]["chip"]
-        commit = report["versions"]["metal-rocs"]
+        commit = report["versions"]["moloverlay"]
         positions.setdefault(commit, len(positions))
-        by_chip.setdefault(chip, {})[commit] = report["throughput"]["metal-rocs"]["overlays_per_s"]
+        by_chip.setdefault(chip, {})[commit] = report["throughput"]["moloverlay"]["overlays_per_s"]
 
     fig, (ax,) = figure(theme, (max(7.6, len(positions) * 0.95), 3.6))
     markers = ("o", "s", "^", "D", "P", "v")
@@ -412,7 +412,7 @@ def track_b_throughput(theme: dict, source: Report):
     style(ax, theme, grid_axis="x")
     chip = report.get("machine", {}).get("chip", "Apple Silicon")
     title(
-        ax, theme, f"Track B and screen() throughput on {chip}",
+        ax, theme, f"Search modes and screen() throughput on {chip}",
         f"median and range over {report.get('rounds', '?')} rounds on prepared NCI inputs",
     )
     fig.tight_layout()

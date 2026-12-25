@@ -28,13 +28,19 @@ for py in "${PYTHONS[@]}"; do
 done
 
 echo "Verifying sdist contents and self-contained build..."
-tar -tzf "$SDIST" | grep -q "CMakeLists.txt"
-tar -tzf "$SDIST" | grep -q "src/metalrocs/kernels.metal"
-tar -tzf "$SDIST" | grep -q "src/metalrocs/py.typed"
-if tar -tzf "$SDIST" | grep -qE '(^|/)(tests|benchmarks|\.venv|\.agents|\.claude)/'; then
+tar -tzf "$SDIST" | grep -qE '^moloverlay-[^/]+/CMakeLists\.txt$'
+tar -tzf "$SDIST" | grep -qE '^moloverlay-[^/]+/cmake/embed_metal\.cmake$'
+tar -tzf "$SDIST" | grep -qE '^moloverlay-[^/]+/LICENSE$'
+tar -tzf "$SDIST" | grep -qE '^moloverlay-[^/]+/THIRD_PARTY_LICENSES$'
+tar -tzf "$SDIST" | grep -qE '^moloverlay-[^/]+/docs/pypi\.md$'
+tar -tzf "$SDIST" | grep -qE '^moloverlay-[^/]+/src/moloverlay/kernels\.metal$'
+tar -tzf "$SDIST" | grep -qE '^moloverlay-[^/]+/src/moloverlay/py\.typed$'
+if tar -tzf "$SDIST" | grep -qE '(^|/)(tests|benchmarks|\.venv|\.agents|\.audit|\.claude|\.github|\.mypy_cache|\.pytest_cache)/'; then
   echo "ERROR: sdist contains excluded directory" >&2
   exit 1
 fi
+echo "Running twine check --strict on staged artifacts..."
+uvx twine check --strict "$STAGE_DIR"/*.tar.gz "$STAGE_DIR"/*.whl
 mkdir -p "$TMP_DIR/sdist-src" "$TMP_DIR/sdist-wheel"
 tar -xzf "$SDIST" -C "$TMP_DIR/sdist-src"
 SDIST_DIR="$(find "$TMP_DIR/sdist-src" -mindepth 1 -maxdepth 1 -type d)"
@@ -42,17 +48,17 @@ uv build --wheel --python "${PYTHONS[0]}" --out-dir "$TMP_DIR/sdist-wheel" "$SDI
 
 for py in "${PYTHONS[@]}"; do
   cp_tag="cp${py/./}"
-  WHL="$(ls -1 "$STAGE_DIR"/metal_rocs-*-"${cp_tag}-${cp_tag}-${TAG_OS}".whl)"
+  WHL="$(ls -1 "$STAGE_DIR"/moloverlay-*-"${cp_tag}-${cp_tag}-${TAG_OS}".whl)"
   echo "Verifying $WHL..."
 
   CONTENTS="$(unzip -Z1 "$WHL")"
-  for required in "metalrocs/__init__.py" "metalrocs/_overlay.py" "metalrocs/_shapeset.py" "metalrocs/py.typed" "metalrocs/_core.pyi" "licenses/LICENSE"; do
+  for required in "moloverlay/__init__.py" "moloverlay/_overlay.py" "moloverlay/_shapeset.py" "moloverlay/py.typed" "moloverlay/_core.pyi" "licenses/LICENSE" "licenses/THIRD_PARTY_LICENSES"; do
     echo "$CONTENTS" | grep -q "$required" || {
       echo "ERROR: $WHL missing $required" >&2
       exit 1
     }
   done
-  echo "$CONTENTS" | grep -qE '^metalrocs/_core\..*\.so$' || {
+  echo "$CONTENTS" | grep -qE '^moloverlay/_core\..*\.so$' || {
     echo "ERROR: $WHL missing compiled _core extension" >&2
     exit 1
   }
@@ -64,7 +70,7 @@ for py in "${PYTHONS[@]}"; do
   UNPACK="$TMP_DIR/unpack-$py"
   mkdir -p "$UNPACK"
   unzip -q "$WHL" -d "$UNPACK"
-  SO_FILE="$(ls -1 "$UNPACK"/metalrocs/_core.*.so)"
+  SO_FILE="$(ls -1 "$UNPACK"/moloverlay/_core.*.so)"
 
   DEPS="$(otool -L "$SO_FILE" | tail -n +2 | awk '{print $1}')"
   echo "$DEPS" | while IFS= read -r dep; do
@@ -86,7 +92,8 @@ for py in "${PYTHONS[@]}"; do
   uv pip install --python "$SMOKE_VENV/bin/python" "$WHL"
   (
     cd /tmp
-    "$SMOKE_VENV/bin/python" -c "import metalrocs; name = metalrocs.device_name(); assert name.startswith('Apple'), name; print('smoke OK:', name)"
+    "$SMOKE_VENV/bin/python" -c "import moloverlay; name = moloverlay.device_name(); assert name.startswith('Apple'), name; assert moloverlay.__version__, moloverlay.__version__; print('smoke OK:', moloverlay.__version__, name)"
+    "$SMOKE_VENV/bin/moloverlay" --version
   )
 
   TEST_VENV="$TMP_DIR/venv-test-$py"
@@ -99,5 +106,5 @@ for py in "${PYTHONS[@]}"; do
 done
 
 mkdir -p "$OUT_DIR"
-cp "$STAGE_DIR"/metal_rocs-*.tar.gz "$STAGE_DIR"/metal_rocs-*.whl "$OUT_DIR/"
+cp "$STAGE_DIR"/moloverlay-*.tar.gz "$STAGE_DIR"/moloverlay-*.whl "$OUT_DIR/"
 echo "All wheels and sdist verified in $OUT_DIR"

@@ -43,7 +43,7 @@ def test_report_is_consistent_and_matches_rdkit(path: Path) -> None:
                 assert sum(histogram) == agreement["pairs"], where
 
             enrichment = row["enrichment"][measure]
-            delta = enrichment["metal_rocs"]["roc_auc"] - enrichment["rdkit"]["roc_auc"]
+            delta = enrichment["moloverlay"]["roc_auc"] - enrichment["rdkit"]["roc_auc"]
             assert delta == pytest.approx(enrichment["delta"]["roc_auc"]), where
             assert abs(delta) <= MAX_ABS_DELTA_AUC, f"{where} {measure} AUC delta {delta}"
             assert enrichment["molecule_spearman"] >= MIN_MOLECULE_SPEARMAN, where

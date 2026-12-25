@@ -4,30 +4,30 @@ Prepare an archive once so subsequent screens can reuse the packed conformers. L
 
 ## Sub-features
 
-- `prepare-sdf` creates a single `.mrocs` archive from SDF (uncompressed regular SDF and CXSMILES inputs, single or sharded, embed `0x80000010`/`0x80000011` source spans and fingerprint metadata; SDF inputs also embed `0x80000013` `source_id`).
-- `prepare-shards` writes ordered `part-*.mrocs` shards from SDF, `.sdf.gz`, or 3D CXSMILES.
+- `prepare-sdf` creates a single `.shapes` archive from SDF (uncompressed regular SDF and CXSMILES inputs, single or sharded, embed `0x80000003`/`0x80000004` source spans and fingerprint metadata; SDF inputs also embed `0x80000002` `source_id`).
+- `prepare-shards` writes ordered `part-*.shapes` shards from SDF, `.sdf.gz`, or 3D CXSMILES.
 - `prepare-cxsmiles` prepares 3D CXSMILES (`.smi`, `.smiles`, `.cxsmiles`, and `.gz` variants).
 - `prepare-grouped` groups conformers into one `mol_index` via `--group-by _Name` or an SD property (single-archive `prepare` and `from_sdf` allow interleaved records; `--shard-size` / `iter_sdf` require consecutive retained records and reject nonconsecutive repeats).
 - `prepare-forcefield` selects `--force-field` (`mills-dean` or JSON path), `--gaussian exact`, `--shape-only`, `--workers`, and `--skip-invalid`.
-- `prepare-python` builds `ShapeSet` (`from_sdf`, `iter_sdf`, `from_rdkit`, `iter_rdkit`, `from_arrays`, `concat`) and persists binary `.mrocs`, legacy `.npz` (`mmap=False`), or `ShapeQuery` `.sq` archives.
+- `prepare-python` builds `ShapeSet` (`from_sdf`, `iter_sdf`, `from_rdkit`, `iter_rdkit`, `from_arrays`, `concat`) and persists binary `.shapes` or `ShapeQuery` `.sq` archives.
 
 ## How to get to it (user POV)
 
-- In a terminal, run `metalrocs prepare INPUT OUTPUT`. Pass `--shard-size N` to a non-existing `OUTPUT` directory for shards, `--group-by _Name` (or a property name) for multi-conformer SDF grouping, `--force-field mills-dean` or a JSON file, `--gaussian exact`, `--shape-only`, `--workers N`, or `--skip-invalid`.
+- In a terminal, run `moloverlay prepare INPUT OUTPUT`. Pass `--shard-size N` to a non-existing `OUTPUT` directory for shards, `--group-by _Name` (or a property name) for multi-conformer SDF grouping, `--force-field mills-dean` or a JSON file, `--gaussian exact`, `--shape-only`, `--workers N`, or `--skip-invalid`.
 - In Python, call `ShapeSet.from_sdf`, `ShapeSet.iter_sdf`, `ShapeSet.from_rdkit`, `ShapeSet.iter_rdkit`, or `ShapeSet.from_arrays`, combine compatible sets with `ShapeSet.concat`, and round-trip libraries via `ShapeSet.save` and `ShapeSet.load` (and single-conformer queries via `ShapeQuery.save` and `ShapeQuery.load` for `.sq` archives).
 
 ## Driving it with the CLI and Python
 
-Use the Launch fixture (`launch-prepare` already writes `$MR_WORK/library.mrocs` checked by Doctor). Prepare the additional formats, grouped archives, and error guards, then reopen and verify every output.
+Use the Launch fixture (`launch-prepare` already writes `$MO_WORK/library.shapes` checked by Doctor). Prepare the additional formats, grouped archives, and error guards, then reopen and verify every output.
 
 ```bash
-record prepare-fixtures "$MR_PY" -c '
+record prepare-fixtures "$MO_PY" -c '
 import gzip
 import sys
 from pathlib import Path
 from rdkit import Chem
 from rdkit.Chem import AllChem
-from metalrocs import ColorForceField
+from moloverlay import ColorForceField
 
 work, evidence = map(Path, sys.argv[1:])
 cyc, diol, _ = list(Chem.SDMolSupplier(str(work / "library.sdf"), removeHs=False))
@@ -55,60 +55,60 @@ with Chem.SDWriter(str(work / "grouped-interleaved.sdf")) as writer:
         writer.write(rec)
 
 ColorForceField.mills_dean().save(evidence / "custom-ff.json")
-' "$MR_WORK" "$MR_EVIDENCE"
+' "$MO_WORK" "$MO_EVIDENCE"
 
-record prepare-shards "$MR_CLI" prepare "$MR_WORK/library.sdf.gz" "$MR_WORK/gzip-shards" --shard-size 1
-record prepare-cxsmiles "$MR_CLI" prepare "$MR_EVIDENCE/propane.cxsmiles" "$MR_WORK/propane.mrocs"
-record prepare-cxsmiles-gz "$MR_CLI" prepare "$MR_WORK/propane.cxsmiles.gz" "$MR_WORK/propane-gz.mrocs"
-record prepare-grouped-single "$MR_CLI" prepare "$MR_WORK/grouped-interleaved.sdf" "$MR_WORK/grouped-single.mrocs" \
+record prepare-shards "$MO_CLI" prepare "$MO_WORK/library.sdf.gz" "$MO_WORK/gzip-shards" --shard-size 1
+record prepare-cxsmiles "$MO_CLI" prepare "$MO_EVIDENCE/propane.cxsmiles" "$MO_WORK/propane.shapes"
+record prepare-cxsmiles-gz "$MO_CLI" prepare "$MO_WORK/propane.cxsmiles.gz" "$MO_WORK/propane-gz.shapes"
+record prepare-grouped-single "$MO_CLI" prepare "$MO_WORK/grouped-interleaved.sdf" "$MO_WORK/grouped-single.shapes" \
   --group-by _Name --skip-invalid --workers 2
-record prepare-grouped-shards "$MR_CLI" prepare "$MR_WORK/grouped-contig.sdf" "$MR_WORK/grouped-shards" \
-  --shard-size 1 --group-by series_id --force-field "$MR_EVIDENCE/custom-ff.json" --gaussian exact
-record prepare-mills-dean "$MR_CLI" prepare "$MR_WORK/library.sdf" "$MR_WORK/mills.mrocs" --force-field mills-dean
-record prepare-shape-only "$MR_CLI" prepare "$MR_WORK/library.sdf" "$MR_WORK/shape-only.mrocs" --shape-only
+record prepare-grouped-shards "$MO_CLI" prepare "$MO_WORK/grouped-contig.sdf" "$MO_WORK/grouped-shards" \
+  --shard-size 1 --group-by series_id --force-field "$MO_EVIDENCE/custom-ff.json" --gaussian exact
+record prepare-mills-dean "$MO_CLI" prepare "$MO_WORK/library.sdf" "$MO_WORK/mills.shapes" --force-field mills-dean
+record prepare-shape-only "$MO_CLI" prepare "$MO_WORK/library.sdf" "$MO_WORK/shape-only.shapes" --shape-only
 
-if record prepare-bad-noncontig "$MR_CLI" prepare "$MR_WORK/grouped-interleaved.sdf" "$MR_WORK/bad-shards" \
+if record prepare-bad-noncontig "$MO_CLI" prepare "$MO_WORK/grouped-interleaved.sdf" "$MO_WORK/bad-shards" \
   --shard-size 1 --group-by _Name --skip-invalid; then
   exit 1
 fi
-test "$(cat "$MR_EVIDENCE/prepare-bad-noncontig.exit")" -eq 2
-test ! -e "$MR_WORK/bad-shards"
-if record prepare-bad-flags "$MR_CLI" prepare "$MR_WORK/library.sdf" "$MR_WORK/bad-flags.mrocs" \
+test "$(cat "$MO_EVIDENCE/prepare-bad-noncontig.exit")" -eq 2
+test ! -e "$MO_WORK/bad-shards"
+if record prepare-bad-flags "$MO_CLI" prepare "$MO_WORK/library.sdf" "$MO_WORK/bad-flags.shapes" \
   --shape-only --force-field mills-dean; then
   exit 1
 fi
-test "$(cat "$MR_EVIDENCE/prepare-bad-flags.exit")" -eq 2
-if record prepare-bad-cx-group "$MR_CLI" prepare "$MR_EVIDENCE/propane.cxsmiles" "$MR_WORK/bad-cx.mrocs" \
+test "$(cat "$MO_EVIDENCE/prepare-bad-flags.exit")" -eq 2
+if record prepare-bad-cx-group "$MO_CLI" prepare "$MO_EVIDENCE/propane.cxsmiles" "$MO_WORK/bad-cx.shapes" \
   --group-by _Name; then
   exit 1
 fi
-test "$(cat "$MR_EVIDENCE/prepare-bad-cx-group.exit")" -eq 2
+test "$(cat "$MO_EVIDENCE/prepare-bad-cx-group.exit")" -eq 2
 
-record prepare-archives "$MR_PY" -c '
+record prepare-archives "$MO_PY" -c '
 import struct
 import sys
 from pathlib import Path
 import numpy as np
 from rdkit import Chem
-from metalrocs import ColorForceField, ShapeQuery, ShapeSet, score, write_aligned_sdf
+from moloverlay import ColorForceField, ShapeQuery, ShapeSet, score, write_aligned_sdf
 
 work, evidence = map(Path, sys.argv[1:])
 expected = ["cyclohexane", "matched-diol", "propane"]
 names = lambda shapes: [shapes.molecule_names.get(int(index)) for index in shapes.mol_index]
 
-with (work / "library.mrocs").open("rb") as f:
+with (work / "library.shapes").open("rb") as f:
     magic, version, count = struct.unpack("<8sII", f.read(16))
-    assert magic == b"MROCSBIN" and version == 1
+    assert magic == b"MOLOVL01" and version == 1
     kinds = {struct.unpack("<IIQQ", f.read(24))[0] for _ in range(count)}
-assert {0x80000010, 0x80000011, 0x80000013} <= kinds
+assert {0x80000002, 0x80000003, 0x80000004} <= kinds
 
-assert names(ShapeSet.load(work / "library.mrocs", mmap=True)) == expected
-parts = sorted((work / "gzip-shards").glob("part-*.mrocs"))
+assert names(ShapeSet.load(work / "library.shapes", mmap=True)) == expected
+parts = sorted((work / "gzip-shards").glob("part-*.shapes"))
 assert len(parts) == 3
 for part, name in zip(parts, expected):
     loaded = ShapeSet.load(part, mmap=True)
     assert len(loaded) == 1 and names(loaded) == [name]
-for cx_file in ("propane.mrocs", "propane-gz.mrocs"):
+for cx_file in ("propane.shapes", "propane-gz.shapes"):
     assert names(ShapeSet.load(work / cx_file, mmap=True)) == ["propane"]
 
 source = work / "library.sdf"
@@ -119,17 +119,10 @@ for label, shapes in (
     ("from-rdkit", ShapeSet.from_rdkit(mols)),
     ("iter-rdkit", ShapeSet.concat(list(ShapeSet.iter_rdkit(mols, batch_size=2)), reindex_molecules=False)),
 ):
-    mrocs_path, npz_path = work / f"{label}.mrocs", work / f"{label}.npz"
-    shapes.save(mrocs_path)
-    shapes.save(npz_path)
-    assert names(ShapeSet.load(mrocs_path, mmap=True)) == expected
-    assert names(ShapeSet.load(npz_path, mmap=False)) == expected
-    try:
-        ShapeSet.load(npz_path, mmap=True)
-    except ValueError:
-        pass
-    else:
-        raise AssertionError("expected mmap=True failure on legacy .npz")
+    shapes_path = work / f"{label}.shapes"
+    shapes.save(shapes_path)
+    assert names(ShapeSet.load(shapes_path, mmap=True)) == expected
+    assert names(ShapeSet.load(shapes_path, mmap=False)) == expected
 
 raw_set = ShapeSet.from_arrays(
     mols[2].GetConformer().GetPositions(), [1.7, 1.7, 1.7], molecule_names={0: "propane"}
@@ -138,17 +131,16 @@ assert names(raw_set) == ["propane"]
 
 ff = ColorForceField.load(evidence / "custom-ff.json")
 assert ff == ColorForceField.mills_dean()
-mills = ShapeSet.load(work / "mills.mrocs", mmap=True)
-assert mills.force_field == ff and len(mills.features) > len(ShapeSet.load(work / "library.mrocs").features)
-shape_only = ShapeSet.load(work / "shape-only.mrocs", mmap=True)
+mills = ShapeSet.load(work / "mills.shapes", mmap=True)
+assert mills.force_field == ff and len(mills.features) > len(ShapeSet.load(work / "library.shapes").features)
+shape_only = ShapeSet.load(work / "shape-only.shapes", mmap=True)
 assert len(shape_only.features) == 0 and np.all(shape_only.self_color == 0)
 
-grouped_single = ShapeSet.load(work / "grouped-single.mrocs", mmap=True)
+grouped_single = ShapeSet.load(work / "grouped-single.shapes", mmap=True)
 assert grouped_single.mol_index.tolist() == [0, 1, 0] and grouped_single.conf_id.tolist() == [0, 0, 1]
-grouped_single.save(work / "grouped-single.npz")
-assert ShapeSet.load(work / "grouped-single.npz", mmap=False).conf_id.tolist() == [0, 0, 1]
+assert ShapeSet.load(work / "grouped-single.shapes", mmap=False).conf_id.tolist() == [0, 0, 1]
 
-grouped_parts = sorted((work / "grouped-shards").glob("part-*.mrocs"))
+grouped_parts = sorted((work / "grouped-shards").glob("part-*.shapes"))
 assert len(grouped_parts) == 2
 s0, s1 = (ShapeSet.load(p, mmap=True) for p in grouped_parts)
 assert s0.force_field == ff and s0.gaussian == "exact"
@@ -176,16 +168,16 @@ except ValueError:
 else:
     raise AssertionError("ShapeSet.load must reject .sq archives")
 assert len(ShapeQuery.load(sq_path, mmap=True).shape) == 1
-print("prepare-archives ok: sdf/gz/cxsmiles, shards, group-by, force-field, gaussian=exact, npz, sq")
-' "$MR_WORK" "$MR_EVIDENCE"
-cat "$MR_EVIDENCE/prepare-archives.stdout"
+print("prepare-archives ok: sdf/gz/cxsmiles, shards, group-by, force-field, gaussian=exact, shapes, sq")
+' "$MO_WORK" "$MO_EVIDENCE"
+cat "$MO_EVIDENCE/prepare-archives.stdout"
 ```
 
-`prepare-archives.stdout` and the exit checks confirm single-file, gzipped, CXSMILES, grouped, force-field, `.npz`, and `.sq` archives round-trip cleanly while unsupported flag combinations exit `2`.
+`prepare-archives.stdout` and the exit checks confirm single-file, gzipped, CXSMILES, grouped, force-field, and `.sq` archives round-trip cleanly while unsupported flag combinations exit `2`.
 
 ## Gotchas
 
 - CXSMILES requires embedded 3D coordinates and does not support `--group-by`.
-- Shard output requires a new directory (`metalrocs prepare` also rejects `input == output` and `--shape-only` with `--force-field`).
-- With `--group-by`, `mol_index` identifies the molecule (shared across its conformers) while per-conformer flat source indices are stored in `_record_index` (section `18` in `.mrocs` and the `record_index` key in `.npz`). Streaming `--shard-size` keeps each group whole in one shard and rejects nonconsecutive repeats atomically; same-source `ShapeSet.concat` preserves `_record_index` across matching source identities (section `0x80000013` in `.mrocs` and the `source_id` key in `.npz`) whereas cross-source grouped concatenation clears `_record_index` to `-1`.
-- Legacy `.npz` archives reject `mmap=True`; use `mmap=False` or `--no-mmap`. Archive validation also rejects buffers exceeding Metal `maxBufferLength` and non-positive `self_overlap`.
+- Shard output requires a new directory (`moloverlay prepare` also rejects `input == output` and `--shape-only` with `--force-field`).
+- With `--group-by`, `mol_index` identifies the molecule (shared across its conformers) while per-conformer flat source indices are stored in `_record_index` (section `17` in `.shapes`). Streaming `--shard-size` keeps each group whole in one shard and rejects nonconsecutive repeats atomically; same-source `ShapeSet.concat` preserves `_record_index` across matching source identities (section `0x80000002` in `.shapes`) whereas cross-source grouped concatenation clears `_record_index` to `-1`.
+- Archive validation rejects invalid headers, buffers exceeding Metal `maxBufferLength`, and non-positive `self_overlap`.

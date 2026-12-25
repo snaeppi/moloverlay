@@ -1,6 +1,6 @@
 # External exact Gaussian and ESP engine comparison, 2026-12-13
 
-metal-rocs `b9304f2` compared against CDPKit `1.3.0` (`CDPL.Shape`) and `espsim` `0.0.1` on prepared NCI conformers.
+moloverlay `b9304f2` compared against CDPKit `1.3.0` (`CDPL.Shape`) and `espsim` `0.0.1` on prepared NCI conformers.
 This report checks numerical agreement where model settings match and documents structural differences where they differ. Host timing numbers are omitted.
 
 ## Exact Gaussian shape comparison (`gaussian="exact"` vs `CDPL.Shape`)
@@ -15,7 +15,7 @@ Matched first-order raw overlap relative error across 600 pairs: max `3.82e-07`,
 
 ## Electrostatic similarity comparison (`electrostatic_score_rdkit` vs `espsim`)
 
-Both engines evaluate the same aligned poses (`metal-rocs` applies `transform` on the GPU inside `esp_score`).
+Both engines evaluate the same aligned poses (`moloverlay` applies `transform` on the GPU inside `esp_score`).
 
 | Charge model | Pairs | Skipped | Max abs diff | Mean abs diff | Within 1e-5 | Spearman |
 | --- | --- | --- | --- | --- | --- | --- |

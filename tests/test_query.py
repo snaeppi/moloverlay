@@ -6,7 +6,7 @@ import pytest
 from rdkit import Chem
 from rdkit.Geometry import Point3D
 
-from metalrocs import ShapeQuery, ShapeSet, overlay, overlay_shards, score
+from moloverlay import ShapeQuery, ShapeSet, overlay, overlay_shards, score
 
 
 def _one_atom(x):
@@ -57,7 +57,7 @@ def test_exclusions_score_and_push_a_start_out_of_the_pocket(tmp_path):
     np.testing.assert_allclose(result.overlap, rescored.overlap, rtol=2e-6)
     np.testing.assert_array_equal(result.best_per_molecule(shape).clash_overlap, result.clash_overlap)
 
-    shard_path = tmp_path / "db.mrocs"
+    shard_path = tmp_path / "db.shapes"
     shape.save(shard_path)
     _, shard = next(overlay_shards(query, [shard_path], scores_only=True, starts="current", clash_weight=1))
     assert shard.transform is None
@@ -141,7 +141,7 @@ def test_with_receptor_filters_by_cutoff_handles_metals_and_validates(tmp_path):
     with pytest.raises(ValueError):
         base.with_receptor(mol_2d)
 
-    from metalrocs._rdkit_io import extract_receptor_exclusions
+    from moloverlay._rdkit_io import extract_receptor_exclusions
 
     tiny_mol = Chem.RWMol()
     tiny_atom = tiny_mol.AddAtom(Chem.Atom(6))
@@ -200,7 +200,7 @@ def test_with_receptor_filters_by_cutoff_handles_metals_and_validates(tmp_path):
     bl_conf.SetAtomPosition(bl_out, Point3D(14.000001, 0.0, 0.0))
     bl_conf.Set3D(True)
     boundary_loaded_rec.AddConformer(bl_conf, assignId=True)
-    boundary_path = tmp_path / "boundary.mrocs"
+    boundary_path = tmp_path / "boundary.shapes"
     boundary_ligand.save(boundary_path)
     boundary_loaded_query = ShapeQuery(ShapeSet.load(boundary_path)).with_receptor(
         boundary_loaded_rec.GetMol(), cutoff=6.0
@@ -230,7 +230,7 @@ def test_with_receptor_filters_by_cutoff_handles_metals_and_validates(tmp_path):
     fl_conf.SetAtomPosition(fl_out, Point3D(far_x + 16.0, 0.0, 0.0))
     fl_conf.Set3D(True)
     far_loaded_rec.AddConformer(fl_conf, assignId=True)
-    far_path = tmp_path / "far.mrocs"
+    far_path = tmp_path / "far.shapes"
     far_ligand.save(far_path)
     far_loaded_query = ShapeQuery(ShapeSet.load(far_path)).with_receptor(far_loaded_rec.GetMol(), cutoff=6.0)
     assert far_loaded_query.exclusions is not None
@@ -299,7 +299,7 @@ def test_with_receptor_filters_by_cutoff_handles_metals_and_validates(tmp_path):
     t_conf.SetAtomPosition(tri_out, Point3D(9.0001, 0.0, 0.0))
     t_conf.Set3D(True)
     tri_rec.AddConformer(t_conf, assignId=True)
-    tri_path = tmp_path / "tri.mrocs"
+    tri_path = tmp_path / "tri.shapes"
     tri_ligand.save(tri_path)
     tri_query = ShapeQuery(ShapeSet.load(tri_path)).with_receptor(tri_rec.GetMol())
     assert tri_query.exclusions is not None
@@ -328,13 +328,13 @@ def test_with_receptor_filters_by_cutoff_handles_metals_and_validates(tmp_path):
     shifted_all_rec = Chem.RWMol()
     all_pts = np.vstack([boundary_pts, [shifted_coords[1] + np.array([6.0001, 0.0, 0.0])]])
     all_conf = Chem.Conformer(len(all_pts))
-    for atom_idx, pt in enumerate(all_pts):
+    for pt in all_pts:
         aid = shifted_all_rec.AddAtom(Chem.Atom(6))
         all_conf.SetAtomPosition(aid, Point3D(float(pt[0]), float(pt[1]), float(pt[2])))
     all_conf.Set3D(True)
     shifted_all_rec.AddConformer(all_conf, assignId=True)
 
-    shifted_path = tmp_path / "shifted.mrocs"
+    shifted_path = tmp_path / "shifted.shapes"
     shifted_sq = tmp_path / "shifted.sq"
     shifted_ligand.save(shifted_path)
     ShapeQuery(shifted_ligand).save(shifted_sq)
@@ -353,8 +353,8 @@ def test_with_receptor_filters_by_cutoff_handles_metals_and_validates(tmp_path):
 @pytest.mark.parametrize("gaussian", ["pubchem", "exact"])
 @pytest.mark.parametrize("n_exclusions", [1, 2, 7, 65])
 def test_exclusion_lane_splitting_and_specialization_match_oracle(gaussian, n_exclusions):
-    from metalrocs import ColorForceField
-    from metalrocs._color import KAPPA, P
+    from moloverlay import ColorForceField
+    from moloverlay._color import KAPPA, P
 
     rng = np.random.default_rng(314 + n_exclusions)
     q_coords = rng.normal(scale=1.5, size=(12, 3))

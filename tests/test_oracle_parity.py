@@ -3,7 +3,7 @@ from rdkit.Chem import rdShapeAlign
 
 import oracle
 from conftest import shape_only
-from metalrocs import ShapeSet
+from moloverlay import ShapeSet
 
 
 def test_oracle_matches_score_mol_on_many_pairs(mols):

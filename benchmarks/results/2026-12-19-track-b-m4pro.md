@@ -78,7 +78,7 @@ GPU overlay ALU throughput bounds every workload once `chunk_size` reaches `262,
 
 ## Metal startup profiling and `MTLBinaryArchive` decision
 
-Seven fresh Python launches on Apple M4 Pro spent 100.7 ms total (`import numpy` 27.2 ms, `import metalrocs` 15.1 ms, `device_name()` Metal init 33.9 ms, `import rdkit` 26.1 ms). A standalone Objective-C++ probe timed each `make_gpu()` step across one archive-creation compile, seven fresh launches without an archive, and seven fresh launches with `MTLBinaryArchive`. The first launch without an archive populated macOS's non-archive pipeline cache (`192.89 ms`: `dev=37.58 ms`, `lib=0.64 ms`, `plain4+spec2=154.66 ms`); the table reports the remaining six warm launches without an archive and all seven warm launches with `MTLBinaryArchive`:
+Seven fresh Python launches on Apple M4 Pro spent 100.7 ms total (`import numpy` 27.2 ms, `import moloverlay` 15.1 ms, `device_name()` Metal init 33.9 ms, `import rdkit` 26.1 ms). A standalone Objective-C++ probe timed each `make_gpu()` step across one archive-creation compile, seven fresh launches without an archive, and seven fresh launches with `MTLBinaryArchive`. The first launch without an archive populated macOS's non-archive pipeline cache (`192.89 ms`: `dev=37.58 ms`, `lib=0.64 ms`, `plain4+spec2=154.66 ms`); the table reports the remaining six warm launches without an archive and all seven warm launches with `MTLBinaryArchive`:
 
 | Startup step | First-ever cold compile | Warm launches, no archive (n=6) | Warm launches, `MTLBinaryArchive` (n=7) |
 | --- | ---: | ---: | ---: |
@@ -88,7 +88,7 @@ Seven fresh Python launches on Apple M4 Pro spent 100.7 ms total (`import numpy`
 | Four base pipelines + two default specialized pipelines | 179.77 ms | 0.97 ms [0.88, 1.00] | 0.45 ms [0.42, 0.49] |
 | Total Metal init | 381.68 ms | 30.36 ms [28.71, 33.32] | 29.14 ms [28.90, 33.51] |
 
-macOS's built-in Metal compiler cache already persists both the AIR library and compiled GPU pipelines across processes after the first build, cutting shader and pipeline creation from 311.9 ms cold to 1.56 ms warm (1.6% of CLI and server startup). `MTLBinaryArchive` cuts combined library, archive open, and pipeline creation from `1.56 ms` to `1.39 ms` (`~0.17 ms` net), which is well inside the `4.6 ms` run-to-run spread of `MTLCreateSystemDefaultDevice()`, so metal-rocs does not add on-disk `MTLBinaryArchive` management.
+macOS's built-in Metal compiler cache already persists both the AIR library and compiled GPU pipelines across processes after the first build, cutting shader and pipeline creation from 311.9 ms cold to 1.56 ms warm (1.6% of CLI and server startup). `MTLBinaryArchive` cuts combined library, archive open, and pipeline creation from `1.56 ms` to `1.39 ms` (`~0.17 ms` net), which is well inside the `4.6 ms` run-to-run spread of `MTLCreateSystemDefaultDevice()`, so moloverlay does not add on-disk `MTLBinaryArchive` management.
 
 ## Reproduce
 

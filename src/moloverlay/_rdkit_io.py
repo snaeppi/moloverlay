@@ -19,8 +19,8 @@ from typing import BinaryIO
 
 import numpy as np
 
-from metalrocs._color import COLOR_RADIUS, MAX_FEATURE_TYPE, ColorForceField, _alphas
-from metalrocs._shapeset_io import record_digest, source_fingerprint_file
+from moloverlay._color import COLOR_RADIUS, MAX_FEATURE_TYPE, ColorForceField, _alphas
+from moloverlay._shapeset_io import record_digest, source_fingerprint_file
 
 # Bondi radii from RDKit External/pubchem_shape/PubChemShape.cpp, keyed by atomic number.
 BONDI_RADII = {
@@ -268,18 +268,13 @@ def _pack_extracted(records: Sequence[_ExtractedMol], force_field: ColorForceFie
     all_coords = np.concatenate(coords)
     all_radii = np.concatenate(radii)
     offsets = np.concatenate([[0], np.cumsum(sizes)]).astype(np.uint32)
-    if feat_sizes:
-        all_feat_coords = (
-            np.concatenate(feat_coords) if feat_coords else np.empty((0, 3), dtype=np.float64)
-        )
-        all_feat_types = (
-            np.concatenate(feat_types) if feat_types else np.empty((0,), dtype=np.int32)
-        )
-        feat_offsets = np.concatenate([[0], np.cumsum(feat_sizes)]).astype(np.uint32)
-    else:
-        all_feat_coords = None
-        all_feat_types = None
-        feat_offsets = None
+    all_feat_coords = (
+        np.concatenate(feat_coords) if feat_coords else np.empty((0, 3), dtype=np.float64)
+    )
+    all_feat_types = (
+        np.concatenate(feat_types) if feat_types else np.empty((0,), dtype=np.int32)
+    )
+    feat_offsets = np.concatenate([[0], np.cumsum(feat_sizes)]).astype(np.uint32)
     return (
         all_coords,
         all_radii,
@@ -557,14 +552,6 @@ def iter_sdf_byte_blocks(
                 yield from iter_sdf_byte_blocks_file(fh, compute_digest=False)
         else:
             yield from iter_sdf_byte_blocks_file(stream, compute_digest=do_digest)
-
-
-def _iter_sdf_blocks(
-    path: str | os.PathLike[str],
-    source_info: dict[str, object] | None = None,
-) -> Iterator[tuple[int, str]]:
-    for idx, block, _, _, _ in iter_sdf_byte_blocks(path, source_info=source_info, compute_digest=False):
-        yield idx, block
 
 
 def _iter_sdf_blocks_with_spans(

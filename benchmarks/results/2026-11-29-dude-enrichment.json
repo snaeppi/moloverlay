@@ -11,7 +11,7 @@
     0.5
   ],
   "versions": {
-    "metal-rocs": "d76b42f",
+    "moloverlay": "d76b42f",
     "rdkit": "2026.09.2",
     "numpy": "2.5.5",
     "python": "3.13.12"
@@ -48,7 +48,7 @@
       },
       "enrichment": {
         "shape": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.2659779442540745,
             "bedroc_20": 0.0260513202892373,
             "ef_1pct": 1.0202340321794248,
@@ -69,7 +69,7 @@
           "molecule_spearman": 0.999990836113772
         },
         "color": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.4864557184510951,
             "bedroc_20": 0.09557332616551516,
             "ef_1pct": 5.441248171623598,
@@ -90,7 +90,7 @@
           "molecule_spearman": 0.9997931390027929
         },
         "combo": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.319790054764808,
             "bedroc_20": 0.06011281457228021,
             "ef_1pct": 3.0607020965382743,
@@ -148,7 +148,7 @@
               "conf_id": 3,
               "is_active": false,
               "smiles": "CC(C)(C)CC(C)(C)c1ccc(OCC(=O)N/N=C/c2ccc(Br)o2)c([N+](=O)[O-])c1",
-              "metal_rocs": 0.4911300241947174,
+              "moloverlay": 0.4911300241947174,
               "rdkit": 0.4261849520059487,
               "delta": 0.06494507218876872
             },
@@ -157,7 +157,7 @@
               "conf_id": 7,
               "is_active": false,
               "smiles": "CCOc1ccc(NCc2nnc(SCC(=O)NC3CC(C)(C)[NH2+]C(C)(C)C3)n2-c2ccccc2)cc1",
-              "metal_rocs": 0.4119412899017334,
+              "moloverlay": 0.4119412899017334,
               "rdkit": 0.3513509499858186,
               "delta": 0.06059033991591478
             },
@@ -166,7 +166,7 @@
               "conf_id": 1,
               "is_active": false,
               "smiles": "C=CCNC(=O)NC(=O)C[NH+]1CCC[C@@H]1C(=O)Nc1cc(Cl)cc(Cl)c1",
-              "metal_rocs": 0.5760997533798218,
+              "moloverlay": 0.5760997533798218,
               "rdkit": 0.5161428692911674,
               "delta": 0.059956884088654405
             },
@@ -175,7 +175,7 @@
               "conf_id": 9,
               "is_active": false,
               "smiles": "Oc1c(Cl)cc(Cl)cc1/C=[NH+]/CCCCCC/[NH+]=C/c1cc(Cl)cc(Cl)c1O",
-              "metal_rocs": 0.33619633316993713,
+              "moloverlay": 0.33619633316993713,
               "rdkit": 0.38960946485962566,
               "delta": -0.05341313168968853
             },
@@ -184,7 +184,7 @@
               "conf_id": 2,
               "is_active": true,
               "smiles": "N[C@H](COc1cncc(-c2ccc3[nH]c(=O)oc3c2)c1)Cc1c[nH]c2ccccc12",
-              "metal_rocs": 0.4697953462600708,
+              "moloverlay": 0.4697953462600708,
               "rdkit": 0.4192222658896723,
               "delta": 0.05057308037039848
             }
@@ -226,7 +226,7 @@
               "conf_id": 3,
               "is_active": false,
               "smiles": "CCN1NC=C(NC(=O)c2ccc([C@@H]3CCC[NH+]3Cc3nc[nH]c3C)s2)N1",
-              "metal_rocs": 0.1405646800994873,
+              "moloverlay": 0.1405646800994873,
               "rdkit": 0.03445183057569633,
               "delta": 0.10611284952379098
             },
@@ -235,7 +235,7 @@
               "conf_id": 9,
               "is_active": false,
               "smiles": "COc1ccccc1C(=O)N1C[C@@H](C(=O)NCCNC(=O)Cc2cccc3ccccc23)C2(CC[NH2+]CC2)C1",
-              "metal_rocs": 0.1125393956899643,
+              "moloverlay": 0.1125393956899643,
               "rdkit": 0.01187580851693262,
               "delta": 0.10066358717303167
             },
@@ -244,7 +244,7 @@
               "conf_id": 4,
               "is_active": false,
               "smiles": "Cn1cc(/C=C/C(=O)N2CCC[C@@]3(C=Cc4ccccc4O3)CC2)cn1",
-              "metal_rocs": 0.10675280541181564,
+              "moloverlay": 0.10675280541181564,
               "rdkit": 0.020283567306113665,
               "delta": 0.08646923810570198
             },
@@ -253,7 +253,7 @@
               "conf_id": 6,
               "is_active": false,
               "smiles": "O=C(CCCC[C@H]1SC[C@H]2NC(=O)N[C@@H]21)N[C@@H]1CC[NH+]2CCCC[C@@H]12",
-              "metal_rocs": 0.1622912436723709,
+              "moloverlay": 0.1622912436723709,
               "rdkit": 0.08484843988217323,
               "delta": 0.07744280379019768
             },
@@ -262,7 +262,7 @@
               "conf_id": 8,
               "is_active": true,
               "smiles": "CNC(=O)Nc1ccc(CNc2c(C(=O)Nc3ccc4c(c3)OC(F)(F)C(F)(F)O4)cnn2C)cn1",
-              "metal_rocs": 0.037918101996183395,
+              "moloverlay": 0.037918101996183395,
               "rdkit": 0.11148379446081026,
               "delta": -0.07356569246462687
             }
@@ -304,7 +304,7 @@
               "conf_id": 3,
               "is_active": false,
               "smiles": "CCN1NC=C(NC(=O)c2ccc([C@@H]3CCC[NH+]3Cc3nc[nH]c3C)s2)N1",
-              "metal_rocs": 0.6764539480209351,
+              "moloverlay": 0.6764539480209351,
               "rdkit": 0.5324490802107309,
               "delta": 0.14400486781020416
             },
@@ -313,7 +313,7 @@
               "conf_id": 9,
               "is_active": false,
               "smiles": "Oc1c(Cl)cc(Cl)cc1/C=[NH+]/CCCCCC/[NH+]=C/c1cc(Cl)cc(Cl)c1O",
-              "metal_rocs": 0.3584470972418785,
+              "moloverlay": 0.3584470972418785,
               "rdkit": 0.4571391009804002,
               "delta": -0.09869200373852172
             },
@@ -322,7 +322,7 @@
               "conf_id": 9,
               "is_active": false,
               "smiles": "COc1ccccc1C(=O)N1C[C@@H](C(=O)NCCNC(=O)Cc2cccc3ccccc23)C2(CC[NH2+]CC2)C1",
-              "metal_rocs": 0.46399472653865814,
+              "moloverlay": 0.46399472653865814,
               "rdkit": 0.36784508949265593,
               "delta": 0.09614963704600221
             },
@@ -331,7 +331,7 @@
               "conf_id": 3,
               "is_active": false,
               "smiles": "Cc1ccc(CC(=O)N2C[C@H](C(=O)NCCNC(=O)OC(C)(C)C)C3(CC[NH2+]CC3)C2)cc1",
-              "metal_rocs": 0.5980420187115669,
+              "moloverlay": 0.5980420187115669,
               "rdkit": 0.5096851503549458,
               "delta": 0.08835686835662115
             },
@@ -340,7 +340,7 @@
               "conf_id": 5,
               "is_active": false,
               "smiles": "CCc1ccccc1NC(=S)/N=C(\\Nc1nc(C)cc(C)n1)NC1CC(C)(C)[NH2+]C(C)(C)C1",
-              "metal_rocs": 0.4970105402171612,
+              "moloverlay": 0.4970105402171612,
               "rdkit": 0.5846399114446449,
               "delta": -0.08762937122748371
             }
@@ -352,7 +352,7 @@
           "opt_param": 0.5,
           "enrichment": {
             "shape": {
-              "metal_rocs": {
+              "moloverlay": {
                 "roc_auc": 0.26681297729328507,
                 "bedroc_20": 0.026219680698401145,
                 "ef_1pct": 1.0202340321794248,
@@ -372,7 +372,7 @@
               }
             },
             "color": {
-              "metal_rocs": {
+              "moloverlay": {
                 "roc_auc": 0.46059895359403985,
                 "bedroc_20": 0.08793429369924811,
                 "ef_1pct": 5.441248171623598,
@@ -392,7 +392,7 @@
               }
             },
             "combo": {
-              "metal_rocs": {
+              "moloverlay": {
                 "roc_auc": 0.31659372924219037,
                 "bedroc_20": 0.059425023637104425,
                 "ef_1pct": 3.0607020965382743,
@@ -442,7 +442,7 @@
       },
       "enrichment": {
         "shape": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.5788450292397767,
             "bedroc_20": 0.1382008770818181,
             "ef_1pct": 4.163793103448276,
@@ -463,7 +463,7 @@
           "molecule_spearman": 0.9999911205143426
         },
         "color": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.748530701754392,
             "bedroc_20": 0.38760937492882974,
             "ef_1pct": 22.90086206896552,
@@ -484,7 +484,7 @@
           "molecule_spearman": 0.9999787552037871
         },
         "combo": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.6881871345029275,
             "bedroc_20": 0.33970013102734337,
             "ef_1pct": 22.90086206896552,
@@ -542,7 +542,7 @@
               "conf_id": 6,
               "is_active": false,
               "smiles": "Cc1ccc(C(=O)/N=C(\\[N-]c2nc(C)c3ccccc3n2)NC(=O)c2ccc(C)cc2)cc1",
-              "metal_rocs": 0.4686301350593567,
+              "moloverlay": 0.4686301350593567,
               "rdkit": 0.4394309332362949,
               "delta": 0.029199201823061793
             },
@@ -551,7 +551,7 @@
               "conf_id": 2,
               "is_active": false,
               "smiles": "C[C@@H]1CCCN(S(=O)(=O)c2ccc([O-])c(N)c2)C1",
-              "metal_rocs": 0.655302107334137,
+              "moloverlay": 0.655302107334137,
               "rdkit": 0.637452839497879,
               "delta": 0.017849267836257954
             },
@@ -560,7 +560,7 @@
               "conf_id": 3,
               "is_active": false,
               "smiles": "CC1=C(C(=O)OC(C)C)[C@H](C)N=C1/C([O-])=N/c1cccc(Br)c1",
-              "metal_rocs": 0.650512158870697,
+              "moloverlay": 0.650512158870697,
               "rdkit": 0.6341727297677088,
               "delta": 0.016339429102988245
             },
@@ -569,7 +569,7 @@
               "conf_id": 6,
               "is_active": false,
               "smiles": "O=C([O-])Cc1cc([O-])nc(-c2ccc([N+](=O)[O-])cc2)n1",
-              "metal_rocs": 0.6224984526634216,
+              "moloverlay": 0.6224984526634216,
               "rdkit": 0.6366492093187737,
               "delta": -0.014150756655352037
             },
@@ -578,7 +578,7 @@
               "conf_id": 4,
               "is_active": false,
               "smiles": "CCN(CC1CC1)S([NH-])(=O)=O",
-              "metal_rocs": 0.44578078389167786,
+              "moloverlay": 0.44578078389167786,
               "rdkit": 0.4571715122637244,
               "delta": -0.011390728372046521
             }
@@ -620,7 +620,7 @@
               "conf_id": 9,
               "is_active": false,
               "smiles": "O=S(=O)([N-]c1ccc2c(c1)CNCC2)C(F)F",
-              "metal_rocs": 0.08283676207065582,
+              "moloverlay": 0.08283676207065582,
               "rdkit": 0.02632476854906291,
               "delta": 0.05651199352159291
             },
@@ -629,7 +629,7 @@
               "conf_id": 6,
               "is_active": false,
               "smiles": "O=C([O-])Cc1cc([O-])nc(-c2ccc([N+](=O)[O-])cc2)n1",
-              "metal_rocs": 0.09674227237701416,
+              "moloverlay": 0.09674227237701416,
               "rdkit": 0.0485872967063089,
               "delta": 0.04815497567070526
             },
@@ -638,7 +638,7 @@
               "conf_id": 4,
               "is_active": false,
               "smiles": "CCN(CC1CC1)S([NH-])(=O)=O",
-              "metal_rocs": 0.09706857800483704,
+              "moloverlay": 0.09706857800483704,
               "rdkit": 0.05151074780774223,
               "delta": 0.045557830197094806
             },
@@ -647,7 +647,7 @@
               "conf_id": 2,
               "is_active": false,
               "smiles": "C[C@@H]1CCCN(S(=O)(=O)c2ccc([O-])c(N)c2)C1",
-              "metal_rocs": 0.11603943258523941,
+              "moloverlay": 0.11603943258523941,
               "rdkit": 0.0849137632444599,
               "delta": 0.03112566934077951
             },
@@ -656,7 +656,7 @@
               "conf_id": 5,
               "is_active": false,
               "smiles": "C/C(=N/C1CC1)c1c([O-])[nH]c(=O)[nH]c1=O",
-              "metal_rocs": 0.060182902961969376,
+              "moloverlay": 0.060182902961969376,
               "rdkit": 0.08996378238586823,
               "delta": -0.029780879423898857
             }
@@ -698,7 +698,7 @@
               "conf_id": 9,
               "is_active": false,
               "smiles": "O=S(=O)([N-]c1ccc2c(c1)CNCC2)C(F)F",
-              "metal_rocs": 0.679538682103157,
+              "moloverlay": 0.679538682103157,
               "rdkit": 0.6226196002505546,
               "delta": 0.056919081852602416
             },
@@ -707,7 +707,7 @@
               "conf_id": 2,
               "is_active": false,
               "smiles": "C[C@@H]1CCCN(S(=O)(=O)c2ccc([O-])c(N)c2)C1",
-              "metal_rocs": 0.7713415399193764,
+              "moloverlay": 0.7713415399193764,
               "rdkit": 0.7223666027423389,
               "delta": 0.04897493717703749
             },
@@ -716,7 +716,7 @@
               "conf_id": 4,
               "is_active": false,
               "smiles": "CCN(CC1CC1)S([NH-])(=O)=O",
-              "metal_rocs": 0.5428493618965149,
+              "moloverlay": 0.5428493618965149,
               "rdkit": 0.5086822600714667,
               "delta": 0.03416710182504823
             },
@@ -725,7 +725,7 @@
               "conf_id": 6,
               "is_active": false,
               "smiles": "O=C([O-])Cc1cc([O-])nc(-c2ccc([N+](=O)[O-])cc2)n1",
-              "metal_rocs": 0.7192407250404358,
+              "moloverlay": 0.7192407250404358,
               "rdkit": 0.6852365060250826,
               "delta": 0.03400421901535322
             },
@@ -734,7 +734,7 @@
               "conf_id": 0,
               "is_active": false,
               "smiles": "COc1cc(NC(=O)C[C@@]2(C(=O)[O-])CCSC2)ccc1[N-]S(C)(=O)=O",
-              "metal_rocs": 0.751227930188179,
+              "moloverlay": 0.751227930188179,
               "rdkit": 0.7829233017842611,
               "delta": -0.031695371596082045
             }
@@ -746,7 +746,7 @@
           "opt_param": 0.5,
           "enrichment": {
             "shape": {
-              "metal_rocs": {
+              "moloverlay": {
                 "roc_auc": 0.5690935672514676,
                 "bedroc_20": 0.1321939415512169,
                 "ef_1pct": 4.163793103448276,
@@ -766,7 +766,7 @@
               }
             },
             "color": {
-              "metal_rocs": {
+              "moloverlay": {
                 "roc_auc": 0.7550877192982439,
                 "bedroc_20": 0.3657457345846039,
                 "ef_1pct": 22.90086206896552,
@@ -786,7 +786,7 @@
               }
             },
             "combo": {
-              "metal_rocs": {
+              "moloverlay": {
                 "roc_auc": 0.6944956140350931,
                 "bedroc_20": 0.33939332530106764,
                 "ef_1pct": 22.90086206896552,
@@ -836,7 +836,7 @@
       },
       "enrichment": {
         "shape": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.5886171809176328,
             "bedroc_20": 0.09324616676854688,
             "ef_1pct": 2.346862745098039,
@@ -857,7 +857,7 @@
           "molecule_spearman": 0.9999666429519904
         },
         "color": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.4933698269544127,
             "bedroc_20": 0.045802123819113125,
             "ef_1pct": 1.1734313725490195,
@@ -878,7 +878,7 @@
           "molecule_spearman": 0.9989094497582665
         },
         "combo": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.5602847698957534,
             "bedroc_20": 0.05181824887476858,
             "ef_1pct": 1.1734313725490195,
@@ -936,7 +936,7 @@
               "conf_id": 4,
               "is_active": false,
               "smiles": "CCCOc1ccc(C(=O)NCC(=O)N/N=C/c2ccc(OC(=O)/C=C/c3ccccc3)c(OC)c2)cc1",
-              "metal_rocs": 0.4111729562282562,
+              "moloverlay": 0.4111729562282562,
               "rdkit": 0.3546624020047162,
               "delta": 0.05651055422354001
             },
@@ -945,7 +945,7 @@
               "conf_id": 3,
               "is_active": false,
               "smiles": "N#Cc1cccc(NC(=O)CSc2n[nH]c(N/N=C/c3cc(Br)ccc3O)n2)c1",
-              "metal_rocs": 0.39039134979248047,
+              "moloverlay": 0.39039134979248047,
               "rdkit": 0.35016992821138127,
               "delta": 0.040221421581099204
             },
@@ -954,7 +954,7 @@
               "conf_id": 7,
               "is_active": false,
               "smiles": "O=C(NCCCSc1ccccc1)[C@@H]1CCC[NH+](Cc2nc(-c3cccc(Br)c3)no2)C1",
-              "metal_rocs": 0.3626962900161743,
+              "moloverlay": 0.3626962900161743,
               "rdkit": 0.32504666930025,
               "delta": 0.037649620715924315
             },
@@ -963,7 +963,7 @@
               "conf_id": 7,
               "is_active": false,
               "smiles": "Cn1c(=O)n(C)c2cc([C@@H](O)COc3ccc(C[NH2+]C45CC6CC(CC(C6)C4)C5)cc3)ccc21",
-              "metal_rocs": 0.4118543863296509,
+              "moloverlay": 0.4118543863296509,
               "rdkit": 0.3799289754383216,
               "delta": 0.031925410891329276
             },
@@ -972,7 +972,7 @@
               "conf_id": 0,
               "is_active": false,
               "smiles": "COc1ccc(-c2nnc(SCC(=O)N/N=C/c3ccc(SC)cc3)n2-c2ccc(OC)cc2)cc1",
-              "metal_rocs": 0.47501710057258606,
+              "moloverlay": 0.47501710057258606,
               "rdkit": 0.44633451542186614,
               "delta": 0.02868258515071992
             }
@@ -1014,7 +1014,7 @@
               "conf_id": 8,
               "is_active": false,
               "smiles": "Cc1cc([C@H](C)NC(=O)NC[C@H]2CCCOC2)c(C)s1",
-              "metal_rocs": 0.1545000523328781,
+              "moloverlay": 0.1545000523328781,
               "rdkit": 0.04230318199190961,
               "delta": 0.11219687034096851
             },
@@ -1023,7 +1023,7 @@
               "conf_id": 4,
               "is_active": false,
               "smiles": "Cc1ccc([C@H](C)NC(=O)/C=C/c2ccccc2)s1",
-              "metal_rocs": 0.13237963616847992,
+              "moloverlay": 0.13237963616847992,
               "rdkit": 0.03394326687759773,
               "delta": 0.09843636929088219
             },
@@ -1032,7 +1032,7 @@
               "conf_id": 4,
               "is_active": false,
               "smiles": "COC(=O)CCC12CC=CCC1(C(=O)OC)CC=CC2",
-              "metal_rocs": 0.10326892137527466,
+              "moloverlay": 0.10326892137527466,
               "rdkit": 0.00793407170549649,
               "delta": 0.09533484966977816
             },
@@ -1041,7 +1041,7 @@
               "conf_id": 4,
               "is_active": false,
               "smiles": "Cc1ccc(C)c(/C=C/c2onc(C)c2S(=O)(=O)N2CCC[C@H](C(=O)N3CCCc4ccccc43)C2)c1",
-              "metal_rocs": 0.03826984390616417,
+              "moloverlay": 0.03826984390616417,
               "rdkit": 0.11497319427731657,
               "delta": -0.0767033503711524
             },
@@ -1050,7 +1050,7 @@
               "conf_id": 4,
               "is_active": false,
               "smiles": "C[C@@H]1CCc2nc(NC(=O)[C@H]3CCCN3S(=O)(=O)c3ccccc3F)sc2C1",
-              "metal_rocs": 0.0006503587937913835,
+              "moloverlay": 0.0006503587937913835,
               "rdkit": 0.07194840248230405,
               "delta": -0.07129804368851267
             }
@@ -1092,7 +1092,7 @@
               "conf_id": 4,
               "is_active": false,
               "smiles": "COC(=O)CCC12CC=CCC1(C(=O)OC)CC=CC2",
-              "metal_rocs": 0.4259946644306183,
+              "moloverlay": 0.4259946644306183,
               "rdkit": 0.3116690278695227,
               "delta": 0.11432563656109557
             },
@@ -1101,7 +1101,7 @@
               "conf_id": 8,
               "is_active": false,
               "smiles": "Cc1cc([C@H](C)NC(=O)NC[C@H]2CCCOC2)c(C)s1",
-              "metal_rocs": 0.486361488699913,
+              "moloverlay": 0.486361488699913,
               "rdkit": 0.37615778773302977,
               "delta": 0.11020370096688326
             },
@@ -1110,7 +1110,7 @@
               "conf_id": 4,
               "is_active": false,
               "smiles": "Cc1ccc([C@H](C)NC(=O)/C=C/c2ccccc2)s1",
-              "metal_rocs": 0.4860984534025192,
+              "moloverlay": 0.4860984534025192,
               "rdkit": 0.3879617452750916,
               "delta": 0.09813670812742764
             },
@@ -1119,7 +1119,7 @@
               "conf_id": 4,
               "is_active": false,
               "smiles": "Cc1ccc(C)c(/C=C/c2onc(C)c2S(=O)(=O)N2CCC[C@H](C(=O)N3CCCc4ccccc43)C2)c1",
-              "metal_rocs": 0.4980386756360531,
+              "moloverlay": 0.4980386756360531,
               "rdkit": 0.592146353834922,
               "delta": -0.0941076781988689
             },
@@ -1128,7 +1128,7 @@
               "conf_id": 4,
               "is_active": false,
               "smiles": "CCCOc1ccc(C(=O)NCC(=O)N/N=C/c2ccc(OC(=O)/C=C/c3ccccc3)c(OC)c2)cc1",
-              "metal_rocs": 0.46181202679872513,
+              "moloverlay": 0.46181202679872513,
               "rdkit": 0.3703878399168866,
               "delta": 0.09142418688183851
             }
@@ -1140,7 +1140,7 @@
           "opt_param": 0.5,
           "enrichment": {
             "shape": {
-              "metal_rocs": {
+              "moloverlay": {
                 "roc_auc": 0.583621244073528,
                 "bedroc_20": 0.08202684678124547,
                 "ef_1pct": 1.7601470588235295,
@@ -1160,7 +1160,7 @@
               }
             },
             "color": {
-              "metal_rocs": {
+              "moloverlay": {
                 "roc_auc": 0.48507650199667524,
                 "bedroc_20": 0.04602975748005086,
                 "ef_1pct": 0.5867156862745098,
@@ -1180,7 +1180,7 @@
               }
             },
             "combo": {
-              "metal_rocs": {
+              "moloverlay": {
                 "roc_auc": 0.5636913397446431,
                 "bedroc_20": 0.05704568452794101,
                 "ef_1pct": 1.1734313725490195,
@@ -1230,7 +1230,7 @@
       },
       "enrichment": {
         "shape": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.7823348017621287,
             "bedroc_20": 0.473185361199136,
             "ef_1pct": 19.685714285714287,
@@ -1251,7 +1251,7 @@
           "molecule_spearman": 0.9999300544690896
         },
         "color": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.6281571218795945,
             "bedroc_20": 0.1486044374814798,
             "ef_1pct": 7.382142857142857,
@@ -1272,7 +1272,7 @@
           "molecule_spearman": 0.9990015222980395
         },
         "combo": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.7536710719530306,
             "bedroc_20": 0.39919578956508867,
             "ef_1pct": 27.067857142857143,
@@ -1330,7 +1330,7 @@
               "conf_id": 3,
               "is_active": false,
               "smiles": "CCCC[C@@H]([NH3+])c1nc(C(=O)NC2CC(C)(C)[NH2+]C(C)(C)C2)co1",
-              "metal_rocs": 0.570134162902832,
+              "moloverlay": 0.570134162902832,
               "rdkit": 0.5340010735849505,
               "delta": 0.036133089317881506
             },
@@ -1339,7 +1339,7 @@
               "conf_id": 4,
               "is_active": false,
               "smiles": "O=[N+]([O-])c1ccc2c(c1)=[NH+][C@H]([C@@H](O)[C@@H](O)[C@H]1[NH+]=c3ccc([N+](=O)[O-])cc3=[NH+]1)[NH+]=2",
-              "metal_rocs": 0.5722762942314148,
+              "moloverlay": 0.5722762942314148,
               "rdkit": 0.5475416234235194,
               "delta": 0.024734670807895376
             },
@@ -1348,7 +1348,7 @@
               "conf_id": 6,
               "is_active": false,
               "smiles": "Cc1ccc(N2C(=O)C[C@@H]([NH+]3CCC(C4=c5ccccc5=[NH+]C4)CC3)C2=O)cc1",
-              "metal_rocs": 0.49781572818756104,
+              "moloverlay": 0.49781572818756104,
               "rdkit": 0.5186983637260867,
               "delta": -0.02088263553852565
             },
@@ -1357,7 +1357,7 @@
               "conf_id": 9,
               "is_active": false,
               "smiles": "O[C@H](C[NH2+]C[C@H]1COCCO1)COc1ccc(Cl)c(Cl)c1",
-              "metal_rocs": 0.5219417214393616,
+              "moloverlay": 0.5219417214393616,
               "rdkit": 0.5402444019278635,
               "delta": -0.01830268048850192
             },
@@ -1366,7 +1366,7 @@
               "conf_id": 7,
               "is_active": false,
               "smiles": "CCOc1ccc2c(c1)=[NH+][C@H](SCC(=O)N[C@H]1Nc3cc(OC)ccc3S1)[NH+]=2",
-              "metal_rocs": 0.5137954354286194,
+              "moloverlay": 0.5137954354286194,
               "rdkit": 0.4970481875679751,
               "delta": 0.0167472478606443
             }
@@ -1408,7 +1408,7 @@
               "conf_id": 4,
               "is_active": false,
               "smiles": "Cc1cccc(C[NH2+][C@H](C)c2cccc(S(N)(=O)=O)c2)c1",
-              "metal_rocs": 0.14732518792152405,
+              "moloverlay": 0.14732518792152405,
               "rdkit": 0.019176030239103053,
               "delta": 0.128149157682421
             },
@@ -1417,7 +1417,7 @@
               "conf_id": 1,
               "is_active": false,
               "smiles": "S=C1[NH+]=N[C@@H](c2cc[nH+]cc2)N1/N=C/c1ccc(Cl)cc1Cl",
-              "metal_rocs": 0.1616758555173874,
+              "moloverlay": 0.1616758555173874,
               "rdkit": 0.06330796367953415,
               "delta": 0.09836789183785324
             },
@@ -1426,7 +1426,7 @@
               "conf_id": 6,
               "is_active": false,
               "smiles": "COc1ccc(NC(=S)Nc2cccc(C)c2C)cn1",
-              "metal_rocs": 0.1244935393333435,
+              "moloverlay": 0.1244935393333435,
               "rdkit": 0.0376384152569037,
               "delta": 0.0868551240764398
             },
@@ -1435,7 +1435,7 @@
               "conf_id": 7,
               "is_active": false,
               "smiles": "C[NH+](C)CC(C)(C)CN1C(=O)/C(=C/c2ccc(Cl)cc2)SC1=S",
-              "metal_rocs": 0.081501305103302,
+              "moloverlay": 0.081501305103302,
               "rdkit": 0.0016098372695226265,
               "delta": 0.07989146783377937
             },
@@ -1444,7 +1444,7 @@
               "conf_id": 7,
               "is_active": false,
               "smiles": "O=C(NCC[NH+]1CCCCC1)c1ccc(C[NH+]2CCn3cccc3[C@H]2c2ccccc2F)o1",
-              "metal_rocs": 0.06999778747558594,
+              "moloverlay": 0.06999778747558594,
               "rdkit": 0.001655698638032721,
               "delta": 0.06834208883755322
             }
@@ -1486,7 +1486,7 @@
               "conf_id": 4,
               "is_active": false,
               "smiles": "Cc1cccc(C[NH2+][C@H](C)c2cccc(S(N)(=O)=O)c2)c1",
-              "metal_rocs": 0.6962500512599945,
+              "moloverlay": 0.6962500512599945,
               "rdkit": 0.5635090449432442,
               "delta": 0.13274100631675034
             },
@@ -1495,7 +1495,7 @@
               "conf_id": 1,
               "is_active": false,
               "smiles": "S=C1[NH+]=N[C@@H](c2cc[nH+]cc2)N1/N=C/c1ccc(Cl)cc1Cl",
-              "metal_rocs": 0.6884512156248093,
+              "moloverlay": 0.6884512156248093,
               "rdkit": 0.5900523605291244,
               "delta": 0.09839885509568491
             },
@@ -1504,7 +1504,7 @@
               "conf_id": 6,
               "is_active": false,
               "smiles": "COc1ccc(NC(=S)Nc2cccc(C)c2C)cn1",
-              "metal_rocs": 0.6772750020027161,
+              "moloverlay": 0.6772750020027161,
               "rdkit": 0.5857534190830063,
               "delta": 0.0915215829197098
             },
@@ -1513,7 +1513,7 @@
               "conf_id": 7,
               "is_active": false,
               "smiles": "C[NH+](C)CC(C)(C)CN1C(=O)/C(=C/c2ccc(Cl)cc2)SC1=S",
-              "metal_rocs": 0.6238616108894348,
+              "moloverlay": 0.6238616108894348,
               "rdkit": 0.5442131719544531,
               "delta": 0.07964843893498175
             },
@@ -1522,7 +1522,7 @@
               "conf_id": 3,
               "is_active": false,
               "smiles": "CCCC[C@@H]([NH3+])c1nc(C(=O)NC2CC(C)(C)[NH2+]C(C)(C)C2)co1",
-              "metal_rocs": 0.6547505557537079,
+              "moloverlay": 0.6547505557537079,
               "rdkit": 0.5780709053660547,
               "delta": 0.07667965038765323
             }
@@ -1534,7 +1534,7 @@
           "opt_param": 0.5,
           "enrichment": {
             "shape": {
-              "metal_rocs": {
+              "moloverlay": {
                 "roc_auc": 0.7851321585903231,
                 "bedroc_20": 0.4757794938104328,
                 "ef_1pct": 19.685714285714287,
@@ -1554,7 +1554,7 @@
               }
             },
             "color": {
-              "metal_rocs": {
+              "moloverlay": {
                 "roc_auc": 0.5793832599119008,
                 "bedroc_20": 0.09708307836002848,
                 "ef_1pct": 2.460714285714286,
@@ -1574,7 +1574,7 @@
               }
             },
             "combo": {
-              "metal_rocs": {
+              "moloverlay": {
                 "roc_auc": 0.7565418502202814,
                 "bedroc_20": 0.3815889457011869,
                 "ef_1pct": 22.146428571428572,
@@ -1624,7 +1624,7 @@
       },
       "enrichment": {
         "shape": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.5250700093345623,
             "bedroc_20": 0.14825623244738292,
             "ef_1pct": 8.116127070983433,
@@ -1645,7 +1645,7 @@
           "molecule_spearman": 0.9999281304128488
         },
         "color": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.6148905125334948,
             "bedroc_20": 0.18671231579012498,
             "ef_1pct": 8.502609312458834,
@@ -1666,7 +1666,7 @@
           "molecule_spearman": 0.9992853317221148
         },
         "combo": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.5734449347768595,
             "bedroc_20": 0.19883562021590326,
             "ef_1pct": 11.594467244262047,
@@ -1724,7 +1724,7 @@
               "conf_id": 8,
               "is_active": false,
               "smiles": "C[C@H]1O[C@@H](c2cc3c(cc2Cl)OCO3)N[C@H]1C[NH+]1CCCC[C@@H]1c1nc2ccccc2[nH]1",
-              "metal_rocs": 0.5649782419204712,
+              "moloverlay": 0.5649782419204712,
               "rdkit": 0.6205448218189864,
               "delta": -0.05556657989851521
             },
@@ -1733,7 +1733,7 @@
               "conf_id": 0,
               "is_active": false,
               "smiles": "C=CCN(C(=O)CSc1nnc(C)s1)c1nc(-c2ccc(Cl)c(Cl)c2)cs1",
-              "metal_rocs": 0.6463989615440369,
+              "moloverlay": 0.6463989615440369,
               "rdkit": 0.6937265674459818,
               "delta": -0.04732760590194496
             },
@@ -1742,7 +1742,7 @@
               "conf_id": 7,
               "is_active": false,
               "smiles": "CCCCc1ccc(NC(=O)/C=C/c2ccc(-c3ccc(C)c(Cl)c3)o2)cc1",
-              "metal_rocs": 0.6162222623825073,
+              "moloverlay": 0.6162222623825073,
               "rdkit": 0.5716406163411033,
               "delta": 0.04458164604140402
             },
@@ -1751,7 +1751,7 @@
               "conf_id": 4,
               "is_active": false,
               "smiles": "O=C(NCCc1coc(-c2ccccc2)n1)C1(c2ccc(Br)cc2)CCCC1",
-              "metal_rocs": 0.5574913024902344,
+              "moloverlay": 0.5574913024902344,
               "rdkit": 0.6020561080786371,
               "delta": -0.0445648055884027
             },
@@ -1760,7 +1760,7 @@
               "conf_id": 7,
               "is_active": false,
               "smiles": "CC[NH+]1CCN(C(=O)c2csc(CSc3nnc(-c4ccco4)n3-c3cccc(Cl)c3)n2)CC1",
-              "metal_rocs": 0.5223767161369324,
+              "moloverlay": 0.5223767161369324,
               "rdkit": 0.47804558770857936,
               "delta": 0.04433112842835302
             }
@@ -1802,7 +1802,7 @@
               "conf_id": 9,
               "is_active": false,
               "smiles": "Cc1ccn2c(N)c(-c3ccc(Cl)c(Cl)c3)nc2c1",
-              "metal_rocs": 0.01708819530904293,
+              "moloverlay": 0.01708819530904293,
               "rdkit": 0.11578892536251435,
               "delta": -0.09870073005347142
             },
@@ -1811,7 +1811,7 @@
               "conf_id": 7,
               "is_active": false,
               "smiles": "Cc1ccc2nc(N3CCN(C(=O)c4ccc(Cl)cc4Cl)CC3)sc2c1",
-              "metal_rocs": 0.005012675188481808,
+              "moloverlay": 0.005012675188481808,
               "rdkit": 0.09909753570116948,
               "delta": -0.09408486051268768
             },
@@ -1820,7 +1820,7 @@
               "conf_id": 5,
               "is_active": false,
               "smiles": "Cc1ccccc1/N=C1\\SCCCN1C(=O)COc1c(C)cc(Cl)cc1C",
-              "metal_rocs": 0.013368334621191025,
+              "moloverlay": 0.013368334621191025,
               "rdkit": 0.10169876332672119,
               "delta": -0.08833042870553016
             },
@@ -1829,7 +1829,7 @@
               "conf_id": 7,
               "is_active": false,
               "smiles": "O=S(=O)(c1ccccc1)n1c(/C=C/c2ccccc2Cl)nc2ccccc21",
-              "metal_rocs": 0.08646389842033386,
+              "moloverlay": 0.08646389842033386,
               "rdkit": 0.002252083531756952,
               "delta": 0.08421181488857692
             },
@@ -1838,7 +1838,7 @@
               "conf_id": 6,
               "is_active": false,
               "smiles": "Cc1ccc(-c2ccc(/C=C/C(=O)Nc3ccc(OC(F)(F)F)cc3)o2)cc1Cl",
-              "metal_rocs": 0.04222873970866203,
+              "moloverlay": 0.04222873970866203,
               "rdkit": 0.1255213152863713,
               "delta": -0.08329257557770928
             }
@@ -1880,7 +1880,7 @@
               "conf_id": 2,
               "is_active": false,
               "smiles": "O=C(N/N=C/c1cccc(Br)c1)[C@@H]1C=C(c2ccc(Cl)c(Cl)c2)N=N1",
-              "metal_rocs": 0.5927437581121922,
+              "moloverlay": 0.5927437581121922,
               "rdkit": 0.6989317595773484,
               "delta": -0.10618800146515628
             },
@@ -1889,7 +1889,7 @@
               "conf_id": 4,
               "is_active": false,
               "smiles": "CC(C)Cc1nnc(/N=C([O-])/C(C#N)=C/c2ccc(-c3ccc(Cl)c(Cl)c3)o2)s1",
-              "metal_rocs": 0.5898884739726782,
+              "moloverlay": 0.5898884739726782,
               "rdkit": 0.6895937187942104,
               "delta": -0.0997052448215322
             },
@@ -1898,7 +1898,7 @@
               "conf_id": 9,
               "is_active": false,
               "smiles": "Cc1ccn2c(N)c(-c3ccc(Cl)c(Cl)c3)nc2c1",
-              "metal_rocs": 0.6009689774364233,
+              "moloverlay": 0.6009689774364233,
               "rdkit": 0.6981916673032328,
               "delta": -0.09722268986680949
             },
@@ -1907,7 +1907,7 @@
               "conf_id": 7,
               "is_active": false,
               "smiles": "Cc1ccc2nc(N3CCN(C(=O)c4ccc(Cl)cc4Cl)CC3)sc2c1",
-              "metal_rocs": 0.6489249905571342,
+              "moloverlay": 0.6489249905571342,
               "rdkit": 0.7429893201433823,
               "delta": -0.09406432958624811
             },
@@ -1916,7 +1916,7 @@
               "conf_id": 5,
               "is_active": false,
               "smiles": "Cc1ccccc1/N=C1\\SCCCN1C(=O)COc1c(C)cc(Cl)cc1C",
-              "metal_rocs": 0.5577711723744869,
+              "moloverlay": 0.5577711723744869,
               "rdkit": 0.6450979799531609,
               "delta": -0.08732680757867395
             }
@@ -1928,7 +1928,7 @@
           "opt_param": 0.5,
           "enrichment": {
             "shape": {
-              "metal_rocs": {
+              "moloverlay": {
                 "roc_auc": 0.5189867692953212,
                 "bedroc_20": 0.1463825156688081,
                 "ef_1pct": 8.502609312458834,
@@ -1948,7 +1948,7 @@
               }
             },
             "color": {
-              "metal_rocs": {
+              "moloverlay": {
                 "roc_auc": 0.6361044521698737,
                 "bedroc_20": 0.17835916501682073,
                 "ef_1pct": 8.889091553934236,
@@ -1968,7 +1968,7 @@
               }
             },
             "combo": {
-              "metal_rocs": {
+              "moloverlay": {
                 "roc_auc": 0.5824758546617755,
                 "bedroc_20": 0.20261988519042887,
                 "ef_1pct": 11.980949485737447,
@@ -2018,7 +2018,7 @@
       },
       "enrichment": {
         "shape": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.7394741715098057,
             "bedroc_20": 0.217966234809095,
             "ef_1pct": 5.221434151556268,
@@ -2039,7 +2039,7 @@
           "molecule_spearman": 0.9999887218030575
         },
         "color": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.5978118297371232,
             "bedroc_20": 0.09562072433990339,
             "ef_1pct": 2.0512777023971056,
@@ -2060,7 +2060,7 @@
           "molecule_spearman": 0.9991631042447403
         },
         "combo": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.733149979394992,
             "bedroc_20": 0.21656775670908282,
             "ef_1pct": 7.645671436207393,
@@ -2118,7 +2118,7 @@
               "conf_id": 4,
               "is_active": false,
               "smiles": "CCOC(=O)C1=C(C)N=C2SC=C(/C=C(\\[O-])NCCN3CCOCC3)N2[C@@H]1c1cccc(Cl)c1",
-              "metal_rocs": 0.47487974166870117,
+              "moloverlay": 0.47487974166870117,
               "rdkit": 0.3740913344242403,
               "delta": 0.10078840724446086
             },
@@ -2127,7 +2127,7 @@
               "conf_id": 5,
               "is_active": false,
               "smiles": "COc1ccc(CCN(CC(=O)NCc2ccc(F)cc2)C(=O)c2snc(C(N)=O)c2N)cc1OC",
-              "metal_rocs": 0.48514264822006226,
+              "moloverlay": 0.48514264822006226,
               "rdkit": 0.40664279139203113,
               "delta": 0.07849985682803112
             },
@@ -2136,7 +2136,7 @@
               "conf_id": 6,
               "is_active": false,
               "smiles": "CCCCCCCC(=O)OC[C@H](CO[P@@](=O)([O-])OC1[C@@H](O)[C@@H](O)C(O)[C@@H](O)[C@H]1O)OC(=O)CCCCCCC",
-              "metal_rocs": 0.34355679154396057,
+              "moloverlay": 0.34355679154396057,
               "rdkit": 0.4141952723443013,
               "delta": -0.07063848080034074
             },
@@ -2145,7 +2145,7 @@
               "conf_id": 8,
               "is_active": false,
               "smiles": "[H]/N=C1\\S/C(=C\\c2ccccc2OCC(=O)Nc2ccc(F)cc2)C(=O)N1c1ccccc1C(F)(F)F",
-              "metal_rocs": 0.46660709381103516,
+              "moloverlay": 0.46660709381103516,
               "rdkit": 0.39974537517945397,
               "delta": 0.06686171863158119
             },
@@ -2154,7 +2154,7 @@
               "conf_id": 9,
               "is_active": false,
               "smiles": "COc1cc(/C=C(\\C#N)C(=O)Nc2ccc(C(=O)[O-])cc2)ccc1OCc1ccc(Cl)cc1",
-              "metal_rocs": 0.4069693982601166,
+              "moloverlay": 0.4069693982601166,
               "rdkit": 0.35392234734195405,
               "delta": 0.05304705091816253
             }
@@ -2196,7 +2196,7 @@
               "conf_id": 5,
               "is_active": false,
               "smiles": "COc1ccc(CCN(CC(=O)NCc2ccc(F)cc2)C(=O)c2snc(C(N)=O)c2N)cc1OC",
-              "metal_rocs": 0.12384628504514694,
+              "moloverlay": 0.12384628504514694,
               "rdkit": 0.0024186630512582634,
               "delta": 0.12142762199388868
             },
@@ -2205,7 +2205,7 @@
               "conf_id": 6,
               "is_active": false,
               "smiles": "COc1ccc2[nH]cc(CCNC(=O)[C@@H]3CN(C(=O)[C@H]4CC=CCC4)CC34CC[NH2+]CC4)c2c1",
-              "metal_rocs": 0.017374524846673012,
+              "moloverlay": 0.017374524846673012,
               "rdkit": 0.1386962527856404,
               "delta": -0.1213217279389674
             },
@@ -2214,7 +2214,7 @@
               "conf_id": 0,
               "is_active": false,
               "smiles": "CCOc1ccc2nc(SCC(=O)NCCc3ccc(S(N)(=O)=O)cc3)sc2c1",
-              "metal_rocs": 0.0004152868059463799,
+              "moloverlay": 0.0004152868059463799,
               "rdkit": 0.1102835904538094,
               "delta": -0.10986830364786301
             },
@@ -2223,7 +2223,7 @@
               "conf_id": 6,
               "is_active": false,
               "smiles": "CCOc1ccc(-c2c(C)sc3nc(C)nc(Nc4ccc(F)c(Cl)c4)c23)cc1",
-              "metal_rocs": 0.002967157168313861,
+              "moloverlay": 0.002967157168313861,
               "rdkit": 0.11084599881897754,
               "delta": -0.10787884165066368
             },
@@ -2232,7 +2232,7 @@
               "conf_id": 5,
               "is_active": false,
               "smiles": "COc1ccc(-c2nc3cc(C)ccc3cc2CN[C@H](C)c2cccs2)cc1",
-              "metal_rocs": 0.02860020287334919,
+              "moloverlay": 0.02860020287334919,
               "rdkit": 0.13230830241770816,
               "delta": -0.10370809954435897
             }
@@ -2274,7 +2274,7 @@
               "conf_id": 5,
               "is_active": false,
               "smiles": "COc1ccc(CCN(CC(=O)NCc2ccc(F)cc2)C(=O)c2snc(C(N)=O)c2N)cc1OC",
-              "metal_rocs": 0.6089889332652092,
+              "moloverlay": 0.6089889332652092,
               "rdkit": 0.4090614544432894,
               "delta": 0.1999274788219198
             },
@@ -2283,7 +2283,7 @@
               "conf_id": 4,
               "is_active": false,
               "smiles": "CCOC(=O)C1=C(C)N=C2SC=C(/C=C(\\[O-])NCCN3CCOCC3)N2[C@@H]1c1cccc(Cl)c1",
-              "metal_rocs": 0.5117749609053135,
+              "moloverlay": 0.5117749609053135,
               "rdkit": 0.3820276424770176,
               "delta": 0.1297473184282959
             },
@@ -2292,7 +2292,7 @@
               "conf_id": 8,
               "is_active": false,
               "smiles": "[H]/N=C1\\S/C(=C\\c2ccccc2OCC(=O)Nc2ccc(F)cc2)C(=O)N1c1ccccc1C(F)(F)F",
-              "metal_rocs": 0.5427471175789833,
+              "moloverlay": 0.5427471175789833,
               "rdkit": 0.41865071830337397,
               "delta": 0.12409639927560934
             },
@@ -2301,7 +2301,7 @@
               "conf_id": 6,
               "is_active": false,
               "smiles": "COc1ccc2[nH]cc(CCNC(=O)[C@@H]3CN(C(=O)[C@H]4CC=CCC4)CC34CC[NH2+]CC4)c2c1",
-              "metal_rocs": 0.43835620023310184,
+              "moloverlay": 0.43835620023310184,
               "rdkit": 0.5608586794704491,
               "delta": -0.12250247923734725
             },
@@ -2310,7 +2310,7 @@
               "conf_id": 0,
               "is_active": false,
               "smiles": "CCOc1ccc2nc(SCC(=O)NCCc3ccc(S(N)(=O)=O)cc3)sc2c1",
-              "metal_rocs": 0.4001265380647965,
+              "moloverlay": 0.4001265380647965,
               "rdkit": 0.5102899378854351,
               "delta": -0.11016339982063861
             }
@@ -2322,7 +2322,7 @@
           "opt_param": 0.5,
           "enrichment": {
             "shape": {
-              "metal_rocs": {
+              "moloverlay": {
                 "roc_auc": 0.738476279608492,
                 "bedroc_20": 0.21579031687294717,
                 "ef_1pct": 4.848474569302248,
@@ -2342,7 +2342,7 @@
               }
             },
             "color": {
-              "metal_rocs": {
+              "moloverlay": {
                 "roc_auc": 0.5712411833745389,
                 "bedroc_20": 0.08758873122687878,
                 "ef_1pct": 1.6783181201430863,
@@ -2362,7 +2362,7 @@
               }
             },
             "combo": {
-              "metal_rocs": {
+              "moloverlay": {
                 "roc_auc": 0.7313743372264814,
                 "bedroc_20": 0.21531149148344006,
                 "ef_1pct": 7.272711853953374,
@@ -2412,7 +2412,7 @@
       },
       "enrichment": {
         "shape": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.5998403554872459,
             "bedroc_20": 0.09792876419851337,
             "ef_1pct": 3.829214826624153,
@@ -2433,7 +2433,7 @@
           "molecule_spearman": 0.9999877520358568
         },
         "color": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.634841153239598,
             "bedroc_20": 0.1791040728258773,
             "ef_1pct": 7.658429653248306,
@@ -2454,7 +2454,7 @@
           "molecule_spearman": 0.9996335522848347
         },
         "combo": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.6388002932719552,
             "bedroc_20": 0.1621486533917959,
             "ef_1pct": 8.247539626575099,
@@ -2512,7 +2512,7 @@
               "conf_id": 7,
               "is_active": true,
               "smiles": "Cc1nc(CCCCCCC(=O)c2ccccc2)n2nc(N3CCCC3)ccc12",
-              "metal_rocs": 0.5503032207489014,
+              "moloverlay": 0.5503032207489014,
               "rdkit": 0.4825930211722556,
               "delta": 0.06771019957664576
             },
@@ -2521,7 +2521,7 @@
               "conf_id": 2,
               "is_active": false,
               "smiles": "Cc1noc(C)c1S(=O)(=O)N(C)C(=O)c1cc(C)n(Cc2ccco2)c1C",
-              "metal_rocs": 0.48557913303375244,
+              "moloverlay": 0.48557913303375244,
               "rdkit": 0.5469041694597586,
               "delta": -0.061325036426006174
             },
@@ -2530,7 +2530,7 @@
               "conf_id": 6,
               "is_active": false,
               "smiles": "O=C([O-])c1cc(/C=C/c2ccc(OCc3cn4ccccc4n3)cc2)nc2ccccc12",
-              "metal_rocs": 0.4335305988788605,
+              "moloverlay": 0.4335305988788605,
               "rdkit": 0.38520181026929423,
               "delta": 0.04832878860956624
             },
@@ -2539,7 +2539,7 @@
               "conf_id": 8,
               "is_active": false,
               "smiles": "Cc1cc(-c2nc([C@H]3CC(=O)N([C@H]4CCc5ccccc54)C3)no2)[nH]n1",
-              "metal_rocs": 0.5145838260650635,
+              "moloverlay": 0.5145838260650635,
               "rdkit": 0.560016128204882,
               "delta": -0.045432302139818526
             },
@@ -2548,7 +2548,7 @@
               "conf_id": 4,
               "is_active": false,
               "smiles": "O=C(Cc1csc(-c2ccco2)n1)N[C@@H](c1cccs1)C1CCCC1",
-              "metal_rocs": 0.5309003591537476,
+              "moloverlay": 0.5309003591537476,
               "rdkit": 0.48744457880338077,
               "delta": 0.04345578035036679
             }
@@ -2590,7 +2590,7 @@
               "conf_id": 8,
               "is_active": false,
               "smiles": "O=C([C@@H]1CCCN(S(=O)(=O)c2ccc3c(c2)OCCCO3)C1)N1CCOCC1",
-              "metal_rocs": 0.1380363553762436,
+              "moloverlay": 0.1380363553762436,
               "rdkit": 0.008606287313448714,
               "delta": 0.1294300680627949
             },
@@ -2599,7 +2599,7 @@
               "conf_id": 0,
               "is_active": false,
               "smiles": "Cc1nc(-c2ccc(Cl)cc2)nc2c1CC(N)=C(C(=O)N1CCCC1)S2",
-              "metal_rocs": 0.12618550658226013,
+              "moloverlay": 0.12618550658226013,
               "rdkit": 0.026722781866833023,
               "delta": 0.09946272471542711
             },
@@ -2608,7 +2608,7 @@
               "conf_id": 6,
               "is_active": false,
               "smiles": "CC(C)NS(=O)(=O)c1cccc(C(=O)OCC(=O)c2cccc(C(F)(F)F)c2)c1",
-              "metal_rocs": 0.05650845170021057,
+              "moloverlay": 0.05650845170021057,
               "rdkit": 0.14867637874027884,
               "delta": -0.09216792704006826
             },
@@ -2617,7 +2617,7 @@
               "conf_id": 8,
               "is_active": false,
               "smiles": "Cc1cc(F)cc2c1N(C(=O)c1cccc(NC(=O)c3ccco3)c1)CCC2",
-              "metal_rocs": 0.05258402228355408,
+              "moloverlay": 0.05258402228355408,
               "rdkit": 0.14198319838643128,
               "delta": -0.0893991761028772
             },
@@ -2626,7 +2626,7 @@
               "conf_id": 1,
               "is_active": false,
               "smiles": "Nc1nccc(-c2ccc(Br)s2)n1",
-              "metal_rocs": 0.15233264863491058,
+              "moloverlay": 0.15233264863491058,
               "rdkit": 0.06302284411926462,
               "delta": 0.08930980451564596
             }
@@ -2668,7 +2668,7 @@
               "conf_id": 8,
               "is_active": false,
               "smiles": "O=C([C@@H]1CCCN(S(=O)(=O)c2ccc3c(c2)OCCCO3)C1)N1CCOCC1",
-              "metal_rocs": 0.6264554113149643,
+              "moloverlay": 0.6264554113149643,
               "rdkit": 0.4883758732301399,
               "delta": 0.13807953808482437
             },
@@ -2677,7 +2677,7 @@
               "conf_id": 8,
               "is_active": false,
               "smiles": "Cc1ccc([C@H](NC(=O)NCC2CC2)c2ccccc2)cc1",
-              "metal_rocs": 0.5751500617625425,
+              "moloverlay": 0.5751500617625425,
               "rdkit": 0.6760679349741913,
               "delta": -0.1009178732116488
             },
@@ -2686,7 +2686,7 @@
               "conf_id": 0,
               "is_active": false,
               "smiles": "Cc1nc(-c2ccc(Cl)cc2)nc2c1CC(N)=C(C(=O)N1CCCC1)S2",
-              "metal_rocs": 0.6227255761623383,
+              "moloverlay": 0.6227255761623383,
               "rdkit": 0.5233395178679532,
               "delta": 0.09938605829438507
             },
@@ -2695,7 +2695,7 @@
               "conf_id": 0,
               "is_active": false,
               "smiles": "Cn1c(/C(C#N)=C/c2ccc3c(c2)CCO3)nnc1-c1ccccc1",
-              "metal_rocs": 0.5983823835849762,
+              "moloverlay": 0.5983823835849762,
               "rdkit": 0.5087740038967857,
               "delta": 0.08960837968819046
             },
@@ -2704,7 +2704,7 @@
               "conf_id": 8,
               "is_active": false,
               "smiles": "Cc1cc(F)cc2c1N(C(=O)c1cccc(NC(=O)c3ccco3)c1)CCC2",
-              "metal_rocs": 0.6085672080516815,
+              "moloverlay": 0.6085672080516815,
               "rdkit": 0.6981364355182574,
               "delta": -0.08956922746657592
             }
@@ -2716,7 +2716,7 @@
           "opt_param": 0.5,
           "enrichment": {
             "shape": {
-              "metal_rocs": {
+              "moloverlay": {
                 "roc_auc": 0.6032667724694181,
                 "bedroc_20": 0.0971825646346381,
                 "ef_1pct": 3.829214826624153,
@@ -2736,7 +2736,7 @@
               }
             },
             "color": {
-              "metal_rocs": {
+              "moloverlay": {
                 "roc_auc": 0.637541756616256,
                 "bedroc_20": 0.1949148156506789,
                 "ef_1pct": 8.542094613238495,
@@ -2756,7 +2756,7 @@
               }
             },
             "combo": {
-              "metal_rocs": {
+              "moloverlay": {
                 "roc_auc": 0.6377583565737163,
                 "bedroc_20": 0.16667048131530945,
                 "ef_1pct": 8.542094613238495,
@@ -2806,7 +2806,7 @@
       },
       "enrichment": {
         "shape": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.8120601560533819,
             "bedroc_20": 0.37119343280180084,
             "ef_1pct": 17.157635467980295,
@@ -2827,7 +2827,7 @@
           "molecule_spearman": 0.9999950584515248
         },
         "color": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.6751812232570152,
             "bedroc_20": 0.22479363930456092,
             "ef_1pct": 6.863054187192119,
@@ -2848,7 +2848,7 @@
           "molecule_spearman": 0.9996891071350148
         },
         "combo": {
-          "metal_rocs": {
+          "moloverlay": {
             "roc_auc": 0.7985527309338382,
             "bedroc_20": 0.40794208690826356,
             "ef_1pct": 15.441871921182265,
@@ -2906,7 +2906,7 @@
               "conf_id": 4,
               "is_active": false,
               "smiles": "N/C(=N\\O)c1ccc(Sc2ccc(F)c(F)c2)c(F)c1",
-              "metal_rocs": 0.5166553258895874,
+              "moloverlay": 0.5166553258895874,
               "rdkit": 0.553884515751825,
               "delta": -0.037229189862237555
             },
@@ -2915,7 +2915,7 @@
               "conf_id": 6,
               "is_active": false,
               "smiles": "O=C(CSc1nncn1-c1ccccc1F)N1CCC(c2nc3ccccc3s2)CC1",
-              "metal_rocs": 0.3993558883666992,
+              "moloverlay": 0.3993558883666992,
               "rdkit": 0.43153449337625355,
               "delta": -0.03217860500955433
             },
@@ -2924,7 +2924,7 @@
               "conf_id": 7,
               "is_active": false,
               "smiles": "COc1ccc(/C=N/N2CC[NH+](C3c4ccccc4-c4ccccc43)CC2)cc1",
-              "metal_rocs": 0.5171099305152893,
+              "moloverlay": 0.5171099305152893,
               "rdkit": 0.48949712616108115,
               "delta": 0.027612804354208154
             },
@@ -2933,7 +2933,7 @@
               "conf_id": 0,
               "is_active": false,
               "smiles": "Cc1ccc(C(=O)NNC(=O)c2cnc(Cl)c(Cl)c2)c(O)c1",
-              "metal_rocs": 0.4687854051589966,
+              "moloverlay": 0.4687854051589966,
               "rdkit": 0.494903143194051,
               "delta": -0.026117738035054405
             },
@@ -2942,7 +2942,7 @@
               "conf_id": 8,
               "is_active": false,
               "smiles": "COc1cc(C[NH2+]Cc2ccccc2)cc(Br)c1OC[C@H](O)c1ccc2c(c1)OCCO2",
-              "metal_rocs": 0.4601818025112152,
+              "moloverlay": 0.4601818025112152,
               "rdkit": 0.48531572861837946,
               "delta": -0.02513392610716425
             }
@@ -2984,7 +2984,7 @@
               "conf_id": 7,
               "is_active": false,
               "smiles": "CCn1c2ccccc2c2cc(CN3CC[NH+](Cc4cccnc4)CC3)ccc21",
-              "metal_rocs": 0.20046748220920563,
+              "moloverlay": 0.20046748220920563,
               "rdkit": 0.07002496316302027,
               "delta": 0.13044251904618537
             },
@@ -2993,7 +2993,7 @@
               "conf_id": 8,
               "is_active": false,
               "smiles": "COc1ccc2cc(CN3CCN(S(=O)(=O)c4ccc(F)c(F)c4)CC3)c(Cl)nc2c1",
-              "metal_rocs": 0.12458033859729767,
+              "moloverlay": 0.12458033859729767,
               "rdkit": 0.021690320462529795,
               "delta": 0.10289001813476788
             },
@@ -3002,7 +3002,7 @@
               "conf_id": 9,
               "is_active": false,
               "smiles": "O=S(=O)(c1ccc(N2CC[NH+](Cc3c(Cl)cccc3Cl)CC2)nc1)N1CCOCC1",
-              "metal_rocs": 0.09964819252490997,
+              "moloverlay": 0.09964819252490997,
               "rdkit": 0.005036824957202677,
               "delta": 0.0946113675677073
             },
@@ -3011,7 +3011,7 @@
               "conf_id": 8,
               "is_active": false,
               "smiles": "Oc1ccccc1[C@@H]1CC(c2ccc3c(c2)OCO3)=N[C@H](c2ccc(Br)cc2)[NH2+]1",
-              "metal_rocs": 0.046660833060741425,
+              "moloverlay": 0.046660833060741425,
               "rdkit": 0.12282548299363912,
               "delta": -0.07616464993289769
             },
@@ -3020,7 +3020,7 @@
               "conf_id": 6,
               "is_active": false,
               "smiles": "O=C(CSc1nncn1-c1ccccc1F)N1CCC(c2nc3ccccc3s2)CC1",
-              "metal_rocs": 0.021336017176508904,
+              "moloverlay": 0.021336017176508904,
               "rdkit": 0.07965268623637871,
               "delta": -0.058316669059869805
             }
@@ -3062,7 +3062,7 @@
               "conf_id": 7,
               "is_active": false,
               "smiles": "CCn1c2ccccc2c2cc(CN3CC[NH+](Cc4cccnc4)CC3)ccc21",
-              "metal_rocs": 0.7043420821428299,
+              "moloverlay": 0.7043420821428299,
               "rdkit": 0.5727594713997597,
               "delta": 0.1315826107430702
             },
@@ -3071,7 +3071,7 @@
               "conf_id": 9,
               "is_active": false,
               "smiles": "O=S(=O)(c1ccc(N2CC[NH+](Cc3c(Cl)cccc3Cl)CC2)nc1)N1CCOCC1",
-              "metal_rocs": 0.5691153854131699,
+              "moloverlay": 0.5691153854131699,
               "rdkit": 0.46412292923593973,
               "delta": 0.10499245617723013
             },
@@ -3080,7 +3080,7 @@
               "conf_id": 8,
               "is_active": false,
               "smiles": "COc1ccc2cc(CN3CCN(S(=O)(=O)c4ccc(F)c(F)c4)CC3)c(Cl)nc2c1",
-              "metal_rocs": 0.6207321137189865,
+              "moloverlay": 0.6207321137189865,
               "rdkit": 0.5206409482358254,
               "delta": 0.1000911654831611
             },
@@ -3089,7 +3089,7 @@
               "conf_id": 6,
               "is_active": false,
               "smiles": "O=C(CSc1nncn1-c1ccccc1F)N1CCC(c2nc3ccccc3s2)CC1",
-              "metal_rocs": 0.4206919055432081,
+              "moloverlay": 0.4206919055432081,
               "rdkit": 0.5111871796126323,
               "delta": -0.09049527406942415
             },
@@ -3098,7 +3098,7 @@
               "conf_id": 8,
               "is_active": false,
               "smiles": "Oc1ccccc1[C@@H]1CC(c2ccc3c(c2)OCO3)=N[C@H](c2ccc(Br)cc2)[NH2+]1",
-              "metal_rocs": 0.7246452495455742,
+              "moloverlay": 0.7246452495455742,
               "rdkit": 0.8008423468774292,
               "delta": -0.07619709733185498
             }
@@ -3110,7 +3110,7 @@
           "opt_param": 0.5,
           "enrichment": {
             "shape": {
-              "metal_rocs": {
+              "moloverlay": {
                 "roc_auc": 0.8149018374024904,
                 "bedroc_20": 0.3746650389675046,
                 "ef_1pct": 17.157635467980295,
@@ -3130,7 +3130,7 @@
               }
             },
             "color": {
-              "metal_rocs": {
+              "moloverlay": {
                 "roc_auc": 0.6417958721369329,
                 "bedroc_20": 0.22273797944046603,
                 "ef_1pct": 5.147290640394089,
@@ -3150,7 +3150,7 @@
               }
             },
             "combo": {
-              "metal_rocs": {
+              "moloverlay": {
                 "roc_auc": 0.7995947646614932,
                 "bedroc_20": 0.4065274067929294,
                 "ef_1pct": 15.441871921182265,

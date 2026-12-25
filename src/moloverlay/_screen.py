@@ -15,8 +15,8 @@ from typing import BinaryIO, Literal
 
 import numpy as np
 
-from metalrocs import _core
-from metalrocs._overlay import (
+from moloverlay import _core
+from moloverlay._overlay import (
     Scores,
     _check_bool,
     _check_clash_weight,
@@ -33,10 +33,10 @@ from metalrocs._overlay import (
     _start_mode,
     _Starts,
 )
-from metalrocs._query import ShapeQuery
-from metalrocs._rdkit_io import _check_positive_int
-from metalrocs._shapeset import ShapeSet
-from metalrocs._shapeset_io import decode_names, encode_names
+from moloverlay._query import ShapeQuery
+from moloverlay._rdkit_io import _check_positive_int
+from moloverlay._shapeset import ShapeSet
+from moloverlay._shapeset_io import decode_names, encode_names
 
 _Fusion = Literal["max", "mean", "rrf"]
 _Database = ShapeSet | Iterable[str | PathLike[str]]
@@ -134,7 +134,7 @@ def screen(
 
     Molecule indices from distinct shards are independent. Ties prefer the
     earlier shard, conformer, and query. Transforms are computed for the final
-    hits only. Pass ``mmap=False`` to load legacy archives.
+    hits only. Pass ``mmap=False`` to copy archive arrays into memory instead of memory-mapping.
     """
     return _screen_database(
         queries,
@@ -497,7 +497,7 @@ def _rank_rrf(
     gconf_cursor = 0
     entity_total = 0
 
-    with tempfile.TemporaryDirectory(prefix="metalrocs-rank-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="moloverlay-rank-") as tmp:
         tmp_dir = Path(tmp)
         spool = _QuerySpool(tmp_dir)
         try:
@@ -1261,6 +1261,16 @@ def knn(
     neighbors per row, breaking score ties by conformer index.
     """
     k = min(_check_positive_int(k, "k"), len(database) - 1)
+    if k == 0:
+        _check_ranking_metric(by)
+        _check_positive_int(block_size, "block_size")
+        _check_opt_param(opt_param)
+        yield (
+            slice(0, len(database)),
+            np.empty((len(database), 0), dtype=np.intp),
+            np.empty((len(database), 0), dtype=np.float32),
+        )
+        return
     blocks = all_vs_all(database, by=by, block_size=block_size, opt_param=opt_param)
     for _, group in groupby(blocks, key=lambda block: block[0].start):
         for step, (q_rows, db_rows, scores) in enumerate(group):

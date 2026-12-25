@@ -4,36 +4,36 @@ Write aligned coordinates and score properties to SDF from CLI, Python, or HTTP 
 
 ## Sub-features
 
-- `aligned-cli` exports ranked poses from `metalrocs screen --sdf --source` using embedded `0x80000010`/`0x80000011` source spans and fingerprint metadata or fallback linear scanning across plain SDF, legacy span-less archives, gzipped SDF, FIFOs, 3D CXSMILES, grouped sharded SDF, and `.sq` clash queries.
-- `aligned-python` exports selected rows (`Scores` or `MoleculeScores`) through `write_aligned_sdf`, including grouped concatenated archives sharing a source identity (section `0x80000013` in `.mrocs` or the `source_id` key in `.npz`).
-- `aligned-http` requests `"aligned_sdf": true` (including exclusions / `clash_overlap`) from a running `metalrocs serve` instance configured with `--source`.
-- `aligned-pymol` screens and displays the query and hits in PyMOL via `scripts/metalrocs_viewer.py`.
-- `aligned-chimerax` screens and displays the query and hits in ChimeraX via `scripts/metalrocs_viewer.py`.
+- `aligned-cli` exports ranked poses from `moloverlay screen --sdf --source` using embedded `0x80000003`/`0x80000004` source spans and fingerprint metadata or fallback linear scanning across plain SDF, span-less Python-saved archives, gzipped SDF, FIFOs, 3D CXSMILES, grouped sharded SDF, and `.sq` clash queries.
+- `aligned-python` exports selected rows (`Scores` or `MoleculeScores`) through `write_aligned_sdf`, including grouped concatenated archives sharing a source identity (section `0x80000002` in `.shapes`).
+- `aligned-http` requests `"aligned_sdf": true` (including exclusions / `clash_overlap`) from a running `moloverlay serve` instance configured with `--source`.
+- `aligned-pymol` screens and displays the query and hits in PyMOL via `scripts/moloverlay_viewer.py`.
+- `aligned-chimerax` screens and displays the query and hits in ChimeraX via `scripts/moloverlay_viewer.py`.
 - `aligned-notebook` displays the original query and first exported hit with `py3Dmol` in JupyterLab.
 
 ## How to get to it (user POV)
 
-- Pass `--sdf` and `--source` (one shared source or one per shard) to `metalrocs screen`, or call `write_aligned_sdf` in Python.
+- Pass `--sdf` and `--source` (one shared source or one per shard) to `moloverlay screen`, or call `write_aligned_sdf` in Python.
 - Send `"aligned_sdf": true` in JSON `POST /screen` to a server started with `--source`.
-- In PyMOL, register and run `metalrocs_screen`. In ChimeraX, use `runscript`. In a notebook, load the query and first exported SDF record into `py3Dmol`.
+- In PyMOL, register and run `moloverlay_screen`. In ChimeraX, use `runscript`. In a notebook, load the query and first exported SDF record into `py3Dmol`.
 
 ## Driving it with the CLI, Python, and a molecular viewer
 
 Use the Launch archive and query SDF. Drive CLI exports (embedded spans, span-less fallback, gzipped `--source`, FIFO `--source`, CXSMILES `--source`, grouped sharded SDF, and `.sq` clash queries), Python `write_aligned_sdf` (`MoleculeScores` + grouped concat), HTTP `aligned_sdf`, and probe desktop/notebook prerequisites.
 
 ```bash
-record aligned-cli "$MR_CLI" screen "$MR_WORK/query.sdf" "$MR_WORK/library.mrocs" --top-k 2 \
-  --csv "$MR_EVIDENCE/aligned.csv" --sdf "$MR_EVIDENCE/aligned-cli.sdf" --source "$MR_WORK/library.sdf"
+record aligned-cli "$MO_CLI" screen "$MO_WORK/query.sdf" "$MO_WORK/library.shapes" --top-k 2 \
+  --csv "$MO_EVIDENCE/aligned.csv" --sdf "$MO_EVIDENCE/aligned-cli.sdf" --source "$MO_WORK/library.sdf"
 
-record aligned-fixtures "$MR_PY" -c '
+record aligned-fixtures "$MO_PY" -c '
 import gzip
 import sys
 from pathlib import Path
 from rdkit import Chem
-from metalrocs import ShapeQuery, ShapeSet
+from moloverlay import ShapeQuery, ShapeSet
 
 work = Path(sys.argv[1])
-ShapeSet.load(work / "library.mrocs").save(work / "aligned-legacy.mrocs")
+ShapeSet.load(work / "library.shapes").save(work / "aligned-legacy.shapes")
 (work / "aligned-lib.sdf.gz").write_bytes(gzip.compress((work / "library.sdf").read_bytes()))
 (work / "aligned-lib.cxsmiles").write_text(
     "# header\nCCC |(0,0,0;1.5,0,0;2,1,0.5)| propane\nCC |(0,0,0;1.5,0,0.5)| ethane\n",
@@ -53,55 +53,55 @@ with Chem.SDWriter(str(work / "aligned-grouped.sdf")) as writer:
 q_shape = ShapeSet.from_sdf(work / "query.sdf")
 q0 = Chem.SDMolSupplier(str(work / "query.sdf"), removeHs=False)[0].GetConformer().GetPositions()[0]
 ShapeQuery(q_shape).with_exclusions([q0], [1.5], weights=[1.0]).save(work / "aligned-query.sq")
-' "$MR_WORK"
+' "$MO_WORK"
 
-record aligned-prep-grouped "$MR_CLI" prepare "$MR_WORK/aligned-grouped.sdf" "$MR_WORK/aligned-grouped-shards" \
+record aligned-prep-grouped "$MO_CLI" prepare "$MO_WORK/aligned-grouped.sdf" "$MO_WORK/aligned-grouped-shards" \
   --shard-size 2 --group-by _Name
-record aligned-prep-cx "$MR_CLI" prepare "$MR_WORK/aligned-lib.cxsmiles" "$MR_WORK/aligned-cx.mrocs"
-record aligned-grouped-cli "$MR_CLI" screen "$MR_WORK/query.sdf" "$MR_WORK"/aligned-grouped-shards/*.mrocs \
-  --per-conformer --top-k 1 --sdf "$MR_EVIDENCE/aligned-grouped.sdf" --source "$MR_WORK/aligned-grouped.sdf"
-record aligned-legacy-cli "$MR_CLI" screen "$MR_WORK/query.sdf" "$MR_WORK/aligned-legacy.mrocs" \
-  --top-k 2 --sdf "$MR_EVIDENCE/aligned-legacy.sdf" --source "$MR_WORK/library.sdf"
-record aligned-gz-cli "$MR_CLI" screen "$MR_WORK/query.sdf" "$MR_WORK/library.mrocs" \
-  --top-k 2 --sdf "$MR_EVIDENCE/aligned-gz.sdf" --source "$MR_WORK/aligned-lib.sdf.gz"
-record aligned-cx-cli "$MR_CLI" screen "$MR_WORK/aligned-cx-query.cxsmiles" "$MR_WORK/aligned-cx.mrocs" \
-  --by shape --top-k 1 --sdf "$MR_EVIDENCE/aligned-cx.sdf" --source "$MR_WORK/aligned-lib.cxsmiles"
-record aligned-clash-cli "$MR_CLI" screen "$MR_WORK/aligned-query.sq" "$MR_WORK/library.mrocs" \
-  --top-k 2 --clash-weight 0.5 --csv "$MR_EVIDENCE/aligned-clash.csv" \
-  --sdf "$MR_EVIDENCE/aligned-clash.sdf" --source "$MR_WORK/library.sdf"
+record aligned-prep-cx "$MO_CLI" prepare "$MO_WORK/aligned-lib.cxsmiles" "$MO_WORK/aligned-cx.shapes"
+record aligned-grouped-cli "$MO_CLI" screen "$MO_WORK/query.sdf" "$MO_WORK"/aligned-grouped-shards/*.shapes \
+  --per-conformer --top-k 1 --sdf "$MO_EVIDENCE/aligned-grouped.sdf" --source "$MO_WORK/aligned-grouped.sdf"
+record aligned-legacy-cli "$MO_CLI" screen "$MO_WORK/query.sdf" "$MO_WORK/aligned-legacy.shapes" \
+  --top-k 2 --sdf "$MO_EVIDENCE/aligned-legacy.sdf" --source "$MO_WORK/library.sdf"
+record aligned-gz-cli "$MO_CLI" screen "$MO_WORK/query.sdf" "$MO_WORK/library.shapes" \
+  --top-k 2 --sdf "$MO_EVIDENCE/aligned-gz.sdf" --source "$MO_WORK/aligned-lib.sdf.gz"
+record aligned-cx-cli "$MO_CLI" screen "$MO_WORK/aligned-cx-query.cxsmiles" "$MO_WORK/aligned-cx.shapes" \
+  --by shape --top-k 1 --sdf "$MO_EVIDENCE/aligned-cx.sdf" --source "$MO_WORK/aligned-lib.cxsmiles"
+record aligned-clash-cli "$MO_CLI" screen "$MO_WORK/aligned-query.sq" "$MO_WORK/library.shapes" \
+  --top-k 2 --clash-weight 0.5 --csv "$MO_EVIDENCE/aligned-clash.csv" \
+  --sdf "$MO_EVIDENCE/aligned-clash.sdf" --source "$MO_WORK/library.sdf"
 
-mkfifo "$MR_WORK/aligned-lib.fifo"
-cat "$MR_WORK/library.sdf" > "$MR_WORK/aligned-lib.fifo" &
-MR_FIFO_PID=$!
-record aligned-fifo-cli "$MR_CLI" screen "$MR_WORK/query.sdf" "$MR_WORK/library.mrocs" \
-  --top-k 2 --sdf "$MR_EVIDENCE/aligned-fifo.sdf" --source "$MR_WORK/aligned-lib.fifo"
-wait "$MR_FIFO_PID" || true
-unset MR_FIFO_PID
+mkfifo "$MO_WORK/aligned-lib.fifo"
+cat "$MO_WORK/library.sdf" > "$MO_WORK/aligned-lib.fifo" &
+MO_FIFO_PID=$!
+record aligned-fifo-cli "$MO_CLI" screen "$MO_WORK/query.sdf" "$MO_WORK/library.shapes" \
+  --top-k 2 --sdf "$MO_EVIDENCE/aligned-fifo.sdf" --source "$MO_WORK/aligned-lib.fifo"
+wait "$MO_FIFO_PID" || true
+unset MO_FIFO_PID
 
-if [[ -z ${MR_URL:-} || -z ${MR_SERVER_PID:-} ]] || ! jobs -pr | grep -Fx "$MR_SERVER_PID" >/dev/null; then
-  if [[ -n ${MR_SERVER_PID:-} ]]; then
-    stop_child "$MR_SERVER_PID" || true
-    unset MR_SERVER_PID
+if [[ -z ${MO_URL:-} || -z ${MO_SERVER_PID:-} ]] || ! jobs -pr | grep -Fx "$MO_SERVER_PID" >/dev/null; then
+  if [[ -n ${MO_SERVER_PID:-} ]]; then
+    stop_child "$MO_SERVER_PID" || true
+    unset MO_SERVER_PID
   fi
-  MR_URL=
-  MR_SERVE=("$MR_CLI" serve "$MR_WORK/library.mrocs" --source "$MR_WORK/library.sdf" --host 127.0.0.1 --port 0)
-  printf '%q ' "${MR_SERVE[@]}" > "$MR_EVIDENCE/serve-aligned.command"
-  printf '\n' >> "$MR_EVIDENCE/serve-aligned.command"
-  "${MR_SERVE[@]}" > "$MR_EVIDENCE/serve-aligned.stdout" 2> "$MR_EVIDENCE/serve-aligned.stderr" &
-  MR_SERVER_PID=$!
+  MO_URL=
+  MO_SERVE=("$MO_CLI" serve "$MO_WORK/library.shapes" --source "$MO_WORK/library.sdf" --host 127.0.0.1 --port 0)
+  printf '%q ' "${MO_SERVE[@]}" > "$MO_EVIDENCE/serve-aligned.command"
+  printf '\n' >> "$MO_EVIDENCE/serve-aligned.command"
+  "${MO_SERVE[@]}" > "$MO_EVIDENCE/serve-aligned.stdout" 2> "$MO_EVIDENCE/serve-aligned.stderr" &
+  MO_SERVER_PID=$!
   for ((attempt = 0; attempt < 100; attempt++)); do
-    MR_URL=$(sed -n 's/^metalrocs listening on //p' "$MR_EVIDENCE/serve-aligned.stderr")
-    if [[ -n $MR_URL ]]; then break; fi
-    if ! kill -0 "$MR_SERVER_PID" 2>/dev/null; then break; fi
+    MO_URL=$(sed -n 's/^moloverlay listening on //p' "$MO_EVIDENCE/serve-aligned.stderr")
+    if [[ -n $MO_URL ]]; then break; fi
+    if ! kill -0 "$MO_SERVER_PID" 2>/dev/null; then break; fi
     sleep 0.1
   done
-  if [[ ! $MR_URL =~ ^http://127\.0\.0\.1:[1-9][0-9]*$ ]]; then
-    cat "$MR_EVIDENCE/serve-aligned.stderr" >&2
+  if [[ ! $MO_URL =~ ^http://127\.0\.0\.1:[1-9][0-9]*$ ]]; then
+    cat "$MO_EVIDENCE/serve-aligned.stderr" >&2
     exit 1
   fi
 fi
 
-record aligned-python-and-readback "$MR_PY" -c '
+record aligned-python-and-readback "$MO_PY" -c '
 import csv
 import json
 import sys
@@ -111,7 +111,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 import numpy as np
 from rdkit import Chem
-from metalrocs import ShapeQuery, ShapeSet, overlay, write_aligned_sdf
+from moloverlay import ShapeQuery, ShapeSet, overlay, write_aligned_sdf
 
 work, evidence, url = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
 query_mol = Chem.SDMolSupplier(str(work / "query.sdf"), removeHs=False)[0]
@@ -138,7 +138,7 @@ assert py_mols[0].GetIntProp("mol_index") == 1 and py_mols[0].GetIntProp("conf_i
 assert py_mols[0].GetDoubleProp("clash_overlap") > 0.0
 np.testing.assert_allclose(py_mols[0].GetConformer().GetPositions(), expected, atol=1e-3)
 
-shards = sorted((work / "aligned-grouped-shards").glob("*.mrocs"))
+shards = sorted((work / "aligned-grouped-shards").glob("*.shapes"))
 grouped_concat = ShapeSet.concat([ShapeSet.load(p) for p in shards])
 grouped_mols = list(Chem.SDMolSupplier(str(work / "aligned-grouped.sdf"), removeHs=False))
 write_aligned_sdf(
@@ -194,15 +194,15 @@ assert len(http_mols) == 2 and http_mols[0].GetProp("_Name") == "matched-diol"
 assert http_mols[0].GetDoubleProp("clash_overlap") > 0.0
 np.testing.assert_allclose(http_mols[0].GetConformer().GetPositions(), expected, atol=1e-3)
 print("aligned-python-and-readback ok: CLI(indexed/legacy/gz/fifo/grouped/cxsmiles/clash), Python, and HTTP")
-' "$MR_WORK" "$MR_EVIDENCE" "${MR_URL:?}"
-cat "$MR_EVIDENCE/aligned-python-and-readback.stdout"
+' "$MO_WORK" "$MO_EVIDENCE" "${MO_URL:?}"
+cat "$MO_EVIDENCE/aligned-python-and-readback.stdout"
 ```
 
 Probe external desktop and notebook prerequisites cleanly, then keep the service running while running PyMOL or ChimeraX using the printed commands (for `aligned-pymol`, `aligned-chimerax`, and `aligned-notebook`):
 
 ```bash
 chx=$(ls -d /Applications/ChimeraX*.app/Contents/MacOS/ChimeraX 2>/dev/null | head -n 1 || command -v chimerax || true)
-nb_prereqs=$("$MR_PY" -c '
+nb_prereqs=$("$MO_PY" -c '
 import json, shlex, shutil, subprocess, sys
 from pathlib import Path
 
@@ -342,7 +342,7 @@ def probe_kernel(jupyter):
                     "try:\n",
                     "    import py3Dmol, rdkit\n",
                     "except ImportError as exc:\n",
-                    "    raise RuntimeError(\"METALROCS_PROBE_\" + \"IMPORT_ERROR: \" + str(exc)) from None\n",
+                    "    raise RuntimeError(\"MOLOVERLAY_PROBE_\" + \"IMPORT_ERROR: \" + str(exc)) from None\n",
                 ],
             }],
             "metadata": {},
@@ -385,7 +385,7 @@ def probe_kernel(jupyter):
         msg = detail[-1] if detail else f"exit {res.returncode}"
         log_lines.append(f"cmd: {shlex.join(cmd)} -> rc={res.returncode}: {msg}")
         log_output(name, stdout_text, stderr_text)
-        is_import_err = "METALROCS_PROBE_IMPORT_ERROR:" in combined
+        is_import_err = "MOLOVERLAY_PROBE_IMPORT_ERROR:" in combined
         if not is_import_err:
             had_non_import_error = True
         summaries.append(f"{name}: {msg}")
@@ -401,24 +401,24 @@ nb_status = probe_kernel(jupyter)
 log_path.write_text("\n".join(log_lines) + "\n", encoding="utf-8")
 print(f"jupyter-lab: {jlab_status}")
 print(f"py3Dmol+rdkit kernel: {nb_status}")
-' "$MR_WORK" "$MR_EVIDENCE/notebook-probe.log")
+' "$MO_WORK" "$MO_EVIDENCE/notebook-probe.log")
 {
-  command -v pymol >/dev/null && echo "pymol: available ($(command -v pymol))" || echo "pymol: MISSING prerequisite (scripts/metalrocs_viewer.py)"
-  [[ -n $chx ]] && echo "chimerax: available ($chx)" || echo "chimerax: MISSING prerequisite (scripts/metalrocs_viewer.py)"
+  command -v pymol >/dev/null && echo "pymol: available ($(command -v pymol))" || echo "pymol: MISSING prerequisite (scripts/moloverlay_viewer.py)"
+  [[ -n $chx ]] && echo "chimerax: available ($chx)" || echo "chimerax: MISSING prerequisite (scripts/moloverlay_viewer.py)"
   printf '%s\n' "$nb_prereqs"
-} | tee "$MR_EVIDENCE/viewer-prereqs.txt"
+} | tee "$MO_EVIDENCE/viewer-prereqs.txt"
 
-if [[ -n ${MR_CHX_STAGE:-} && ${MR_CHX_STAGE_OWNER:-} == "$MR_WORK" && ! -L $MR_CHX_STAGE && -f $MR_CHX_STAGE/.metalrocs-verify-stage ]]; then
-  rm -rf -- "$MR_CHX_STAGE"
+if [[ -n ${MO_CHX_STAGE:-} && ${MO_CHX_STAGE_OWNER:-} == "$MO_WORK" && ! -L $MO_CHX_STAGE && -f $MO_CHX_STAGE/.moloverlay-verify-stage ]]; then
+  rm -rf -- "$MO_CHX_STAGE"
 fi
-unset MR_CHX_STAGE MR_CHX_STAGE_OWNER
-MR_CHX_STAGE=$(mktemp -d /tmp/metalrocs-chx.XXXXXXXX)
-: > "$MR_CHX_STAGE/.metalrocs-verify-stage"
-MR_CHX_STAGE_OWNER=$MR_WORK
-cp "$MR_REPO/scripts/metalrocs_viewer.py" "$MR_CHX_STAGE/metalrocs_viewer.py"
-cp "$MR_WORK/query.sdf" "$MR_CHX_STAGE/query.sdf"
+unset MO_CHX_STAGE MO_CHX_STAGE_OWNER
+MO_CHX_STAGE=$(mktemp -d /tmp/moloverlay-chx.XXXXXXXX)
+: > "$MO_CHX_STAGE/.moloverlay-verify-stage"
+MO_CHX_STAGE_OWNER=$MO_WORK
+cp "$MO_REPO/scripts/moloverlay_viewer.py" "$MO_CHX_STAGE/moloverlay_viewer.py"
+cp "$MO_WORK/query.sdf" "$MO_CHX_STAGE/query.sdf"
 if [[ -n ${chx:-} ]]; then
-  cat > "$MR_CHX_STAGE/chimerax_verify.py" <<'PY'
+  cat > "$MO_CHX_STAGE/chimerax_verify.py" <<'PY'
 import os
 import shutil
 from pathlib import Path
@@ -426,10 +426,10 @@ import numpy as np
 from chimerax.atomic import AtomicStructure
 from chimerax.core.commands import run
 
-os.chdir(os.environ["MR_CHX_STAGE"])
-url = os.environ["MR_CHX_URL"]
+os.chdir(os.environ["MO_CHX_STAGE"])
+url = os.environ["MO_CHX_URL"]
 Path("chimerax.cxc").write_text(
-    f"runscript metalrocs_viewer.py query.sdf 2 {url}\nhide #3 models\nview\n",
+    f"runscript moloverlay_viewer.py query.sdf 2 {url}\nhide #3 models\nview\n",
     encoding="utf-8",
 )
 run(session, "open chimerax.cxc")
@@ -439,55 +439,55 @@ assert names == ["query-diol", "matched-diol", "cyclohexane"], names
 err = float(np.max(np.abs(models[1].atoms.coords - models[0].atoms.coords)))
 assert err < 0.001, err
 run(session, "save chimerax-overlay.png width 640 height 420")
-shutil.copy2("chimerax.cxc", os.environ["MR_CHX_CXC"])
-shutil.copy2("chimerax-overlay.png", os.environ["MR_CHX_PNG"])
-Path(os.environ["MR_CHX_LOG"]).write_text(
+shutil.copy2("chimerax.cxc", os.environ["MO_CHX_CXC"])
+shutil.copy2("chimerax-overlay.png", os.environ["MO_CHX_PNG"])
+Path(os.environ["MO_CHX_LOG"]).write_text(
     f"models={names}\nmax_coord_err={err:.6f} A\n", encoding="utf-8"
 )
 PY
   (
-    cd "$MR_CHX_STAGE"
+    cd "$MO_CHX_STAGE"
     record aligned-chimerax env \
-      TMPDIR="$MR_CHX_STAGE" \
+      TMPDIR="$MO_CHX_STAGE" \
       NO_PROXY="127.0.0.1,localhost${NO_PROXY:+,$NO_PROXY}" \
       no_proxy="127.0.0.1,localhost${no_proxy:+,$no_proxy}" \
-      MR_CHX_STAGE="$MR_CHX_STAGE" \
-      MR_CHX_URL="${MR_URL:?}" \
-      MR_CHX_CXC="$MR_EVIDENCE/chimerax.cxc" \
-      MR_CHX_PNG="$MR_EVIDENCE/chimerax-overlay.png" \
-      MR_CHX_LOG="$MR_EVIDENCE/chimerax-readback.txt" \
+      MO_CHX_STAGE="$MO_CHX_STAGE" \
+      MO_CHX_URL="${MO_URL:?}" \
+      MO_CHX_CXC="$MO_EVIDENCE/chimerax.cxc" \
+      MO_CHX_PNG="$MO_EVIDENCE/chimerax-overlay.png" \
+      MO_CHX_LOG="$MO_EVIDENCE/chimerax-readback.txt" \
       "$chx" --exit chimerax_verify.py
   )
-  test -s "$MR_EVIDENCE/chimerax-readback.txt"
-  test -s "$MR_EVIDENCE/chimerax-overlay.png"
-  cat "$MR_EVIDENCE/chimerax-readback.txt"
+  test -s "$MO_EVIDENCE/chimerax-readback.txt"
+  test -s "$MO_EVIDENCE/chimerax-overlay.png"
+  cat "$MO_EVIDENCE/chimerax-readback.txt"
 fi
 
-"$MR_PY" -c '
+"$MO_PY" -c '
 import os, shlex, sys
 script, stage, url = sys.argv[1:4]
 no_proxy_upper = "127.0.0.1,localhost" + ("," + os.environ["NO_PROXY"] if os.environ.get("NO_PROXY") else "")
 no_proxy_lower = "127.0.0.1,localhost" + ("," + os.environ["no_proxy"] if os.environ.get("no_proxy") else "")
 print(f"/cmd.run({script!r})")
-print(f"metalrocs_screen {stage}/query.sdf, 2, {url}")
+print(f"moloverlay_screen {stage}/query.sdf, 2, {url}")
 print(
     f"# Start ChimeraX from {stage} with "
     f"TMPDIR={shlex.quote(stage)} "
     f"NO_PROXY={shlex.quote(no_proxy_upper)} "
     f"no_proxy={shlex.quote(no_proxy_lower)}, then run:"
 )
-print(f"runscript metalrocs_viewer.py query.sdf 2 {url}")
-' "$MR_REPO/scripts/metalrocs_viewer.py" "$MR_CHX_STAGE" "${MR_URL:?}"
+print(f"runscript moloverlay_viewer.py query.sdf 2 {url}")
+' "$MO_REPO/scripts/moloverlay_viewer.py" "$MO_CHX_STAGE" "${MO_URL:?}"
 ```
 
-- **PyMOL.** Require the three objects `metalrocs_query`, `metalrocs_hit_001`, and `metalrocs_hit_002`. To automate, put the two commands in `$MR_EVIDENCE/pymol.pml` and run `env NO_PROXY="127.0.0.1,localhost${NO_PROXY:+,$NO_PROXY}" no_proxy="127.0.0.1,localhost${no_proxy:+,$no_proxy}" pymol -ck "$MR_EVIDENCE/pymol.pml"`. Read the query and top hit coordinates with `cmd.get_coords` and compare within `0.001 Å`. Use query sticks and hit spheres so both are visible in the saved PNG. Retain the command file, object and coordinate readback, and image.
-- **ChimeraX.** In a fresh session, require `query-diol` followed by `matched-diol` and `cyclohexane` in hit rank order. Hide the second hit (`#3`) and check the first hit superimposes on the query. Note that the automated verification stages `metalrocs_viewer.py`, `query.sdf`, and `chimerax_verify.py` inside a clean `/tmp/metalrocs-chx.XXXXXXXX` directory (`MR_CHX_STAGE`) and runs ChimeraX from `$MR_CHX_STAGE` with `TMPDIR="$MR_CHX_STAGE"` and loopback `NO_PROXY`/`no_proxy` exemptions so the unquoted `runscript metalrocs_viewer.py query.sdf 2 {url}` command (and the printed PyMOL comma-argument command) stay free of spaces, commas, and quotes even when the caller's `TMPDIR` or repository path contains them, then copies retained artifacts to `$MR_EVIDENCE` via `MR_CHX_*` environment variables and removes `$MR_CHX_STAGE` during `Cleanup` (`--offscreen` on macOS lacks EGL for `save` PNG capture). The UCSF desktop app requires its own license. [ChimeraX downloads](https://www.rbvi.ucsf.edu/chimerax/download.html)
+- **PyMOL.** Require the three objects `moloverlay_query`, `moloverlay_hit_001`, and `moloverlay_hit_002`. To automate, put the two commands in `$MO_EVIDENCE/pymol.pml` and run `env NO_PROXY="127.0.0.1,localhost${NO_PROXY:+,$NO_PROXY}" no_proxy="127.0.0.1,localhost${no_proxy:+,$no_proxy}" pymol -ck "$MO_EVIDENCE/pymol.pml"`. Read the query and top hit coordinates with `cmd.get_coords` and compare within `0.001 Å`. Use query sticks and hit spheres so both are visible in the saved PNG. Retain the command file, object and coordinate readback, and image.
+- **ChimeraX.** In a fresh session, require `query-diol` followed by `matched-diol` and `cyclohexane` in hit rank order. Hide the second hit (`#3`) and check the first hit superimposes on the query. Note that the automated verification stages `moloverlay_viewer.py`, `query.sdf`, and `chimerax_verify.py` inside a clean `/tmp/moloverlay-chx.XXXXXXXX` directory (`MO_CHX_STAGE`) and runs ChimeraX from `$MO_CHX_STAGE` with `TMPDIR="$MO_CHX_STAGE"` and loopback `NO_PROXY`/`no_proxy` exemptions so the unquoted `runscript moloverlay_viewer.py query.sdf 2 {url}` command (and the printed PyMOL comma-argument command) stay free of spaces, commas, and quotes even when the caller's `TMPDIR` or repository path contains them, then copies retained artifacts to `$MO_EVIDENCE` via `MO_CHX_*` environment variables and removes `$MO_CHX_STAGE` during `Cleanup` (`--offscreen` on macOS lacks EGL for `save` PNG capture). The UCSF desktop app requires its own license. [ChimeraX downloads](https://www.rbvi.ucsf.edu/chimerax/download.html)
 - **Notebook.** Copy the retained query and CLI export into a disposable notebook directory as `query.sdf` and `hits.sdf`. Execute the py3Dmol recipe in a kernel with RDKit and py3Dmol. Check that the first record is `matched-diol` and its coordinates match the query within `0.001 Å`. Open the executed notebook in JupyterLab and check that its canvas shows blue query bonds and orange hit atoms. Retain the executed `.ipynb` and browser screenshot. [Notebook recipe](../../../../docs/cookbook.md#view-the-top-hit-in-a-notebook)
 
 ## Gotchas
 
-- `--source` must preserve the record order and heavy-atom counts used to prepare each archive (for `--group-by` archives, pass the flat input SDF used for each archive; CLI and HTTP export resolve `_record_index` against each shard's supplied source, while a matching source identity (section `0x80000013` in `.mrocs` or the `source_id` key in `.npz`) is required when combining grouped shards through `ShapeSet.concat` to preserve `_record_index`). Aligning an atom subset requires applying the transform to the original molecule in Python.
+- `--source` must preserve the record order and heavy-atom counts used to prepare each archive (for `--group-by` archives, pass the flat input SDF used for each archive; CLI and HTTP export resolve `_record_index` against each shard's supplied source, while a matching source identity (section `0x80000002` in `.shapes`) is required when combining grouped shards through `ShapeSet.concat` to preserve `_record_index`). Aligning an atom subset requires applying the transform to the original molecule in Python.
 - All three aligned-SDF paths (`write_aligned_sdf`, CLI `--sdf`, and HTTP `aligned_sdf`) emit `mol_index`, `conf_id`, shape/color/combo Tanimotos, and (when exclusions are present) `clash_overlap`. `write_aligned_sdf` additionally writes `overlap`, `color_overlap`, Tversky, and `scaled_color` tags, whereas CLI and HTTP exports additionally write `rank`, `score`, `query_index`, and `shard_index`.
 - PyMOL's `run` command can treat surrounding quotes as part of the path. The generated Python console command passes the literal path to `cmd.run`.
-- Viewer integration needs a real PyMOL, ChimeraX, or `py3Dmol` + JupyterLab installation (not installed by `uv sync --extra rdkit --extra parquet`). Record missing applications in `$MR_EVIDENCE/viewer-prereqs.txt`.
+- Viewer integration needs a real PyMOL, ChimeraX, or `py3Dmol` + JupyterLab installation (not installed by `uv sync --extra rdkit --extra parquet`). Record missing applications in `$MO_EVIDENCE/viewer-prereqs.txt`.
 - Close any viewer session opened for the run before cleanup.

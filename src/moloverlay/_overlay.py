@@ -8,9 +8,9 @@ from typing import Literal, TypeVar, get_args
 
 import numpy as np
 
-from metalrocs import _core
-from metalrocs._query import ShapeQuery
-from metalrocs._shapeset import ShapeSet, _as_float64_array
+from moloverlay import _core
+from moloverlay._query import ShapeQuery
+from moloverlay._shapeset import ShapeSet, _as_float64_array
 
 _RankingMetric = Literal[
     "combo", "shape", "color",
@@ -329,7 +329,7 @@ def overlay_shards(
 
     Load and submit one shard ahead while Metal overlays the current shard.
     Results are shard-local and use the archive's original molecule indices.
-    Pass ``mmap=False`` to load legacy archives.
+    Pass ``mmap=False`` to copy archive arrays into memory instead of memory-mapping.
     """
     opt = _check_opt_param(opt_param)
     use_color_grad = _check_bool(color_gradient, "color_gradient")

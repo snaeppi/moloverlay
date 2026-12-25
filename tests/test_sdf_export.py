@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 from rdkit import Chem
 
-from metalrocs import ShapeSet, overlay, overlay_batch, write_aligned_sdf
+from moloverlay import ShapeSet, overlay, overlay_batch, write_aligned_sdf
 
 
 @pytest.mark.parametrize("batched", [False, True])

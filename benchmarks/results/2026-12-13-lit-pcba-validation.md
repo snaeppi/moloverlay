@@ -1,6 +1,6 @@
 # LIT-PCBA virtual screening validation and ablations, 2026-12-13
 
-metal-rocs `b9304f2-dirty` with RDKit 2026.09.2 on 6 LIT-PCBA targets.
+moloverlay `b9304f2-dirty` with RDKit 2026.09.2 on 6 LIT-PCBA targets.
 Each target embeds all molecules with zero subsampling (10 ETKDGv3 conformers/mol, seed `0xF00D`). Covers 6 of 15 LIT-PCBA targets (ESR1_ago, ESR1_ant, PPARG, TP53, MTORC1, MAPK1) with zero molecule subsampling per target; pass `--lit-pcba-targets all` for all 15 targets.
 This report evaluates deterministic virtual screening enrichment only. Host throughput timings are omitted.
 

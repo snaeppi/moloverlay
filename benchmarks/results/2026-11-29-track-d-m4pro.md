@@ -30,9 +30,9 @@ Across 1,127,568 conformers on eight DUD-E targets, TanimotoCombo EF1% matched R
 Install each checkout into a separate directory and pass both directories to the benchmark. Run from the tuned checkout with the same Python and dependencies for both packages.
 
 ```sh
-uv pip install --target /tmp/metal-rocs-baseline --no-deps /path/to/baseline/checkout
-uv pip install --target /tmp/metal-rocs-tuned --no-deps .
-uv run python benchmarks/track_d.py /tmp/metal-rocs-baseline /tmp/metal-rocs-tuned
+uv pip install --target /tmp/moloverlay-baseline --no-deps /path/to/baseline/checkout
+uv pip install --target /tmp/moloverlay-tuned --no-deps .
+uv run python benchmarks/track_d.py /tmp/moloverlay-baseline /tmp/moloverlay-tuned
 ```
 
 The benchmark verifies the loaded package and extension paths in each worker, reuses the same archive, and prints sample details as JSON. The batched cases use 12 copies of the 14,990-conformer NCI library. Timing starts after the library is resident, except for the archive load and save rows. Run `uv run python benchmarks/run.py` for the standard RDKit comparison.

@@ -3,7 +3,7 @@
   "versions": {
     "numpy": "2.5.5",
     "python": "3.13.12",
-    "metal-rocs": "7ae5299"
+    "moloverlay": "7ae5299"
   },
   "machine": {
     "chip": "Apple M4 Pro",

@@ -10,23 +10,23 @@ Python callers can customize pharmacophore color force fields, evaluate exact Ga
 
 ## How to get to it (user POV)
 
-- Import `ColorForceField`, `ShapeQuery`, `electrostatic_score`, and `electrostatic_score_rdkit` from `metalrocs`.
-- Save custom force fields with `field.save("field.json")` (`ColorForceField.load`) for Python and `metalrocs prepare --force-field`.
-- Save queries with `query.save("query.sq")` (`ShapeQuery.load`) for Python, `metalrocs screen`, and base64 `sq` requests on `metalrocs serve`.
+- Import `ColorForceField`, `ShapeQuery`, `electrostatic_score`, and `electrostatic_score_rdkit` from `moloverlay`.
+- Save custom force fields with `field.save("field.json")` (`ColorForceField.load`) for Python and `moloverlay prepare --force-field`.
+- Save queries with `query.save("query.sq")` (`ShapeQuery.load`) for Python, `moloverlay screen`, and base64 `sq` requests on `moloverlay serve`.
 
 ## Driving it with Python
 
 Use the Launch SDF inputs (`query.sdf` and `library.sdf`) and run one Python verification script covering `ShapeQuery`, `ColorForceField`, `gaussian="exact"`, `ShapeInputOptions`, and electrostatics.
 
 ```bash
-record custom-queries-and-scoring "$MR_PY" -c '
+record custom-queries-and-scoring "$MO_PY" -c '
 import sys
 from pathlib import Path
 import numpy as np
 from rdkit import Chem
 from rdkit.Chem import rdShapeAlign
 from rdkit.Geometry import Point3D
-from metalrocs import (
+from moloverlay import (
     ColorForceField,
     ShapeQuery,
     ShapeSet,
@@ -38,7 +38,7 @@ from metalrocs import (
 
 work, evidence = map(Path, sys.argv[1:])
 query = ShapeSet.from_sdf(work / "query.sdf")
-library = ShapeSet.load(work / "library.mrocs", mmap=True)
+library = ShapeSet.load(work / "library.shapes", mmap=True)
 query_mol = Chem.SDMolSupplier(str(work / "query.sdf"), removeHs=False)[0]
 lib_mols = list(Chem.SDMolSupplier(str(work / "library.sdf"), removeHs=False))
 q_pos = query_mol.GetConformer().GetPositions()
@@ -123,8 +123,8 @@ print(
     f"custom ok: clash={clashed.clash_overlap[0]:.2f}->{pushed.clash_overlap[0]:.2f}, "
     f"md_propane_feats={len(lib_md[2].features)}, esp_gast={esp_gast[row]:.4f}, esp_mmff={esp_mmff[0]:.4f}"
 )
-' "$MR_WORK" "$MR_EVIDENCE"
-cat "$MR_EVIDENCE/custom-queries-and-scoring.stdout"
+' "$MO_WORK" "$MO_EVIDENCE"
+cat "$MO_EVIDENCE/custom-queries-and-scoring.stdout"
 ```
 
 ## Gotchas

@@ -477,7 +477,7 @@ wheels = [
 ]
 
 [[package]]
-name = "metal-rocs"
+name = "moloverlay"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

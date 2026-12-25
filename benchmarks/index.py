@@ -23,14 +23,14 @@ END = "<!-- end results index -->"
 SHA = re.compile(r"`([0-9a-f]{7,40}(?:-dirty)?)`")
 CHIP = re.compile(r"Apple M\d+(?: (?:Pro|Max|Ultra))?")
 HEADER = (
-    "| Date | Report | Kind | Chip | metal-rocs commit | Headline |",
+    "| Date | Report | Kind | Chip | moloverlay commit | Headline |",
     "| --- | --- | --- | --- | --- | --- |",
 )
 
 
 def headline(report: dict, kind: str) -> str:
     if kind == "throughput":
-        rate = report["throughput"]["metal-rocs"]["overlays_per_s"]["median"]
+        rate = report["throughput"]["moloverlay"]["overlays_per_s"]["median"]
         return f"{rate:,.0f} overlays/s"
     if kind == "enrichment":
         worst = max(
@@ -87,7 +87,7 @@ def chip_of(report: dict, prose: str) -> str:
 
 
 def commits_of(report: dict, prose: str) -> str:
-    version = report.get("versions", {}).get("metal-rocs")
+    version = report.get("versions", {}).get("moloverlay")
     if version:
         return f"`{version}`"
     named = [v for k, v in report.items() if k.endswith("commit") and isinstance(v, str)]

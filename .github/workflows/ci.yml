@@ -1,0 +1,72 @@
+name: CPU CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: cpu-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Build package and generate _core.pyi
+        run: uv sync --locked
+
+      - name: Check _core.pyi and public typing
+        run: |
+          pyi=$(uv run --locked python -c 'from pathlib import Path; import moloverlay._core as c; print(Path(c.__file__).with_name("_core.pyi"))')
+          test -s "$pyi"
+          uv run --locked --with mypy mypy --follow-imports=silent "$pyi"
+          uv run --locked --with mypy python -m mypy.stubtest moloverlay._core
+          uv run --locked --with mypy mypy --python-executable .venv/bin/python -c '
+          import moloverlay
+          from moloverlay import ColorForceField, ScreenHit, ShapeQuery, ShapeSet, all_vs_all, apply_transform, device_name, electrostatic_score, knn, overlay, overlay_batch, overlay_shards, score, score_batch, screen, write_aligned_sdf
+          name: str = device_name()
+          core_shapes: type[moloverlay._core.Shapes] = moloverlay._core.Shapes
+          '
+
+      - name: Check benchmarks results index
+        run: python3 benchmarks/index.py --check
+
+      - name: Run benchmark self-tests and CPU-only unit tests
+        run: |
+          uv run --locked python benchmarks/enrichment.py --self-test
+          uv run --locked python benchmarks/validation.py --self-test
+          uv run --locked python benchmarks/external_exact.py --self-test
+          uv run --locked pytest -q tests/test_benchmarks_index.py tests/test_enrichment_report.py
+
+      - name: Check benchmark SVG determinism
+        run: |
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          uv run --locked --only-group plot python benchmarks/plot.py --output-dir "$tmp"
+          diff -ru benchmarks/figures "$tmp"
+
+      - name: Check sdist packaging and metadata
+        run: |
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          uv build --sdist --out-dir "$tmp"
+          sdist=$(ls -1 "$tmp"/*.tar.gz)
+          tar -tzf "$sdist" | grep -qE '^moloverlay-[^/]+/CMakeLists\.txt$'
+          tar -tzf "$sdist" | grep -qE '^moloverlay-[^/]+/cmake/embed_metal\.cmake$'
+          tar -tzf "$sdist" | grep -qE '^moloverlay-[^/]+/LICENSE$'
+          tar -tzf "$sdist" | grep -qE '^moloverlay-[^/]+/THIRD_PARTY_LICENSES$'
+          tar -tzf "$sdist" | grep -qE '^moloverlay-[^/]+/docs/pypi\.md$'
+          tar -tzf "$sdist" | grep -qE '^moloverlay-[^/]+/src/moloverlay/kernels\.metal$'
+          tar -tzf "$sdist" | grep -qE '^moloverlay-[^/]+/src/moloverlay/py\.typed$'
+          if tar -tzf "$sdist" | grep -qE '(^|/)(tests|benchmarks|\.venv|\.agents|\.audit|\.claude|\.github|\.mypy_cache|\.pytest_cache)/'; then
+            echo "ERROR: sdist contains excluded directory" >&2
+            exit 1
+          fi
+          uvx twine check --strict "$sdist"

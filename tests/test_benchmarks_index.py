@@ -20,7 +20,7 @@ def run_index(directory: Path, *args: str) -> subprocess.CompletedProcess[str]:
 def _write_stage2_fixtures(results: Path) -> None:
     (results / "2026-12-13-resident-http.json").write_text(json.dumps({
         "date": "2026-12-13",
-        "versions": {"metal-rocs": "abc1234"},
+        "versions": {"moloverlay": "abc1234"},
         "machine": {"chip": "Apple M4 Pro"},
         "request": {"top_k": 25, "transforms": False},
         "libraries": [
@@ -45,7 +45,7 @@ def _write_stage2_fixtures(results: Path) -> None:
     (results / "2026-12-13-track-b.json").write_text(json.dumps({
         "kind": "track-b",
         "date": "2026-12-13",
-        "versions": {"metal-rocs": "abc1234"},
+        "versions": {"moloverlay": "abc1234"},
         "machine": {"chip": "Apple M4 Pro"},
         "rounds": 3,
         "runs": {
@@ -79,7 +79,7 @@ def _write_stage2_fixtures(results: Path) -> None:
         "dataset": "LIT-PCBA",
         "study": "lit-pcba",
         "confs_per_mol": 10,
-        "versions": {"metal-rocs": "abc1234"},
+        "versions": {"moloverlay": "abc1234"},
         "machine": {"gpu": "Apple M4 Pro"},
         "methods": ["pubchem_opt1", "mills_dean_opt05", "exclusions", "consensus", "esp_rescore"],
         "targets": [
@@ -109,7 +109,7 @@ def _write_stage2_fixtures(results: Path) -> None:
         "dataset": "DUD-E",
         "study": "dude-ablations",
         "confs_per_mol": 10,
-        "versions": {"metal-rocs": "abc1234"},
+        "versions": {"moloverlay": "abc1234"},
         "machine": {"gpu": "Apple M4 Pro"},
         "methods": ["pubchem_opt1", "pubchem_color_grad", "mills_dean_opt05", "exclusions", "esp_rescore"],
         "targets": [
@@ -127,7 +127,7 @@ def _write_stage2_fixtures(results: Path) -> None:
     }))
     (results / "2026-12-13-external-exact.json").write_text(json.dumps({
         "date": "2026-12-13",
-        "versions": {"metal-rocs": "abc1234"},
+        "versions": {"moloverlay": "abc1234"},
         "machine": {"chip": "Apple M4 Pro"},
         "exact_gaussian_cdpl": {
             "fixed_pose_shape_tanimoto": {"max_abs_diff": 3.2e-7, "mean_abs_diff": 4.1e-8},
@@ -150,7 +150,7 @@ def test_json_only_reports_keep_provenance_and_rerun_order(tmp_path) -> None:
     results.mkdir()
     for suffix in ("-10", "-2", ""):
         (results / f"2026-11-29-test{suffix}.json").write_text(
-            '{"targets": [], "versions": {"metal-rocs": "1234567-dirty"}}'
+            '{"targets": [], "versions": {"moloverlay": "1234567-dirty"}}'
         )
     readme = tmp_path / "README.md"
     original = "# Benchmarks\n\n<!-- begin results index -->\n<!-- end results index -->\n"

@@ -2,12 +2,9 @@ from __future__ import annotations
 
 import hashlib
 import json
-import lzma
 import os
 import struct
 import tempfile
-import zipfile
-import zlib
 from collections.abc import Mapping, Sequence
 from math import prod
 from mmap import ACCESS_READ, mmap as map_file
@@ -16,18 +13,17 @@ from typing import BinaryIO, Literal
 
 import numpy as np
 
-from metalrocs import _core
-from metalrocs._color import MAX_FEATURE_TYPE, ColorForceField, _alphas
+from moloverlay import _core
+from moloverlay._color import MAX_FEATURE_TYPE, ColorForceField, _alphas
 
-_LEGACY_MAGIC = np.frombuffer(b"MROCS001", dtype=np.uint8)
-_MAGIC = b"MROCSBIN"
+_MAGIC = b"MOLOVL01"
 _VERSION = 1
 _PAGE = 16 * 1024
 _HEADER = struct.Struct("<8sII")
 _SECTION = struct.Struct("<IIQQ")
 _SKIPPABLE = 1 << 31
-_SOURCE_SPANS_ID = _SKIPPABLE | 0x10
-_SOURCE_META_ID = _SKIPPABLE | 0x11
+_SOURCE_SPANS_ID = _SKIPPABLE | 3
+_SOURCE_META_ID = _SKIPPABLE | 4
 _ARRAYS = {
     1: ("atoms", np.dtype("<f4"), (4,)),
     2: ("offsets", np.dtype("<u4"), ()),
@@ -41,13 +37,13 @@ _ARRAYS = {
     10: ("degenerate_axes", np.dtype("?"), ()),
     11: ("force_field", np.dtype("u1"), ()),
     12: ("atom_weights", np.dtype("<f4"), ()),
-    14: ("feature_weights", np.dtype("<f4"), ()),
-    15: ("feature_radii", np.dtype("<f4"), ()),
-    16: ("gaussian", np.dtype("u1"), ()),
-    17: ("exclusions", np.dtype("<f8"), (5,)),
+    13: ("feature_weights", np.dtype("<f4"), ()),
+    14: ("feature_radii", np.dtype("<f4"), ()),
+    15: ("gaussian", np.dtype("u1"), ()),
+    16: ("exclusions", np.dtype("<f8"), (5,)),
+    17: ("record_index", np.dtype("<i8"), ()),
     _SKIPPABLE | 1: ("molecule_names", np.dtype("u1"), ()),
-    18: ("record_index", np.dtype("<i8"), ()),
-    _SKIPPABLE | 0x13: ("source_id", np.dtype("u1"), ()),
+    _SKIPPABLE | 2: ("source_id", np.dtype("u1"), ()),
 }
 REQUIRED_ARRAYS = frozenset(_ARRAYS[kind][0] for kind in range(1, 11))
 
@@ -66,22 +62,10 @@ def save_archive(
     tmp_path: Path | None = None
     try:
         with tempfile.NamedTemporaryFile(
-            dir=path.parent, prefix=".metalrocs-", suffix=".tmp", delete=False
+            dir=path.parent, prefix=".moloverlay-", suffix=".tmp", delete=False
         ) as f:
             tmp_path = Path(f.name)
-            if path.suffix == ".npz":
-                if "record_index" in arrays:
-                    version = 3
-                elif any(11 <= kind < _SKIPPABLE and name in arrays for kind, (name, _, _) in _ARRAYS.items()):
-                    version = 2
-                else:
-                    version = 1
-                np.savez(
-                    f, format_magic=_LEGACY_MAGIC,
-                    format_version=np.array([version], dtype=np.uint32), **arrays,
-                )
-            else:
-                _write_binary(f, arrays, extra_sections=extra_sections)
+            _write_binary(f, arrays, extra_sections=extra_sections)
         os.replace(tmp_path, path)
         tmp_path = None
     finally:
@@ -119,47 +103,24 @@ def _write_binary(
     f.truncate(pos)
 
 
-def _npz_array(archive, name: str) -> np.ndarray:
-    value = archive[name]
-    if not isinstance(value, np.ndarray):
-        raise ValueError(f"archive field {name} is not a NumPy array")
-    return value
-
-
 def load_archive(f: BinaryIO, *, mmap: bool) -> tuple[dict[str, np.ndarray], dict[str, int]]:
-    magic = f.read(len(_MAGIC))
-    f.seek(0)
-    if magic == _MAGIC:
-        return _read_binary(f, mmap=mmap)
-    if not zipfile.is_zipfile(f):
-        raise ValueError(f"corrupt ShapeSet archive: {f.name}")
-    if mmap:
-        raise ValueError("mmap requires an aligned .mrocs archive")
-    f.seek(0)
-    try:
-        with np.load(f, allow_pickle=False) as archive:
-            missing = {"format_magic", "format_version"} - set(archive.files)
-            if missing:
-                raise ValueError(f"ShapeSet archive missing fields: {sorted(missing)}")
-            magic = _npz_array(archive, "format_magic")
-            if magic.dtype != np.uint8 or not np.array_equal(magic, _LEGACY_MAGIC):
-                raise ValueError("invalid ShapeSet archive magic")
-            version = _npz_array(archive, "format_version")
-            if (
-                version.shape != (1,)
-                or not np.issubdtype(version.dtype, np.integer)
-                or int(version[0]) not in (1, 2, 3)
-            ):
-                raise ValueError(f"unsupported ShapeSet archive version: {version!r}")
-            if int(version[0]) == 3 and "record_index" not in archive.files:
-                raise ValueError("ShapeSet archive missing fields: ['record_index']")
-            return {
-                name: _npz_array(archive, name)
-                for name, _, _ in _ARRAYS.values()
-                if name in archive.files
-            }, {}
-    except (zipfile.BadZipFile, EOFError, zlib.error, lzma.LZMAError, NotImplementedError, RuntimeError, struct.error) as exc:
-        raise ValueError(f"corrupt ShapeSet archive: {f.name}") from exc
+    entries = read_binary_directory(f)
+    sections = []
+    for kind, (offset, length) in entries.items():
+        name, dtype, tail = _ARRAYS[kind]
+        row_size = dtype.itemsize * prod(tail)
+        sections.append((name, dtype, (length // row_size, *tail), offset, length))
+
+    mapping = map_file(f.fileno(), 0, access=ACCESS_READ) if mmap else None
+    arrays = {}
+    for name, dtype, shape, offset, length in sections:
+        if mapping is not None:
+            arrays[name] = np.ndarray(shape, dtype=dtype, buffer=mapping, offset=offset)
+        else:
+            f.seek(offset)
+            arrays[name] = np.fromfile(f, dtype=dtype, count=length // dtype.itemsize).reshape(shape)
+    mapped_offsets = {name: offset for name, _, _, offset, _ in sections} if mmap else {}
+    return arrays, mapped_offsets
 
 
 def encode_names(names: Mapping[int, str]) -> np.ndarray:
@@ -322,8 +283,7 @@ def validate_archive_arrays(archive: dict[str, np.ndarray]) -> dict[str, object]
         strictly_increasing=False, copy=False,
     )
     if (
-        n_confs * 64 > max_buf
-        or ("force_field" in archive and 33 * 32 * 4 > max_buf)
+        ("force_field" in archive and 33 * 32 * 4 > max_buf)
         or (("feature_weights" in archive or "feature_radii" in archive) and max(len(features) * 8, 16) > max_buf)
     ):
         raise ValueError("archive buffer exceeds Metal maxBufferLength")
@@ -407,18 +367,14 @@ def validate_archive_arrays(archive: dict[str, np.ndarray]) -> dict[str, object]
 
 def inspect_archive_metadata_file(
     f: BinaryIO,
-    path: Path,
     *,
     mmap: bool = True,
-) -> tuple[ColorForceField | None, Literal["pubchem", "exact"], int, bool, bool]:
+) -> tuple[ColorForceField | None, Literal["pubchem", "exact"], int, bool]:
     f.seek(0)
-    magic = f.read(len(_MAGIC))
-    f.seek(0)
-    is_binary = magic == _MAGIC
     archive: dict[str, np.ndarray] = {}
     validated: dict[str, object] = {}
     try:
-        archive, _ = load_archive(f, mmap=mmap and is_binary)
+        archive, _ = load_archive(f, mmap=mmap)
         validated = validate_archive_arrays(archive)
         has_exclusions = "exclusions" in archive
         if has_exclusions:
@@ -428,7 +384,6 @@ def inspect_archive_metadata_file(
             validated["gaussian"],
             int(validated["n_confs"]),
             has_exclusions,
-            is_binary,
         )
     finally:
         validated.clear()
@@ -471,9 +426,6 @@ def read_source_spans_file(
 ) -> dict[int, tuple[int, int, int]] | None:
     if not conf_indices:
         return {}
-    f.seek(0)
-    if f.read(len(_MAGIC)) != _MAGIC:
-        return None
     f.seek(0)
     entries = read_binary_directory(f, include_unknown_skippable=True)
     if _SOURCE_SPANS_ID not in entries or _SOURCE_META_ID not in entries or 3 not in entries:
@@ -529,26 +481,6 @@ def inspect_archive_metadata(
     path: Path,
     *,
     mmap: bool = True,
-) -> tuple[ColorForceField | None, Literal["pubchem", "exact"], int, bool, bool]:
+) -> tuple[ColorForceField | None, Literal["pubchem", "exact"], int, bool]:
     with path.open("rb") as f:
-        return inspect_archive_metadata_file(f, path, mmap=mmap)
-
-
-def _read_binary(f: BinaryIO, *, mmap: bool) -> tuple[dict[str, np.ndarray], dict[str, int]]:
-    entries = read_binary_directory(f)
-    sections = []
-    for kind, (offset, length) in entries.items():
-        name, dtype, tail = _ARRAYS[kind]
-        row_size = dtype.itemsize * prod(tail)
-        sections.append((name, dtype, (length // row_size, *tail), offset, length))
-
-    mapping = map_file(f.fileno(), 0, access=ACCESS_READ) if mmap else None
-    arrays = {}
-    for name, dtype, shape, offset, length in sections:
-        if mapping is not None:
-            arrays[name] = np.ndarray(shape, dtype=dtype, buffer=mapping, offset=offset)
-        else:
-            f.seek(offset)
-            arrays[name] = np.fromfile(f, dtype=dtype, count=length // dtype.itemsize).reshape(shape)
-    mapped_offsets = {name: offset for name, _, _, offset, _ in sections} if mmap else {}
-    return arrays, mapped_offsets
+        return inspect_archive_metadata_file(f, mmap=mmap)

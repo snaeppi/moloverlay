@@ -15,20 +15,19 @@ from pathlib import Path
 
 import numpy as np
 
-from metalrocs import ShapeQuery, ShapeSet
-from metalrocs._cli import _SourceReader, _aligned_hits, _hit_row, _path_archive_id
-from metalrocs._screen import _archive_id
-from metalrocs._color import ColorForceField, _alphas
-from metalrocs._overlay import (
+from moloverlay import ShapeQuery, ShapeSet
+from moloverlay._cli import _SourceReader, _aligned_hits, _hit_row, _path_archive_id
+from moloverlay._color import ColorForceField, _alphas
+from moloverlay._overlay import (
     _check_clash_weight,
     _check_combo_weights,
     _check_opt_param,
     _check_ranking_metric,
     _start_mode,
 )
-from metalrocs._screen import _ShardChangedError, _screen_database
-from metalrocs._sdf import _emit_aligned_conformers
-from metalrocs._shapeset_io import _MAGIC, inspect_archive_metadata_file
+from moloverlay._screen import _ShardChangedError, _archive_id, _screen_database
+from moloverlay._sdf import _emit_aligned_conformers
+from moloverlay._shapeset_io import _MAGIC, inspect_archive_metadata_file
 
 _MAX_BODY = 1024 * 1024
 _MAX_QUERIES = 32
@@ -59,15 +58,13 @@ def _inspect_shards(
     for p in paths:
         with p.open("rb") as f:
             ids.append(_archive_id(f.fileno()))
-            metas.append(inspect_archive_metadata_file(f, p, mmap=mmap))
-    if any(has_exclusions for _, _, _, has_exclusions, _ in metas):
+            metas.append(inspect_archive_metadata_file(f, mmap=mmap))
+    if any(has_exclusions for _, _, _, has_exclusions in metas):
         raise ValueError("cannot serve a ShapeQuery archive")
-    if mmap and any(not is_binary for _, _, _, _, is_binary in metas):
-        raise ValueError("mmap requires aligned .mrocs archives")
-    first_ff, first_gauss, _, _, _ = metas[0]
-    if any(ff != first_ff or gauss != first_gauss for ff, gauss, _, _, _ in metas[1:]):
+    first_ff, first_gauss, _, _ = metas[0]
+    if any(ff != first_ff or gauss != first_gauss for ff, gauss, _, _ in metas[1:]):
         raise ValueError("all served shards must share a force field and Gaussian mode")
-    conformers = sum(count for _, _, count, _, _ in metas)
+    conformers = sum(count for _, _, count, _ in metas)
     return ids, conformers, first_ff, first_gauss
 
 
@@ -142,13 +139,9 @@ class _ScreenServer(ThreadingHTTPServer):
                 self.gaussian = gaussian
             return self.conformers, self.force_field, self.gaussian, list(self._shard_ids)
 
-    def refresh_metadata(self, *, force: bool = False) -> tuple[int, ColorForceField | None, str]:
-        conformers, force_field, gaussian, _ = self._refresh_metadata_snapshot(force=force)
+    def refresh_metadata(self) -> tuple[int, ColorForceField | None, str]:
+        conformers, force_field, gaussian, _ = self._refresh_metadata_snapshot(force=False)
         return conformers, force_field, gaussian
-
-    @property
-    def source(self) -> Path | None:
-        return self.sources[0] if self.sources else None
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -516,7 +509,7 @@ def serve(
         (host, port), database, sources, mmap=mmap,
         shard_paths=shard_paths, shard_archive_ids=shard_archive_ids,
     ) as server:
-        print(f"metalrocs listening on http://{host}:{server.server_port}", file=sys.stderr)
+        print(f"moloverlay listening on http://{host}:{server.server_port}", file=sys.stderr)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

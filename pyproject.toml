@@ -3,16 +3,27 @@ requires = ["scikit-build-core>=0.11", "nanobind>=2.4"]
 build-backend = "scikit_build_core.build"
 
 [project]
-name = "metal-rocs"
+name = "moloverlay"
 version = "0.1.0"
-description = "FastROCS-style shape overlay on the Apple Silicon GPU"
+description = "GPU-accelerated 3D molecular shape and pharmacophore overlay on Apple Silicon"
 readme = "docs/pypi.md"
-license = "MIT"
-license-files = ["LICENSE"]
+license = "MIT AND BSD-3-Clause"
+license-files = ["LICENSE", "THIRD_PARTY_LICENSES"]
 requires-python = ">=3.11"
 dependencies = ["numpy>=1.26"]
+keywords = [
+  "cheminformatics",
+  "molecular-shape",
+  "virtual-screening",
+  "pharmacophore",
+  "apple-silicon",
+  "metal",
+  "gpu",
+  "rdkit",
+]
 classifiers = [
   "Development Status :: 4 - Beta",
+  "Environment :: MacOS X",
   "Intended Audience :: Science/Research",
   "Operating System :: MacOS :: MacOS X",
   "Programming Language :: C++",
@@ -25,10 +36,13 @@ classifiers = [
 ]
 
 [project.urls]
-Repository = "https://github.com/snaeppi/metal-rocs"
+Homepage = "https://github.com/snaeppi/moloverlay"
+Documentation = "https://github.com/snaeppi/moloverlay/tree/main/docs"
+Repository = "https://github.com/snaeppi/moloverlay"
+Issues = "https://github.com/snaeppi/moloverlay/issues"
 
 [project.scripts]
-metalrocs = "metalrocs._cli:main"
+moloverlay = "moloverlay._cli:main"
 
 [project.optional-dependencies]
 rdkit = ["rdkit>=2025.9"]
@@ -41,13 +55,17 @@ plot = ["matplotlib>=3.9"]
 [tool.scikit-build]
 minimum-version = "build-system.requires"
 build-dir = "build/{wheel_tag}"
-wheel.packages = ["src/metalrocs"]
+wheel.packages = ["src/moloverlay"]
 wheel.exclude = ["*.mm", "*.metal"]
 sdist.include = ["docs/pypi.md"]
 sdist.exclude = [
   ".agents/**",
+  ".audit/**",
   ".claude/**",
+  ".github/**",
   ".gitignore",
+  ".mypy_cache/**",
+  ".pytest_cache/**",
   ".python-version",
   "assets/**",
   "benchmarks/**",
@@ -64,8 +82,9 @@ cmake.build-type = "Release"
 cache-keys = [
   { file = "pyproject.toml" },
   { file = "CMakeLists.txt" },
-  { file = "src/metalrocs/*.mm" },
-  { file = "src/metalrocs/*.metal" },
+  { file = "cmake/embed_metal.cmake" },
+  { file = "src/moloverlay/*.mm" },
+  { file = "src/moloverlay/*.metal" },
 ]
 
 [tool.pytest.ini_options]

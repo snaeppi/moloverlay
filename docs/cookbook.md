@@ -7,7 +7,7 @@ These recipes assume you installed the RDKit extra and have files with 3D coordi
 Use `ShapeSet.from_sdf` to read `.sdf` or `.sdf.gz`. Each SDF record has its own molecule index unless you pass `group_by="_Name"` or an SD property name; `from_sdf` groups all matching records (even nonconsecutive), while `iter_sdf` coalesces consecutive matching records and raises `ValueError` on nonconsecutive repeats. Choose `scores_only=True` if you need just a ranking.
 
 ```python
-from metalrocs import ShapeSet, overlay
+from moloverlay import ShapeSet, overlay
 
 query = ShapeSet.from_sdf("query.sdf")
 database = ShapeSet.from_sdf("library.sdf")
@@ -18,14 +18,14 @@ for row in scores.combo.argsort()[::-1][:10]:
 	print(mol_index, database.molecule_names.get(mol_index), float(scores.combo[row]))
 ```
 
-Reuse `database` for multiple calls or save it with `database.save("library.mrocs")`. If the input exceeds the memory available on your Mac, use `ShapeSet.iter_sdf` (or `metalrocs prepare --shard-size` with `--group-by`) to process batches cleanly. Streaming `group_by` merges consecutive conformer records sharing the same key into one molecule and rejects repeated keys that appear later (raising `ValueError` in `ShapeSet.iter_sdf` or printing an error and exiting with status `2` in `metalrocs prepare`), so group a compound's conformers contiguously in the input SDF before streaming to keep them under one `mol_index` and inside the same shard. To reuse those batches, save each one to a separate `.mrocs` file and pass the paths to `overlay_shards`.
+Reuse `database` for multiple calls or save it with `database.save("library.shapes")`. If the input exceeds the memory available on your Mac, use `ShapeSet.iter_sdf` (or `moloverlay prepare --shard-size` with `--group-by`) to process batches cleanly. Streaming `group_by` merges consecutive conformer records sharing the same key into one molecule and rejects repeated keys that appear later (raising `ValueError` in `ShapeSet.iter_sdf` or printing an error and exiting with status `2` in `moloverlay prepare`), so group a compound's conformers contiguously in the input SDF before streaming to keep them under one `mol_index` and inside the same shard. To reuse those batches, save each one to a separate `.shapes` file and pass the paths to `overlay_shards`.
 
 ## Keep the best conformer per molecule
 
 Without `group_by`, each SDF record gets its own `mol_index`, so repeated SDF records are treated as distinct molecules even when they share a name. Pass `group_by="_Name"` (or an SD property) to `ShapeSet.from_sdf`, or supply one multi-conformer RDKit molecule object per compound to `ShapeSet.from_rdkit`. `best_per_molecule` reduces conformers by `database.mol_index`.
 
 ```python
-from metalrocs import ShapeSet, overlay
+from moloverlay import ShapeSet, overlay
 
 # molecules is a sequence of RDKit Mol objects with one or more 3D conformers each.
 query = ShapeSet.from_sdf("query.sdf")
@@ -42,7 +42,7 @@ The best conformer is selected by the requested weighted score. `best.combo` sti
 ## Batch queries against one database
 
 ```python
-from metalrocs import ShapeSet, overlay_batch
+from moloverlay import ShapeSet, overlay_batch
 
 queries = ShapeSet.from_sdf("queries.sdf")
 database = ShapeSet.from_sdf("library.sdf")
@@ -59,7 +59,7 @@ Score arrays have shape `(Q, N)`, with queries on the first axis. The reduced ar
 Use `score` for existing docking poses that share the query's coordinate system. Use `score_batch` to repeat the comparison for multiple queries.
 
 ```python
-from metalrocs import ShapeSet, score
+from moloverlay import ShapeSet, score
 
 query = ShapeSet.from_sdf("query.sdf")
 poses = ShapeSet.from_sdf("docked.sdf")
@@ -74,7 +74,7 @@ The values describe the input poses. Use `overlay` when you want a new alignment
 To refine docking poses in the query's coordinate system, use `starts="current"`.
 
 ```python
-from metalrocs import ShapeSet, overlay
+from moloverlay import ShapeSet, overlay
 
 query = ShapeSet.from_sdf("query.sdf")
 docked = ShapeSet.from_sdf("docked.sdf")
@@ -90,7 +90,7 @@ For a fragment library, use `starts="atoms"` to also place each fit's center at 
 Prepare the query and library with the same force field. The Mills-Dean-style preset includes hydrophobes, aromatic ring centers, and selected cross-type interactions.
 
 ```python
-from metalrocs import ColorForceField, ShapeSet, overlay
+from moloverlay import ColorForceField, ShapeSet, overlay
 
 field = ColorForceField.mills_dean()
 query = ShapeSet.from_sdf("query.sdf", force_field=field)
@@ -109,7 +109,7 @@ Pass `gaussian="exact"` when preparing both query and library to use the exact e
 Prepare each ligand in the same crystal coordinate system. Pass one conformer per ligand to `ShapeQuery.from_consensus`. Each ligand contributes its weighted share of the shape and pharmacophore density.
 
 ```python
-from metalrocs import ShapeQuery, ShapeSet, overlay
+from moloverlay import ShapeQuery, ShapeSet, overlay
 
 query = ShapeQuery.from_consensus(
 	[ShapeSet.from_sdf("ligand-a.sdf"), ShapeSet.from_sdf("ligand-b.sdf")],
@@ -130,7 +130,7 @@ Pass receptor atom coordinates and radii in that same frame to `query.with_exclu
 Supply each molecule's input coordinates and partial charges in the same atom order. Include explicitly charged hydrogens. Use the same charge assignment method for both molecules.
 
 ```python
-from metalrocs import electrostatic_score
+from moloverlay import electrostatic_score
 
 # These arrays describe the query and database conformer at row k.
 esp = electrostatic_score(
@@ -148,7 +148,7 @@ Keep the source RDKit molecules so the writer can export the selected conformers
 
 ```python
 from rdkit import Chem
-from metalrocs import ShapeSet, overlay, write_aligned_sdf
+from moloverlay import ShapeSet, overlay, write_aligned_sdf
 
 query = ShapeSet.from_sdf("query.sdf")
 molecules = list(Chem.SDMolSupplier("library.sdf", removeHs=False))

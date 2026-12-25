@@ -9,10 +9,10 @@ from typing import BinaryIO
 
 import numpy as np
 
-from metalrocs import _core
-from metalrocs._color import COLOR_RADIUS, KAPPA, MAX_FEATURE_TYPE, _alphas
-from metalrocs._shapeset import ShapeSet, _as_float64_array, _checked_archive_array, _color_gpu
-from metalrocs._shapeset_io import load_archive, save_archive
+from moloverlay import _core
+from moloverlay._color import COLOR_RADIUS, KAPPA, MAX_FEATURE_TYPE, _alphas
+from moloverlay._shapeset import ShapeSet, _as_float64_array, _color_gpu
+from moloverlay._shapeset_io import _checked_archive_array, load_archive, save_archive
 
 
 @dataclass(frozen=True, eq=False)
@@ -129,7 +129,7 @@ class ShapeQuery:
         conf_id: int = -1,
     ) -> ShapeQuery:
         """Replace pocket exclusions with heavy atoms from an RDKit receptor molecule."""
-        from metalrocs._rdkit_io import extract_receptor_exclusions
+        from moloverlay._rdkit_io import extract_receptor_exclusions
 
         if isinstance(weight, (bool, np.bool_)):
             raise ValueError("weight must be nonnegative and fit in float32")
@@ -236,7 +236,7 @@ def _reconstruction_tolerance(shape: ShapeSet) -> float:
 
 
 def _default_feature_names() -> tuple[str, ...]:
-    from metalrocs._rdkit_io import FEATURE_SMARTS
+    from moloverlay._rdkit_io import FEATURE_SMARTS
 
     return tuple(FEATURE_SMARTS)
 

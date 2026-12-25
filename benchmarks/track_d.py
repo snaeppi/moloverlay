@@ -109,14 +109,14 @@ def worker(package_arg, folder, cases):
     else:
         package = None
     import conformers
-    import metalrocs
-    from metalrocs import _core
-    from metalrocs import ShapeSet, overlay, overlay_batch, score_batch, write_aligned_sdf
+    import moloverlay
+    from moloverlay import _core
+    from moloverlay import ShapeSet, overlay, overlay_batch, score_batch, write_aligned_sdf
     from run import run_gpu
 
     if package is not None:
-        for module in (metalrocs, _core):
-            if Path(module.__file__).resolve().parent != package / "metalrocs":
+        for module in (moloverlay, _core):
+            if Path(module.__file__).resolve().parent != package / "moloverlay":
                 raise RuntimeError(f"Loaded {module.__file__} outside {package}")
 
     case_set = set(cases)
@@ -124,14 +124,14 @@ def worker(package_arg, folder, cases):
     query_mols = conformers.load("queries")
     queries = ShapeSet.from_rdkit(query_mols, conf_ids=[0] * len(query_mols))
     single_queries = [queries[i] for i in range(len(queries))]
-    archive = folder / "input.mrocs"
+    archive = folder / "input.shapes"
     if not archive.exists():
         original = ShapeSet.from_rdkit(mols)
         original[np.tile(np.arange(len(original)), 12)].save(archive)
     database = ShapeSet.load(archive)
     small = database[:len(database) // 12]
     frag_db = small[:min(FRAGMENT_CONFORMERS, len(small))]
-    output = folder / f"{os.getpid()}.mrocs"
+    output = folder / f"{os.getpid()}.shapes"
     sdf = folder / f"{os.getpid()}.sdf"
 
     if "rank" in case_set:
@@ -142,11 +142,11 @@ def worker(package_arg, folder, cases):
 
     queries_md = database_md = None
     if "weighted-color" in case_set:
-        from metalrocs import ColorForceField
+        from moloverlay import ColorForceField
 
         ff = ColorForceField.mills_dean()
         queries_md = ShapeSet.from_rdkit(query_mols, conf_ids=[0] * len(query_mols), force_field=ff)
-        md_archive = folder / "input-mills-dean.mrocs"
+        md_archive = folder / "input-mills-dean.shapes"
         if not md_archive.exists():
             md_orig = ShapeSet.from_rdkit(mols, force_field=ff)
             md_orig[np.tile(np.arange(len(md_orig)), 12)].save(md_archive)
@@ -155,7 +155,7 @@ def worker(package_arg, folder, cases):
     queries_exact = database_exact = None
     if "exact" in case_set:
         queries_exact = ShapeSet.from_rdkit(query_mols, conf_ids=[0] * len(query_mols), gaussian="exact")
-        ex_archive = folder / "input-exact.mrocs"
+        ex_archive = folder / "input-exact.shapes"
         if not ex_archive.exists():
             ex_orig = ShapeSet.from_rdkit(mols, gaussian="exact")
             ex_orig[np.tile(np.arange(len(ex_orig)), 12)].save(ex_archive)
@@ -163,23 +163,23 @@ def worker(package_arg, folder, cases):
 
     excl_query = None
     if "exclusions" in case_set:
-        from metalrocs import ShapeQuery
+        from moloverlay import ShapeQuery
 
         excl_coords, excl_radii, excl_weights = _build_exclusions(query_mols[0])
         excl_query = ShapeQuery(queries[0]).with_exclusions(excl_coords, excl_radii, weights=excl_weights)
 
     esp_inputs = None
     if "esp" in case_set:
-        from metalrocs import electrostatic_score
+        from moloverlay import electrostatic_score
 
         esp_inputs = _prepare_esp_inputs(query_mols[0], mols, overlay, ShapeSet)
 
     screen_fn = None
     screen_db = None
     if case_set.intersection(SCREEN_CASES):
-        from metalrocs import screen as screen_fn
+        from moloverlay import screen as screen_fn
 
-        screen_archive = folder / "input-screen.mrocs"
+        screen_archive = folder / "input-screen.shapes"
         if not screen_archive.exists():
             reps = max(1, (SCREEN_TILE_TARGET + len(small) - 1) // len(small))
             small[np.tile(np.arange(len(small)), reps)].save(screen_archive)
@@ -326,7 +326,7 @@ def run(packages, cases, rounds, labels=None):
         "python": platform.python_version(),
     }
     if len(packages) == 1 and packages[0] == ACTIVE_PACKAGE:
-        versions["metal-rocs"] = _git_describe()
+        versions["moloverlay"] = _git_describe()
     else:
         versions["runner_commit"] = _git_describe()
     report = {
@@ -354,7 +354,7 @@ if __name__ == "__main__":
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument(
             "packages", type=Path, nargs="*",
-            help="directories containing installed metalrocs packages (defaults to the active environment)",
+            help="directories containing installed moloverlay packages (defaults to the active environment)",
         )
         parser.add_argument("--suite", choices=tuple(SUITES), default="default")
         parser.add_argument("--cases", nargs="+", choices=CASES, default=None)

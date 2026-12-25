@@ -4,7 +4,7 @@ from rdkit import Chem
 from rdkit.Chem import AllChem, rdMolTransforms, rdShapeAlign
 from rdkit.Geometry import Point3D
 
-from metalrocs import ShapeSet, overlay_batch, score_batch
+from moloverlay import ShapeSet, overlay_batch, score_batch
 
 DIVERSE_SMILES = {
     "methane": "C",

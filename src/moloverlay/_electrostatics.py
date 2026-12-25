@@ -6,8 +6,8 @@ from typing import Literal, SupportsIndex
 
 import numpy as np
 
-from metalrocs import _core
-from metalrocs._shapeset import _as_float64_array, _as_uint32_offsets
+from moloverlay import _core
+from moloverlay._shapeset import _as_float64_array, _as_uint32_offsets
 
 
 def electrostatic_score(
