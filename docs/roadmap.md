@@ -51,11 +51,11 @@ Work is organized into five tracks and executed in stages separated by whether w
 
 ### Stage 4: Packaging hardening, PyPI, conda-forge, and CPU CI
 
-*In progress.* Legacy `.npz` compatibility removed, repository and binary format renamed to `moloverlay` and `.shapes`, CMake header embedding and CPU CI added, and Python 3.11 through 3.14 wheels verified locally; PyPI publication and conda-forge submission remain.
+*In progress.* `moloverlay 0.1.0` is published on PyPI (`PR #34`, `v0.1.0`) with legacy `.npz` removed, CMake header embedding, third-party license notices, and `macos-15` CPU CI; only the `conda-forge/staged-recipes` submission remains.
 
 - [x] Replace C23 `#embed "kernels.metal"` in `_core.mm` with a CMake-generated header (`cmake/embed_metal.cmake`) to remove the Clang 19+ / Xcode 16.3+ build floor for source distributions and conda-forge `osx-arm64`.
 - [x] Extend `scripts/build-wheels.sh` to verify `docs/pypi.md` and `cmake/embed_metal.cmake` in the sdist and run `twine check --strict`, and add a CPU-only GitHub Actions workflow (`.github/workflows/ci.yml`: `benchmarks/index.py --check`, `benchmarks/enrichment.py --self-test`, `validation.py --self-test`, `external_exact.py --self-test`, `benchmarks/plot.py` determinism, and `_core.pyi` `mypy` / `stubtest` checks).
-- [ ] Build Python 3.11–3.14 wheels and the source distribution (verified locally), publish to PyPI following [docs/releasing.md](releasing.md), and update install commands in `README.md`, `docs/getting-started.md`, and `docs/screening.md` from GitHub URLs to PyPI.
+- [x] Build Python 3.11–3.14 wheels and the source distribution, publish `moloverlay 0.1.0` to PyPI following [docs/releasing.md](releasing.md), verify a clean `--only-binary=:all:` install, and update install commands in `README.md`, `docs/getting-started.md`, and `docs/screening.md` from GitHub URLs to PyPI.
 - [ ] Submit the conda-forge staged-recipes pull request targeting the published PyPI source distribution.
 
 ### Stage 5: Multi-chip profiling and architecture tuning
@@ -168,7 +168,7 @@ Make `moloverlay` easy to understand, verify, reproduce, and install.
 - **Packaging and ecosystem (Stage 4; no idle GPU needed)**
   - [x] Generate `_core.pyi` using nanobind and verify that wheels include it (PR #17).
   - [x] Replace C23 `#embed` with a CMake-generated header for broader macOS/conda-forge Clang compatibility, verify `docs/pypi.md` and `twine check --strict` in `scripts/build-wheels.sh`, and add a CPU-only GitHub Actions workflow (`index.py --check`, `enrichment.py --self-test`, `plot.py` determinism, `_core.pyi` type checks).
-  - [ ] Publish wheels and source distributions to PyPI and update repo install docs from GitHub URLs to PyPI. [Release guide](releasing.md#publish-to-pypi)
+  - [x] Publish wheels and source distributions to PyPI and update repo install docs from GitHub URLs to PyPI. [Release guide](releasing.md#publish-to-pypi)
   - [ ] Add a conda-forge feedstock. [Recipe requirements](releasing.md#submit-to-conda-forge)
 
 ## Deferred

@@ -3,7 +3,7 @@
 Install the `rdkit` extra to read molecules and export aligned structures. Include `parquet` if you want Parquet score tables.
 
 ```sh
-python -m pip install "moloverlay[rdkit,parquet] @ git+https://github.com/snaeppi/moloverlay.git"
+python -m pip install 'moloverlay[rdkit,parquet]'
 ```
 
 ## Prepare and screen from the command line

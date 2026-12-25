@@ -1,14 +1,14 @@
 # Getting started
 
-Use moloverlay on an Apple Silicon Mac with macOS 13 or later and Python 3.11 or later. A source install requires Git and the Xcode command line tools. Create and activate a virtual environment, then install from the repository with the RDKit extra.
+Use moloverlay on an Apple Silicon Mac with macOS 13 or later and Python 3.11 through 3.14. Create and activate a virtual environment, then install from PyPI with the RDKit extra.
 
 ```sh
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install "moloverlay[rdkit] @ git+https://github.com/snaeppi/moloverlay.git"
+python -m pip install 'moloverlay[rdkit]'
 ```
 
-Use the plain `moloverlay` requirement in that command if your inputs are already prepared as `.shapes` files. The core package uses NumPy and Metal. The RDKit extra is needed to read SDF files or RDKit molecules and to export aligned structures.
+Use the plain `moloverlay` requirement in that command if your inputs are already prepared as `.shapes` files. The core package uses NumPy and Metal. The RDKit extra is needed to read SDF files or RDKit molecules and to export aligned structures. Building from the source distribution requires the Xcode command line tools.
 
 ## Overlay two molecules
 
