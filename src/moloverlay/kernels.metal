@@ -98,10 +98,6 @@ struct AtomParameters {
   bool exact;
 };
 
-inline float weight_at(device const float *weights, uint i) {
-  return weights ? weights[i] : 1.0f;
-}
-
 inline float atom_weight_at(device const float *weights, uint i, bool weighted) {
   return (weighted && weights) ? weights[i] : 1.0f;
 }

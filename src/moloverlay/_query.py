@@ -11,8 +11,8 @@ import numpy as np
 
 from moloverlay import _core
 from moloverlay._color import COLOR_RADIUS, KAPPA, MAX_FEATURE_TYPE, _alphas
-from moloverlay._shapeset import ShapeSet, _as_float64_array, _checked_archive_array, _color_gpu
-from moloverlay._shapeset_io import load_archive, save_archive
+from moloverlay._shapeset import ShapeSet, _as_float64_array, _color_gpu
+from moloverlay._shapeset_io import _checked_archive_array, load_archive, save_archive
 
 
 @dataclass(frozen=True, eq=False)

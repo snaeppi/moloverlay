@@ -1,4 +1,7 @@
 cmake_minimum_required(VERSION 3.26)
+if(NOT APPLE)
+  message(FATAL_ERROR "moloverlay requires macOS with Metal (Apple Silicon)")
+endif()
 project(moloverlay LANGUAGES CXX OBJCXX)
 
 find_package(Python 3.11 REQUIRED COMPONENTS Interpreter Development.Module)

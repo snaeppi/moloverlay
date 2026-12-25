@@ -740,3 +740,13 @@ def test_rrf_materialize_streams_names_per_shard_and_promotes_large_ids(monkeypa
         assert hits[1]._record_index is None
         with pytest.raises(ValueError, match="concatenated grouped sources"):
             _hit_record_index(hits[0])
+
+
+def test_knn_single_conformer_database(mols):
+    single = ShapeSet.from_rdkit([mols[0]], conf_ids=[0])
+    blocks = list(knn(single, 3))
+    assert len(blocks) == 1
+    rows, indices, scores = blocks[0]
+    assert rows == slice(0, 1)
+    assert indices.shape == (1, 0)
+    assert scores.shape == (1, 0)

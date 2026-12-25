@@ -22,7 +22,7 @@ from rdkit.ML.Scoring import Scoring
 
 import moloverlay
 from moloverlay import ShapeSet, overlay
-from moloverlay._shapeset import BONDI_RADII
+from moloverlay._rdkit_io import BONDI_RADII
 
 DIVERSE_TARGETS = ("akt1", "ampc", "cp3a4", "cxcr4", "gcr", "hivpr", "hivrt", "kif11")
 DEFAULT_CONFS = 10

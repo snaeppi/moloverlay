@@ -17,7 +17,6 @@ import numpy as np
 
 from moloverlay import ShapeQuery, ShapeSet
 from moloverlay._cli import _SourceReader, _aligned_hits, _hit_row, _path_archive_id
-from moloverlay._screen import _archive_id
 from moloverlay._color import ColorForceField, _alphas
 from moloverlay._overlay import (
     _check_clash_weight,
@@ -26,7 +25,7 @@ from moloverlay._overlay import (
     _check_ranking_metric,
     _start_mode,
 )
-from moloverlay._screen import _ShardChangedError, _screen_database
+from moloverlay._screen import _ShardChangedError, _archive_id, _screen_database
 from moloverlay._sdf import _emit_aligned_conformers
 from moloverlay._shapeset_io import _MAGIC, inspect_archive_metadata_file
 
@@ -140,13 +139,9 @@ class _ScreenServer(ThreadingHTTPServer):
                 self.gaussian = gaussian
             return self.conformers, self.force_field, self.gaussian, list(self._shard_ids)
 
-    def refresh_metadata(self, *, force: bool = False) -> tuple[int, ColorForceField | None, str]:
-        conformers, force_field, gaussian, _ = self._refresh_metadata_snapshot(force=force)
+    def refresh_metadata(self) -> tuple[int, ColorForceField | None, str]:
+        conformers, force_field, gaussian, _ = self._refresh_metadata_snapshot(force=False)
         return conformers, force_field, gaussian
-
-    @property
-    def source(self) -> Path | None:
-        return self.sources[0] if self.sources else None
 
 
 class _Handler(BaseHTTPRequestHandler):

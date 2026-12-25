@@ -14,7 +14,7 @@ from rdkit.Chem import AllChem
 
 import moloverlay
 from moloverlay import ShapeSet, electrostatic_score_rdkit, overlay, overlay_batch, score_batch
-from moloverlay._shapeset import BONDI_RADII
+from moloverlay._rdkit_io import BONDI_RADII
 
 HERE = Path(__file__).parent
 HARDNESS_EXACT = 2.7

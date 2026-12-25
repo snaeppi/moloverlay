@@ -328,7 +328,7 @@ def test_with_receptor_filters_by_cutoff_handles_metals_and_validates(tmp_path):
     shifted_all_rec = Chem.RWMol()
     all_pts = np.vstack([boundary_pts, [shifted_coords[1] + np.array([6.0001, 0.0, 0.0])]])
     all_conf = Chem.Conformer(len(all_pts))
-    for atom_idx, pt in enumerate(all_pts):
+    for pt in all_pts:
         aid = shifted_all_rec.AddAtom(Chem.Atom(6))
         all_conf.SetAtomPosition(aid, Point3D(float(pt[0]), float(pt[1]), float(pt[2])))
     all_conf.Set3D(True)

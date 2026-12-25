@@ -103,9 +103,16 @@ def _parser() -> argparse.ArgumentParser:
     serve.add_argument("--source", type=Path, action="append",
                        help="Original library input for aligned SDF responses. Repeat per shard if needed.")
     serve.add_argument("--host", default="127.0.0.1")
-    serve.add_argument("--port", type=int, default=8765)
+    serve.add_argument("--port", type=_port, default=8765)
     serve.add_argument("--no-mmap", action="store_true")
     return parser
+
+
+def _port(value: str) -> int:
+    parsed = int(value)
+    if not 0 <= parsed <= 65535:
+        raise argparse.ArgumentTypeError("port must be in [0, 65535]")
+    return parsed
 
 
 def _positive(value: str) -> int:
@@ -592,13 +599,6 @@ def _verify_large_span(
     if not cxsmiles and not _feed_sdf(b"", end_of_line=True):
         return False
     return struct.unpack("<Q", digest.digest())[0] == expected_digest
-
-
-def _scan_source_spans(
-    path: Path, *, is_cxsmiles: bool, wanted: set[int] | None = None,
-) -> dict[int, tuple[int, int]] | np.ndarray:
-    with path.open("rb") as f:
-        return _scan_source_spans_file(f, is_cxsmiles=is_cxsmiles, wanted=wanted)
 
 
 def _parse_source_record(raw: bytes, *, cxsmiles: bool):

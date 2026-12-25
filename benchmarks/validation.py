@@ -8,7 +8,6 @@ import os
 from pathlib import Path
 import platform
 import subprocess
-import sys
 import tarfile
 import time
 import urllib.request
@@ -28,7 +27,7 @@ from moloverlay import (
     overlay,
     overlay_batch,
 )
-from moloverlay._shapeset import BONDI_RADII
+from moloverlay._rdkit_io import BONDI_RADII
 
 RDLogger.DisableLog("rdApp.*")
 
@@ -262,11 +261,9 @@ def _build_consensus_query(templates: list[Chem.Mol]) -> tuple[ShapeQuery, Shape
     q0_cid = templates[0].GetConformer().GetId()
     q0_shape = ShapeSet.from_rdkit([templates[0]], conf_ids=[q0_cid])
     aligned_shapes = [q0_shape]
-    raw_shapes = [q0_shape]
     for tmpl in templates[1:]:
         cid = tmpl.GetConformer().GetId()
         t_shape = ShapeSet.from_rdkit([tmpl], conf_ids=[cid])
-        raw_shapes.append(t_shape)
         res = overlay(q0_shape, t_shape, opt_param=0.5)
         moved = _transformed_mol(tmpl, res.transform[0])
         aligned_shapes.append(ShapeSet.from_rdkit([moved], conf_ids=[moved.GetConformer().GetId()]))
@@ -934,7 +931,7 @@ def run_self_test() -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Run deterministic Stage 2 virtual screening validation and ablations.")
+    parser = argparse.ArgumentParser(description="Run deterministic virtual screening validation and ablations.")
     parser.add_argument("--study", choices=("dude", "lit-pcba", "all"), default="all")
     parser.add_argument("--dude-targets", nargs="+", default=list(DUDE_TARGETS), choices=DUDE_TARGETS)
     parser.add_argument("--lit-pcba-targets", nargs="+", default=list(LIT_PCBA_COMPACT), choices=(*LIT_PCBA_ALL, "all"))

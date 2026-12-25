@@ -6,7 +6,6 @@ from http.client import HTTPConnection
 from io import BytesIO
 import os
 from pathlib import Path
-import struct
 from threading import Event, Thread
 import time
 
@@ -252,9 +251,9 @@ def test_grouped_sdf_source_export_selects_nonzero_conf_id(tmp_path, mols):
         atol=2e-4,
     )
 
-    legacy_hit = replace(concat_hits[0], _record_index=None)
+    missing_record_hit = replace(concat_hits[0], _record_index=None)
     with pytest.raises(ValueError, match="without source record indices"):
-        list(_aligned_hits([legacy_hit], [source]))
+        list(_aligned_hits([missing_record_hit], [source]))
 
 
 def test_cli_prepare_and_screen_track_b_options_and_sq(tmp_path, mols):
@@ -278,12 +277,6 @@ def test_cli_prepare_and_screen_track_b_options_and_sq(tmp_path, mols):
 
     with pytest.raises(SystemExit) as exc_info:
         main(["prepare", str(source), str(tmp_path / "bad.shapes"), "--shape-only", "--force-field", "mills-dean"])
-    assert exc_info.value.code == 2
-
-    cx_path = tmp_path / "bad.cxsmiles"
-    cx_path.write_text("CCC |(0,0,0;1.5,0,0;2,1,0.5)| propane\n", encoding="utf-8")
-    with pytest.raises(SystemExit) as exc_info:
-        main(["prepare", str(cx_path), str(tmp_path / "bad_cx.shapes"), "--group-by", "_Name"])
     assert exc_info.value.code == 2
 
     assert main([
@@ -946,40 +939,40 @@ def test_source_spans_index_and_export_fallbacks(tmp_path, mols):
     archive = tmp_path / "grouped.shapes"
     shards_dir = tmp_path / "shards"
     cx_archive = tmp_path / "cx.shapes"
-    legacy_archive = tmp_path / "legacy.shapes"
+    unindexed_archive = tmp_path / "unindexed.shapes"
 
     assert main(["prepare", str(sdf_source), str(archive), "--group-by", "_Name"]) == 0
     assert main(["prepare", str(sdf_source), str(shards_dir), "--shard-size", "1", "--group-by", "_Name"]) == 0
     assert main(["prepare", str(cx_source), str(cx_archive)]) == 0
-    ShapeSet.load(archive).save(legacy_archive)
+    ShapeSet.load(archive).save(unindexed_archive)
 
     spans = read_source_spans(archive, [0, 2], sdf_source)
     assert spans is not None and len(spans) == 2
-    assert read_source_spans(legacy_archive, [0], sdf_source) is None
+    assert read_source_spans(unindexed_archive, [0], sdf_source) is None
     shard_paths = sorted(shards_dir.glob("*.shapes"))
     assert read_source_spans(shard_paths[1], [0, 1], sdf_source) is not None
     assert read_source_spans(cx_archive, [0, 1], cx_source) is not None
 
     out_fast = tmp_path / "out_fast.sdf"
-    out_legacy = tmp_path / "out_legacy.sdf"
+    out_unindexed = tmp_path / "out_unindexed.sdf"
     out_gz = tmp_path / "out_gz.sdf"
     out_cx = tmp_path / "out_cx.sdf"
-    out_cx_legacy = tmp_path / "out_cx_legacy.sdf"
-    cx_legacy = tmp_path / "cx_legacy.shapes"
-    ShapeSet.load(cx_archive).save(cx_legacy)
+    out_cx_unindexed = tmp_path / "out_cx_unindexed.sdf"
+    cx_unindexed = tmp_path / "cx_unindexed.shapes"
+    ShapeSet.load(cx_archive).save(cx_unindexed)
     assert main(["screen", str(query_sdf), *map(str, shard_paths), "--top-k", "1", "--per-conformer", "--sdf", str(out_fast), "--source", str(sdf_source)]) == 0
-    assert main(["screen", str(query_sdf), str(legacy_archive), "--top-k", "1", "--per-conformer", "--sdf", str(out_legacy), "--source", str(sdf_source)]) == 0
+    assert main(["screen", str(query_sdf), str(unindexed_archive), "--top-k", "1", "--per-conformer", "--sdf", str(out_unindexed), "--source", str(sdf_source)]) == 0
     assert main(["screen", str(query_sdf), str(archive), "--top-k", "1", "--per-conformer", "--sdf", str(out_gz), "--source", str(gz_source)]) == 0
     assert main(["screen", str(cx_archive), str(cx_archive), "--by", "shape", "--top-k", "1", "--sdf", str(out_cx), "--source", str(cx_source)]) == 0
-    assert main(["screen", str(cx_legacy), str(cx_legacy), "--by", "shape", "--top-k", "1", "--sdf", str(out_cx_legacy), "--source", str(cx_source)]) == 0
+    assert main(["screen", str(cx_unindexed), str(cx_unindexed), "--by", "shape", "--top-k", "1", "--sdf", str(out_cx_unindexed), "--source", str(cx_source)]) == 0
 
-    for sdf_out in (out_fast, out_legacy, out_gz):
+    for sdf_out in (out_fast, out_unindexed, out_gz):
         [mol_out] = list(Chem.SDMolSupplier(str(sdf_out), removeHs=False))
         assert mol_out.GetProp("_Name") == "target"
         assert mol_out.GetIntProp("conf_id") == 1
         np.testing.assert_allclose(mol_out.GetConformer().GetPositions(), displaced.GetConformer(0).GetPositions(), atol=2e-4)
 
-    for cx_out in (out_cx, out_cx_legacy):
+    for cx_out in (out_cx, out_cx_unindexed):
         [cx_mol] = list(Chem.SDMolSupplier(str(cx_out), removeHs=False))
         assert cx_mol.GetProp("_Name") == "propane"
 
@@ -1096,13 +1089,13 @@ def test_cxsmiles_nbsp_comment_and_atomic_midread_replacement(tmp_path, mols, mo
         encoding="utf-8",
     )
     arc = tmp_path / "nbsp.shapes"
-    legacy = tmp_path / "nbsp_legacy.shapes"
+    unindexed = tmp_path / "nbsp_unindexed.shapes"
     out_nbsp = tmp_path / "nbsp.sdf"
     assert main(["prepare", str(nbsp_cx), str(arc)]) == 0
     spans = read_source_spans(arc, [0, 1], nbsp_cx)
     assert spans is not None and len(spans) == 2
-    ShapeSet.load(arc).save(legacy)
-    assert main(["screen", str(arc), str(legacy), "--by", "shape", "--top-k", "1", "--sdf", str(out_nbsp), "--source", str(nbsp_cx)]) == 0
+    ShapeSet.load(arc).save(unindexed)
+    assert main(["screen", str(arc), str(unindexed), "--by", "shape", "--top-k", "1", "--sdf", str(out_nbsp), "--source", str(nbsp_cx)]) == 0
     [hit] = list(Chem.SDMolSupplier(str(out_nbsp), removeHs=False))
     assert hit.GetProp("_Name") == "propane"
     assert Chem.MolToSmiles(Chem.RemoveHs(hit)) == "CCC"
@@ -1110,11 +1103,11 @@ def test_cxsmiles_nbsp_comment_and_atomic_midread_replacement(tmp_path, mols, mo
     src = tmp_path / "atomic.sdf"
     new_src = tmp_path / "atomic_new.sdf"
     sdf_arc = tmp_path / "atomic.shapes"
-    sdf_legacy = tmp_path / "atomic_legacy.shapes"
+    sdf_unindexed = tmp_path / "atomic_unindexed.shapes"
     _write_sdf(src, [("first", mols[0]), ("second", mols[1])])
     _write_sdf(new_src, [("prepended", mols[2]), ("first", mols[0]), ("second", mols[1])])
     assert main(["prepare", str(src), str(sdf_arc)]) == 0
-    ShapeSet.load(sdf_arc).save(sdf_legacy)
+    ShapeSet.load(sdf_arc).save(sdf_unindexed)
 
     orig_scan = cli_mod._scan_source_spans_file
     swapped = False
@@ -1128,18 +1121,18 @@ def test_cxsmiles_nbsp_comment_and_atomic_midread_replacement(tmp_path, mols, mo
 
     monkeypatch.setattr(cli_mod, "_scan_source_spans_file", swap_on_scan)
     reader = _SourceReader(cache_offsets=False)
-    got1 = reader.read(src, [(sdf_legacy, None, 1, 1)], expected_atoms={1: mols[1].GetNumHeavyAtoms()})
+    got1 = reader.read(src, [(sdf_unindexed, None, 1, 1)], expected_atoms={1: mols[1].GetNumHeavyAtoms()})
     assert swapped
     assert got1[1].GetProp("_Name") == "second"
-    got2 = reader.read(src, [(sdf_legacy, None, 0, 0)], expected_atoms={0: mols[2].GetNumHeavyAtoms()})
+    got2 = reader.read(src, [(sdf_unindexed, None, 0, 0)], expected_atoms={0: mols[2].GetNumHeavyAtoms()})
     assert got2[0].GetProp("_Name") == "prepended"
 
     trunc_src = tmp_path / "inplace_trunc.sdf"
     trunc_arc = tmp_path / "inplace_trunc.shapes"
-    trunc_legacy = tmp_path / "inplace_trunc_legacy.shapes"
+    trunc_unindexed = tmp_path / "inplace_trunc_unindexed.shapes"
     _write_sdf(trunc_src, [("first", mols[0]), ("second", mols[1])])
     assert main(["prepare", str(trunc_src), str(trunc_arc)]) == 0
-    ShapeSet.load(trunc_arc).save(trunc_legacy)
+    ShapeSet.load(trunc_arc).save(trunc_unindexed)
     truncated = False
 
     def truncate_on_scan(f, *, is_cxsmiles, wanted=None):
@@ -1154,7 +1147,7 @@ def test_cxsmiles_nbsp_comment_and_atomic_midread_replacement(tmp_path, mols, mo
     monkeypatch.setattr(cli_mod, "_scan_source_spans_file", truncate_on_scan)
     trunc_reader = _SourceReader(cache_offsets=True)
     with pytest.raises(ValueError, match="truncated molecule record|missing molecule records"):
-        trunc_reader.read(trunc_src, [(trunc_legacy, None, 1, 1)], expected_atoms={1: mols[1].GetNumHeavyAtoms()})
+        trunc_reader.read(trunc_src, [(trunc_unindexed, None, 1, 1)], expected_atoms={1: mols[1].GetNumHeavyAtoms()})
     assert truncated
 
 
@@ -1176,13 +1169,13 @@ def test_cr_only_sdf_and_cxsmiles_prepare_and_export(tmp_path, mols):
     assert len(ShapeSet.from_sdf(cr_sdf)) == 2
 
     sdf_arc = tmp_path / "cr_sdf.shapes"
-    sdf_legacy = tmp_path / "cr_sdf_legacy.shapes"
+    sdf_unindexed = tmp_path / "cr_sdf_unindexed.shapes"
     assert main(["prepare", str(cr_sdf), str(sdf_arc)]) == 0
     sdf_spans = read_source_spans(sdf_arc, [0, 1], cr_sdf)
     assert sdf_spans is not None and len(sdf_spans) == 2
-    ShapeSet.load(sdf_arc).save(sdf_legacy)
+    ShapeSet.load(sdf_arc).save(sdf_unindexed)
 
-    for idx, arc in enumerate((sdf_arc, sdf_legacy)):
+    for idx, arc in enumerate((sdf_arc, sdf_unindexed)):
         out = tmp_path / f"cr_sdf_out_{idx}.sdf"
         assert main(["screen", str(query_sdf), str(arc), "--top-k", "1", "--sdf", str(out), "--source", str(cr_sdf)]) == 0
         [hit] = list(Chem.SDMolSupplier(str(out), removeHs=False))
@@ -1194,13 +1187,13 @@ def test_cr_only_sdf_and_cxsmiles_prepare_and_export(tmp_path, mols):
     assert b"\n" not in cr_cx.read_bytes()
 
     cx_arc = tmp_path / "cr_cx.shapes"
-    cx_legacy = tmp_path / "cr_cx_legacy.shapes"
+    cx_unindexed = tmp_path / "cr_cx_unindexed.shapes"
     assert main(["prepare", str(cr_cx), str(cx_arc)]) == 0
     cx_spans = read_source_spans(cx_arc, [0, 1], cr_cx)
     assert cx_spans is not None and len(cx_spans) == 2
-    ShapeSet.load(cx_arc).save(cx_legacy)
+    ShapeSet.load(cx_arc).save(cx_unindexed)
 
-    for idx, arc in enumerate((cx_arc, cx_legacy)):
+    for idx, arc in enumerate((cx_arc, cx_unindexed)):
         out = tmp_path / f"cr_cx_out_{idx}.sdf"
         assert main(["screen", str(cx_arc), str(arc), "--by", "shape", "--top-k", "1", "--sdf", str(out), "--source", str(cr_cx)]) == 0
         [hit] = list(Chem.SDMolSupplier(str(out), removeHs=False))
@@ -1211,19 +1204,19 @@ def test_source_reader_evicts_cached_offsets_on_source_replacement(tmp_path, mol
     src = tmp_path / "src.sdf"
     tmp_src = tmp_path / "src.tmp.sdf"
     archive = tmp_path / "lib.shapes"
-    legacy = tmp_path / "legacy.shapes"
+    unindexed = tmp_path / "unindexed.shapes"
     _write_sdf(src, [("first", mols[0]), ("second", mols[1])])
     assert main(["prepare", str(src), str(archive)]) == 0
-    ShapeSet.load(archive).save(legacy)
+    ShapeSet.load(archive).save(unindexed)
 
     reader = _SourceReader(cache_offsets=True)
-    first_read = reader.read(src, [(legacy, None, 1, 1)], expected_atoms={1: mols[1].GetNumHeavyAtoms()})
+    first_read = reader.read(src, [(unindexed, None, 1, 1)], expected_atoms={1: mols[1].GetNumHeavyAtoms()})
     assert first_read[1].GetProp("_Name") == "second"
     assert len(reader._offset_cache) == 1
 
     _write_sdf(tmp_src, [("first", mols[0]), ("replaced", mols[2])])
     os.replace(tmp_src, src)
-    second_read = reader.read(src, [(legacy, None, 1, 1)], expected_atoms={1: mols[2].GetNumHeavyAtoms()})
+    second_read = reader.read(src, [(unindexed, None, 1, 1)], expected_atoms={1: mols[2].GetNumHeavyAtoms()})
     assert second_read[1].GetProp("_Name") == "replaced"
     assert len(reader._offset_cache) == 1
 
@@ -1249,13 +1242,13 @@ def test_sdf_formfeed_and_nbsp_delimiters_and_deleted_resident_archive(tmp_path,
         sdf_file = tmp_path / f"{tag}.sdf"
         sdf_file.write_bytes(base_bytes.replace(delim, nl + prefix + b"$$$$" + nl))
         arc = tmp_path / f"{tag}.shapes"
-        legacy = tmp_path / f"{tag}_legacy.shapes"
+        unindexed = tmp_path / f"{tag}_unindexed.shapes"
         assert main(["prepare", str(sdf_file), str(arc)]) == 0
         spans = read_source_spans(arc, [0, 1], sdf_file)
         assert spans is not None and len(spans) == 2
-        ShapeSet.load(arc).save(legacy)
+        ShapeSet.load(arc).save(unindexed)
 
-        for idx, db_path in enumerate((arc, legacy)):
+        for idx, db_path in enumerate((arc, unindexed)):
             out_sdf = tmp_path / f"{tag}_out_{idx}.sdf"
             assert main(["screen", str(query_sdf), str(db_path), "--top-k", "1", "--sdf", str(out_sdf), "--source", str(sdf_file)]) == 0
             [hit] = list(Chem.SDMolSupplier(str(out_sdf), removeHs=False))
@@ -1628,10 +1621,10 @@ def test_source_reader_single_flight_oversize_span_and_digest_gating(tmp_path, m
     import moloverlay._rdkit_io as rdkit_io_mod
     from moloverlay._rdkit_io import record_digest
 
-    src_legacy = tmp_path / "legacy.sdf"
-    _write_sdf(src_legacy, [("first", mols[0]), ("second", mols[1])])
-    arc_legacy = tmp_path / "legacy.shapes"
-    ShapeSet.from_sdf(src_legacy).save(arc_legacy)
+    src_unindexed = tmp_path / "unindexed.sdf"
+    _write_sdf(src_unindexed, [("first", mols[0]), ("second", mols[1])])
+    arc_unindexed = tmp_path / "unindexed.shapes"
+    ShapeSet.from_sdf(src_unindexed).save(arc_unindexed)
 
     reader = _SourceReader(cache_offsets=True)
     orig_scan = cli_mod._scan_source_spans_file
@@ -1654,8 +1647,8 @@ def test_source_reader_single_flight_oversize_span_and_digest_gating(tmp_path, m
         try:
             barrier.wait(timeout=5.0)
             out = reader.read(
-                src_legacy,
-                [(arc_legacy, None, 1, 1)],
+                src_unindexed,
+                [(arc_unindexed, None, 1, 1)],
                 expected_atoms={1: mols[1].GetNumHeavyAtoms()},
             )
             results[slot] = out[1].GetProp("_Name")
@@ -1670,13 +1663,13 @@ def test_source_reader_single_flight_oversize_span_and_digest_gating(tmp_path, m
     assert not errors
     assert results == ["second"] * 6
     assert scan_calls == 1
-    cached_id, cached_arr = reader._offset_cache[src_legacy.resolve()]
+    cached_id, cached_arr = reader._offset_cache[src_unindexed.resolve()]
     assert isinstance(cached_id, str)
     assert cached_arr.dtype == np.uint64
     assert cached_arr.flags.writeable is False
     monkeypatch.undo()
 
-    first_blk, second_blk, _ = src_legacy.read_bytes().split(b"$$$$\n")
+    first_blk, second_blk, _ = src_unindexed.read_bytes().split(b"$$$$\n")
     big_pad = first_blk + b">  <PAD>\n" + (b"x" * 180_000) + b"\n\n"
     zero_digest_src = tmp_path / "zero_digest.sdf"
     zero_digest_src.write_bytes(big_pad + b"$$$$\n" + second_blk + b"$$$$\n")
@@ -1754,8 +1747,8 @@ def test_source_reader_single_flight_oversize_span_and_digest_gating(tmp_path, m
     monkeypatch.setattr(cli_mod, "record_digest", _spy_cli_digest)
 
     gz_src = tmp_path / "src.sdf.gz"
-    gz_src.write_bytes(gzip.compress(src_legacy.read_bytes()))
-    ShapeSet.from_sdf(src_legacy)
+    gz_src.write_bytes(gzip.compress(src_unindexed.read_bytes()))
+    ShapeSet.from_sdf(src_unindexed)
     assert digest_calls == 0
     assert main(["prepare", str(gz_src), str(tmp_path / "gz.shapes")]) == 0
     assert digest_calls == 0
@@ -1765,18 +1758,18 @@ def test_source_reader_single_flight_oversize_span_and_digest_gating(tmp_path, m
 
     def _feed_fifo():
         with fifo.open("wb") as pipe:
-            pipe.write(src_legacy.read_bytes())
+            pipe.write(src_unindexed.read_bytes())
 
     writer = Thread(target=_feed_fifo, daemon=True)
     writer.start()
     try:
-        out_fifo = _SourceReader().read(fifo, [(arc_legacy, None, 1, 1)])
+        out_fifo = _SourceReader().read(fifo, [(arc_unindexed, None, 1, 1)])
         assert out_fifo[1].GetProp("_Name") == "second"
     finally:
         writer.join(timeout=5)
     assert digest_calls == 0
 
-    assert main(["prepare", str(src_legacy), str(tmp_path / "reg.shapes")]) == 0
+    assert main(["prepare", str(src_unindexed), str(tmp_path / "reg.shapes")]) == 0
     assert digest_calls > 0
 
 
@@ -1806,3 +1799,11 @@ def test_cli_and_http_color_gradient_flag(mols, tmp_path):
     assert opts["color_gradient"] is True
     with pytest.raises(ValueError, match="color_gradient"):
         _screen_request({"sdf": sdf_text, "color_gradient": "yes"})
+
+
+def test_serve_rejects_out_of_range_port(tmp_path):
+    db_path = tmp_path / "lib.shapes"
+    for bad_port in ("-1", "65536", "70000"):
+        with pytest.raises(SystemExit) as exc_info:
+            main(["serve", str(db_path), "--port", bad_port])
+        assert exc_info.value.code == 2

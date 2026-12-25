@@ -130,7 +130,7 @@ def throughput(theme: dict, source: Report):
     ]
     fig, (ax,) = figure(theme, (8.4, 3.6))
     y = np.arange(len(rows))[::-1]
-    for pos, (label, rate, slot) in zip(y, rows):
+    for pos, (_, rate, slot) in zip(y, rows):
         color = theme["series"][slot]
         ax.barh(pos, rate["median"], height=0.58, color=color, linewidth=0)
         median = rate["median"]
@@ -412,7 +412,7 @@ def track_b_throughput(theme: dict, source: Report):
     style(ax, theme, grid_axis="x")
     chip = report.get("machine", {}).get("chip", "Apple Silicon")
     title(
-        ax, theme, f"Track B and screen() throughput on {chip}",
+        ax, theme, f"Search modes and screen() throughput on {chip}",
         f"median and range over {report.get('rounds', '?')} rounds on prepared NCI inputs",
     )
     fig.tight_layout()

@@ -283,8 +283,7 @@ def validate_archive_arrays(archive: dict[str, np.ndarray]) -> dict[str, object]
         strictly_increasing=False, copy=False,
     )
     if (
-        n_confs * 64 > max_buf
-        or ("force_field" in archive and 33 * 32 * 4 > max_buf)
+        ("force_field" in archive and 33 * 32 * 4 > max_buf)
         or (("feature_weights" in archive or "feature_radii" in archive) and max(len(features) * 8, 16) > max_buf)
     ):
         raise ValueError("archive buffer exceeds Metal maxBufferLength")

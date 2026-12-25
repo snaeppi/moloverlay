@@ -1261,6 +1261,16 @@ def knn(
     neighbors per row, breaking score ties by conformer index.
     """
     k = min(_check_positive_int(k, "k"), len(database) - 1)
+    if k == 0:
+        _check_ranking_metric(by)
+        _check_positive_int(block_size, "block_size")
+        _check_opt_param(opt_param)
+        yield (
+            slice(0, len(database)),
+            np.empty((len(database), 0), dtype=np.intp),
+            np.empty((len(database), 0), dtype=np.float32),
+        )
+        return
     blocks = all_vs_all(database, by=by, block_size=block_size, opt_param=opt_param)
     for _, group in groupby(blocks, key=lambda block: block[0].start):
         for step, (q_rows, db_rows, scores) in enumerate(group):

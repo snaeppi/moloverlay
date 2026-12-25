@@ -140,13 +140,13 @@ std::unique_ptr<Gpu> make_gpu() {
   gpu->device = MTLCreateSystemDefaultDevice();
   if (!gpu->device) throw std::runtime_error("no Metal device");
   gpu->queue = [gpu->device newCommandQueue];
+  if (!gpu->queue) throw std::runtime_error("Metal command queue allocation failed");
   NSError *error = nil;
   gpu->library = [gpu->device newLibraryWithSource:@(kKernelSource)
                                            options:nil
                                              error:&error];
   if (!gpu->library)
-    throw std::runtime_error(std::string("Metal compile failed: ") +
-                             error.localizedDescription.UTF8String);
+    throw std::runtime_error("Metal compile failed: " + error_text(error));
   gpu->self_overlap = pipeline(gpu->device, gpu->library, @"self_overlap");
   gpu->self_color = pipeline(gpu->device, gpu->library, @"self_color");
   gpu->esp_self = pipeline(gpu->device, gpu->library, @"esp_self");
@@ -173,8 +173,6 @@ using Coords64 = nb::ndarray<const double, nb::numpy, nb::shape<-1, 3>, nb::c_co
 using Alpha64 = nb::ndarray<const double, nb::numpy, nb::shape<-1>, nb::c_contig, nb::device::cpu>;
 using Int32s = nb::ndarray<const int32_t, nb::numpy, nb::shape<-1>, nb::c_contig, nb::device::cpu>;
 using Indices64 = nb::ndarray<const int64_t, nb::numpy, nb::shape<-1>, nb::c_contig, nb::device::cpu>;
-using Matrix2D = nb::ndarray<const float, nb::numpy, nb::shape<-1, -1>, nb::c_contig, nb::device::cpu>;
-using Matrix2D64 = nb::ndarray<const double, nb::numpy, nb::shape<-1, -1>, nb::c_contig, nb::device::cpu>;
 template <typename T>
 using Array = nb::ndarray<nb::numpy, T>;
 using FloatArray = Array<float>;
@@ -635,6 +633,7 @@ void dispatch_simdgroups(id<MTLComputeCommandEncoder> encoder, id<MTLComputePipe
 
 id<MTLCommandBuffer> submit(void (^encode)(id<MTLComputeCommandEncoder>)) {
   id<MTLCommandBuffer> command = [gpu().queue commandBuffer];
+  if (!command) throw std::runtime_error("Metal command buffer allocation failed");
   id<MTLComputeCommandEncoder> encoder = [command computeCommandEncoder];
   if (!encoder) throw std::runtime_error("Metal command encoder allocation failed");
   encode(encoder);
@@ -649,8 +648,7 @@ void wait(id<MTLCommandBuffer> command) {
     [command waitUntilCompleted];
   }
   if (command.error)
-    throw std::runtime_error(std::string("GPU command failed: ") +
-                             command.error.localizedDescription.UTF8String);
+    throw std::runtime_error("GPU command failed: " + error_text(command.error));
 }
 
 void run(void (^encode)(id<MTLComputeCommandEncoder>)) {
@@ -1292,6 +1290,7 @@ class Shapes {
           size_t tile_q = std::min(n_q, std::max<size_t>(1u, pair_budget / tile_db));
           partials = buffer(tile_q * tile_db * bytes_per_pair);
           event = [gpu().device newEvent];
+          if (!event) throw std::runtime_error("Metal event allocation failed");
           uint64_t step = 0;
 
           for (size_t q_off = 0; q_off < n_q; q_off += tile_q) {

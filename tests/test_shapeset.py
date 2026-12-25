@@ -11,7 +11,7 @@ from rdkit.Chem import AllChem, rdMolTransforms, rdShapeAlign
 import oracle
 from conftest import embed, shape_only
 from moloverlay import ShapeSet, overlay, score, write_aligned_sdf
-from moloverlay._shapeset import BONDI_RADII
+from moloverlay._rdkit_io import BONDI_RADII
 
 
 def _canonical_alignment(mol, conf_id: int, frame: np.ndarray) -> np.ndarray:
@@ -786,7 +786,7 @@ def test_group_by_sdf_and_streaming(tmp_path):
     assert disjoint_hit.GetProp("_Name") == "molA" and disjoint_hit.GetIntProp("conf_id") == 1
 
 
-def test_grouped_archive_compatibility_and_source_identity(tmp_path, monkeypatch):
+def test_grouped_archive_sections_and_source_identity(tmp_path, monkeypatch):
     eth = embed("CCO", 2)
     eth.SetProp("_Name", "ethanol")
     am = embed("CCN", 1)
